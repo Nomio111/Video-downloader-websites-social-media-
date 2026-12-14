@@ -1,0 +1,199 @@
+package com.example.videodownloader.data
+
+import java.net.URI
+import kotlinx.coroutines.flow.Flow
+
+enum class VideoQuality(
+  val label: String,
+  val maxHeight: Int? = null,
+  val isAudioOnly: Boolean = false,
+) {
+  BEST("Best MP4"),
+  P1080("1080p", maxHeight = 1080),
+  P720("720p", maxHeight = 720),
+  P480("480p", maxHeight = 480),
+  P360("360p", maxHeight = 360),
+  AUDIO("Audio only", isAudioOnly = true),
+}
+
+enum class AudioFormat(val label: String, val ytDlpValue: String) {
+  M4A("M4A", "m4a"),
+  MP3("MP3", "mp3"),
+}
+
+enum class EngineUpdateChannel(val label: String) {
+  STABLE("Stable"),
+  NIGHTLY("Nightly"),
+}
+
+data class DownloadHttpHeaders(
+  val referer: String? = null,
+  val origin: String? = null,
+  val userAgent: String? = null,
+  val cookiesByUrl: Map<String, String> = emptyMap(),
+)
+
+data class DownloadRequestOptions(
+  val url: String,
+  val quality: VideoQuality,
+  val audioFormat: AudioFormat = AudioFormat.M4A,
+  val includeSubtitles: Boolean = false,
+  val customTitle: String? = null,
+  val pageUrl: String? = null,
+  val headers: DownloadHttpHeaders? = null,
+  val allowDirectFallback: Boolean = false,
+)
+
+data class QueuedDownloadTask(
+  val id: String,
+  val options: DownloadRequestOptions,
+)
+
+data class PausedDownloadTask(
+  val task: QueuedDownloadTask,
+  val progressPercent: Float,
+  val etaSeconds: Long,
+  val statusMessage: String?,
+)
+
+class DownloadPausedException : Exception("Download paused")
+
+data class DownloadProgress(
+  val percent: Float,
+  val etaSeconds: Long,
+  val statusLine: String,
+)
+
+data class DownloadedItem(
+  val id: String,
+  val fileName: String,
+  val contentUri: String,
+  val mimeType: String,
+  val sizeBytes: Long,
+  val savedLocation: String = "Movies/VideoDownloader",
+)
+
+data class QuickSiteShortcut(
+  val name: String,
+  val url: String,
+  val subtitle: String,
+  val isCustom: Boolean = false,
+)
+
+enum class EngineUpdateStatus {
+  DONE,
+  ALREADY_UP_TO_DATE,
+}
+
+sealed interface DownloadEvent {
+  data class Progress(val progress: DownloadProgress) : DownloadEvent
+
+  data class Completed(val item: DownloadedItem) : DownloadEvent
+}
+
+interface VideoRepository {
+  fun download(
+    options: DownloadRequestOptions,
+    processId: String,
+  ): Flow<DownloadEvent>
+
+  fun cancel(processId: String)
+
+  fun pause(processId: String) = Unit
+
+  suspend fun updateEngine(channel: EngineUpdateChannel): EngineUpdateStatus
+
+  fun getEngineVersion(): String? = null
+
+  suspend fun clearEngineCache(): Boolean = true
+
+  suspend fun loadSavedItems(): List<DownloadedItem> = emptyList()
+
+  suspend fun deleteSavedItem(item: DownloadedItem): Boolean = false
+
+  fun hasCookies(): Boolean = false
+
+  suspend fun importCookies(sourceUri: String): Boolean = false
+
+  fun clearCookies() = Unit
+}
+
+/** Formats raw yt-dlp or direct-download error output into a concise, actionable message. */
+fun formatDownloadError(rawMessage: String?, sourceUrl: String? = null): String {
+  val text = rawMessage?.trim().orEmpty()
+  if (text.isBlank()) return "Failed to download video"
+
+  val isYoutubeSource =
+    (sourceUrl == null &&
+      !text.contains("Unsupported URL", ignoreCase = true) &&
+      !text.contains("Unable to extract", ignoreCase = true)) ||
+      isYouTubeUrl(sourceUrl) ||
+      text.contains("[youtube", ignoreCase = true)
+
+  if (
+    text.contains("HTTP Error 403", ignoreCase = true) ||
+      text.contains("403: Forbidden", ignoreCase = true)
+  ) {
+    return if (isYoutubeSource) {
+      "YouTube rejected the request (403 Forbidden).\n\n" +
+        "What you can try:\n" +
+        "1. Update yt-dlp (try the Nightly channel in Settings) and clear cache.\n" +
+        "2. Switch or disable your VPN (many VPN IPs are blocked).\n" +
+        "3. Try 720p or 360p quality."
+    } else {
+      "The website rejected direct access (403 Forbidden).\n\n" +
+        "What you can try:\n" +
+        "1. Open this page in the built-in Browser tab and press Play — the app will capture the video stream with the site's headers and cookies.\n" +
+        "2. Update yt-dlp in Settings if it is a supported platform."
+    }
+  }
+
+  if (
+    text.contains("Sign in to confirm", ignoreCase = true) ||
+      text.contains("not a bot", ignoreCase = true)
+  ) {
+    return "YouTube requested verification (\"Sign in to confirm you're not a bot\").\n\n" +
+      "What you can try:\n" +
+      "1. Tap the refresh button at the top to update yt-dlp.\n" +
+      "2. Disable your VPN or switch servers (YouTube often flags VPN IPs).\n" +
+      "3. Attach your cookies.txt in Settings (gear icon)."
+  }
+
+  if (
+    text.contains("Unsupported URL", ignoreCase = true) ||
+      text.contains("Unable to extract", ignoreCase = true) ||
+      text.contains("No video formats found", ignoreCase = true)
+  ) {
+    return "Direct extraction could not find a video on this page.\n\n" +
+      "Open the link in the built-in Browser tab and start playing the video — the video detector will capture the stream (.mp4 / .m3u8 / .mpd) for download."
+  }
+
+  val errorLines =
+    text
+      .lineSequence()
+      .map { it.trim() }
+      .filter { it.isNotBlank() && !it.startsWith("WARNING:", ignoreCase = true) }
+      .filter { line ->
+        !line.startsWith("It is strongly recommended", ignoreCase = true) &&
+          !line.startsWith("Run \"yt-dlp", ignoreCase = true) &&
+          !line.startsWith("to update.", ignoreCase = true) &&
+          !line.startsWith("To suppress this warning", ignoreCase = true) &&
+          !line.startsWith("--no-update", ignoreCase = true)
+      }
+      .toList()
+
+  val concise = (errorLines.ifEmpty { listOf(text) }).takeLast(4).joinToString("\n")
+  return if (concise.length > 350) concise.take(347) + "..." else concise
+}
+
+private fun isYouTubeUrl(url: String?): Boolean {
+  val host = runCatching { URI(url ?: return false).host?.lowercase() }.getOrNull() ?: return false
+  return host == "youtu.be" || host.endsWith(".youtu.be") || host == "youtube.com" || host.endsWith(".youtube.com")
+}
+
+/** Formats a byte count in human-readable KB or MB units. */
+fun formatFileSize(bytes: Long): String {
+  val kb = bytes / 1024.0
+  val mb = kb / 1024.0
+  return if (mb >= 1.0) String.format("%.1f MB", mb) else String.format("%.0f KB", kb)
+}

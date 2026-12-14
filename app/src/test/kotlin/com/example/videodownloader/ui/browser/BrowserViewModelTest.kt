@@ -1,0 +1,260 @@
+package com.example.videodownloader.ui.browser
+
+import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.DetectedMedia
+import com.example.videodownloader.data.DetectedMediaType
+import com.example.videodownloader.data.EngineUpdateChannel
+import com.example.videodownloader.data.MediaProbeClient
+import com.example.videodownloader.data.ProbeOutcome
+import com.example.videodownloader.data.QuickSiteCodec
+import com.example.videodownloader.data.QuickSiteShortcut
+import com.example.videodownloader.data.SettingsStore
+import com.example.videodownloader.data.VideoQuality
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class BrowserViewModelTest {
+  private val testDispatcher = StandardTestDispatcher()
+
+  @Before
+  fun setUp() {
+    Dispatchers.setMain(testDispatcher)
+  }
+
+  @After
+  fun tearDown() {
+    Dispatchers.resetMain()
+  }
+
+  @Test
+  fun submitAddressOrSearchNavigatesAndFiltersAndPrunesChildHls() = runTest {
+    val masterGate = CompletableDeferred<Unit>()
+    val fakeProbe =
+      object : MediaProbeClient {
+        override suspend fun probe(candidate: DetectedMedia): ProbeOutcome {
+          return when {
+            candidate.url.contains("blank") -> ProbeOutcome.Rejected("Blank 2KB stub")
+            candidate.url.endsWith("720p.m3u8") ->
+              ProbeOutcome.Verified(candidate.copy(durationSeconds = 120))
+            candidate.url.endsWith("master.m3u8") -> {
+              masterGate.await()
+              ProbeOutcome.Verified(
+                media = candidate.copy(height = 1080),
+                suppressedChildUrls = setOf("https://cdn.example.com/video/720p.m3u8"),
+              )
+            }
+            else -> ProbeOutcome.Verified(candidate)
+          }
+        }
+      }
+    val vm = BrowserViewModel(mediaProbeClient = fakeProbe)
+    assertTrue(vm.uiState.value.isOnStartPage)
+
+    vm.onAddressInputChanged("example.com/watch")
+    vm.submitAddressOrSearch()
+
+    assertEquals("https://example.com/watch", vm.uiState.value.currentUrl)
+    assertEquals("https://example.com/watch", vm.uiState.value.pendingNavigationUrl)
+    vm.consumePendingNavigation()
+    assertNull(vm.uiState.value.pendingNavigationUrl)
+
+    vm.onPageStarted("https://example.com/watch")
+    vm.onPageTitleChanged("Example Video Page")
+
+    // Capture a blank stub, a child 720p playlist, and the master playlist.
+    vm.onNetworkRequestCaptured("https://cdn.example.com/video/blank.m3u8", "GET", emptyMap())
+    vm.onNetworkRequestCaptured("https://cdn.example.com/video/720p.m3u8", "GET", emptyMap())
+    vm.onNetworkRequestCaptured(
+      "https://cdn.example.com/video/master.m3u8",
+      "GET",
+      mapOf("Referer" to "https://example.com/watch"),
+    )
+
+    // Let blank.m3u8 and 720p.m3u8 finish before master.m3u8 resolves.
+    testDispatcher.scheduler.runCurrent()
+    assertEquals(listOf("https://cdn.example.com/video/720p.m3u8"), vm.uiState.value.detectedMedia.map { it.url })
+    assertTrue(vm.uiState.value.isProbingMedia)
+
+    // Once master.m3u8 resolves, 720p.m3u8 is pruned automatically and only master remains.
+    masterGate.complete(Unit)
+    advanceUntilIdle()
+    assertFalse(vm.uiState.value.isProbingMedia)
+    assertEquals(1, vm.uiState.value.detectedMedia.size)
+    assertEquals("https://cdn.example.com/video/master.m3u8", vm.uiState.value.detectedMedia.first().url)
+    assertEquals(DetectedMediaType.HLS, vm.uiState.value.detectedMedia.first().type)
+    assertEquals("1080p", vm.uiState.value.detectedMedia.first().qualityLabel)
+    assertEquals("Example Video Page", vm.uiState.value.detectedMedia.first().title)
+
+    // Navigating to a new page clears detected media.
+    vm.onPageStarted("https://example.com/other")
+    assertTrue(vm.uiState.value.detectedMedia.isEmpty())
+  }
+
+  @Test
+  fun domScannerParsesEscapedJavascriptOutputAndEnrichesExisting() = runTest {
+    val fakeProbe =
+      object : MediaProbeClient {
+        override suspend fun probe(candidate: DetectedMedia): ProbeOutcome =
+          ProbeOutcome.Verified(candidate.copy(fileSizeBytes = 10_000_000L))
+      }
+    val vm = BrowserViewModel(mediaProbeClient = fakeProbe)
+    vm.onPageStarted("https://news.example.org/story")
+    vm.onPageTitleChanged("News Clip")
+
+    val jsRaw =
+      """"[{\"url\":\"https:\\/\\/video.example.org\\/clip.mp4\",\"mime\":\"video\\/mp4\",\"width\":1280,\"height\":720,\"duration\":45}]""""
+
+    vm.onDomScanResult(
+      rawJsResult = jsRaw,
+      pageUrl = "https://news.example.org/story",
+      pageTitle = "News Clip",
+      userAgent = "MobileUA",
+    )
+    advanceUntilIdle()
+
+    assertEquals(1, vm.uiState.value.detectedMedia.size)
+    val item = vm.uiState.value.detectedMedia.first()
+    assertEquals("https://video.example.org/clip.mp4", item.url)
+    assertEquals("720p", item.qualityLabel)
+    assertEquals(45, item.durationSeconds)
+    assertEquals(10_000_000L, item.fileSizeBytes)
+    assertEquals("MobileUA", item.userAgent)
+  }
+
+  @Test
+  fun navigationIgnoresLateProbeResultsFromPreviousPage() = runTest {
+    val gate = CompletableDeferred<Unit>()
+    val fakeProbe =
+      object : MediaProbeClient {
+        override suspend fun probe(candidate: DetectedMedia): ProbeOutcome {
+          gate.await()
+          return ProbeOutcome.Verified(candidate)
+        }
+      }
+    val vm = BrowserViewModel(mediaProbeClient = fakeProbe)
+    vm.onPageStarted("https://site.com/page1")
+    vm.onNetworkRequestCaptured("https://cdn.site.com/old.mp4", "GET", emptyMap())
+    testDispatcher.scheduler.runCurrent()
+
+    vm.onPageStarted("https://site.com/page2")
+    gate.complete(Unit)
+    advanceUntilIdle()
+
+    assertTrue(vm.uiState.value.detectedMedia.isEmpty())
+  }
+
+  @Test
+  fun popupBlockingAndDesktopToggleWork() {
+    val vm = BrowserViewModel()
+    assertFalse(vm.uiState.value.isDesktopMode)
+    vm.toggleDesktopMode()
+    assertTrue(vm.uiState.value.isDesktopMode)
+
+    vm.onPopupBlocked("https://player.example.org/popup")
+    assertEquals("https://player.example.org/popup", vm.uiState.value.blockedPopupUrl)
+
+    vm.openBlockedPopup()
+    assertNull(vm.uiState.value.blockedPopupUrl)
+    assertEquals("https://player.example.org/popup", vm.uiState.value.currentUrl)
+  }
+
+  @Test
+  fun quickSitesIncludesYandexAndPersistsCustomSites() {
+    val store = FakeBrowserSettingsStore()
+    val vm1 = BrowserViewModel(settingsStore = store)
+
+    assertTrue(vm1.uiState.value.quickSites.any { it.name == "Yandex" && it.url == "https://ya.ru" })
+    assertFalse(vm1.addCustomSite("Bad", "not a url"))
+
+    assertTrue(vm1.addCustomSite("", "rutracker.org/forum"))
+    assertTrue(vm1.addCustomSite("My Cinema", "https://cinema.example.com"))
+
+    val customItems = vm1.uiState.value.quickSites.filter { it.isCustom }
+    assertEquals(2, customItems.size)
+    assertEquals("My Cinema", customItems[0].name)
+    assertEquals("https://cinema.example.com", customItems[0].url)
+    assertEquals("rutracker.org", customItems[1].name)
+    assertEquals("https://rutracker.org/forum", customItems[1].url)
+
+    // Reopening ViewModel restores saved custom sites from SettingsStore.
+    val vm2 = BrowserViewModel(settingsStore = store)
+    assertEquals(customItems, vm2.uiState.value.quickSites.filter { it.isCustom })
+
+    vm2.removeCustomSite("https://cinema.example.com")
+    assertEquals(1, vm2.uiState.value.quickSites.count { it.isCustom })
+    assertEquals("https://rutracker.org/forum", vm2.uiState.value.quickSites.first { it.isCustom }.url)
+  }
+
+  @Test
+  fun quickSiteCodecRoundTripsAndSanitizesFields() {
+    val encoded =
+      QuickSiteCodec.encode(
+        listOf(
+          QuickSiteShortcut("Site\tName\n1", "https://example.com/v", "example.com", isCustom = true),
+        ),
+      )
+    val decoded = QuickSiteCodec.decode("$encoded\nbadline\n\n")
+    assertEquals(1, decoded.size)
+    assertEquals("Site Name 1", decoded.first().name)
+    assertEquals("https://example.com/v", decoded.first().url)
+    assertTrue(decoded.first().isCustom)
+  }
+
+  @Test
+  fun classifiesShortAdIntoSuspectedAdsWhileKeepingMainVideoInDetectedMedia() = runTest {
+    val fakeProbe =
+      object : MediaProbeClient {
+        override suspend fun probe(candidate: DetectedMedia): ProbeOutcome {
+          return if (candidate.url.contains("preroll")) {
+            ProbeOutcome.Verified(candidate.copy(durationSeconds = 15, fileSizeBytes = 1_100_000L))
+          } else {
+            ProbeOutcome.Verified(candidate.copy(durationSeconds = 1800, fileSizeBytes = 90_000_000L))
+          }
+        }
+      }
+    val vm = BrowserViewModel(mediaProbeClient = fakeProbe)
+    vm.onPageStarted("https://movies.example.com/watch/42")
+    vm.onNetworkRequestCaptured("https://cdn.ads.example.net/preroll.mp4", "GET", emptyMap())
+    vm.onNetworkRequestCaptured("https://cdn.movies.example.com/film.mp4", "GET", emptyMap())
+    advanceUntilIdle()
+
+    assertEquals(1, vm.uiState.value.detectedMedia.size)
+    assertEquals("https://cdn.movies.example.com/film.mp4", vm.uiState.value.detectedMedia.single().url)
+    assertEquals(1, vm.uiState.value.suspectedAds.size)
+    assertEquals("https://cdn.ads.example.net/preroll.mp4", vm.uiState.value.suspectedAds.single().media.url)
+    assertTrue(vm.uiState.value.suspectedAds.single().reasons.isNotEmpty())
+  }
+}
+
+private class FakeBrowserSettingsStore : SettingsStore {
+  private var customSites: List<QuickSiteShortcut> = emptyList()
+
+  override fun getSelectedQuality(): VideoQuality = VideoQuality.P720
+  override fun setSelectedQuality(quality: VideoQuality) = Unit
+  override fun getAudioFormat(): AudioFormat = AudioFormat.M4A
+  override fun setAudioFormat(format: AudioFormat) = Unit
+  override fun getIncludeSubtitles(): Boolean = false
+  override fun setIncludeSubtitles(enabled: Boolean) = Unit
+  override fun getAutoDownloadShared(): Boolean = false
+  override fun setAutoDownloadShared(enabled: Boolean) = Unit
+  override fun getUpdateChannel(): EngineUpdateChannel = EngineUpdateChannel.STABLE
+  override fun setUpdateChannel(channel: EngineUpdateChannel) = Unit
+  override fun getLastAutoUpdateCheckMs(): Long = 0L
+  override fun setLastAutoUpdateCheckMs(timestampMs: Long) = Unit
+  override fun getCustomSites(): List<QuickSiteShortcut> = customSites
+  override fun setCustomSites(sites: List<QuickSiteShortcut>) { customSites = sites }
+}

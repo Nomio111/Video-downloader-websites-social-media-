@@ -1,0 +1,77 @@
+package com.example.videodownloader.data
+
+import java.net.URI
+import java.net.URLEncoder
+
+/** Extracts, normalizes, and validates HTTP/HTTPS URLs and browser address bar queries. */
+object UrlParser {
+  private val urlRegex = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+  private val schemePrefixRegex = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*:""")
+  private val hostLikeRegex =
+    Regex("""^(?:localhost|(?:[a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,})(?::\d{1,5})?(?:[/?#].*)?$""")
+  private val ipv4LikeRegex =
+    Regex("""^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?(?:[/?#].*)?$""")
+
+  fun extractUrl(text: String?): String? {
+    if (text.isNullOrBlank()) return null
+    val match = urlRegex.find(text) ?: return null
+    val candidate = match.value.trimEnd('.', ',', '!', '?', ';', ':', ')', ']', '}', '>')
+    return validateHttpUrl(candidate)
+  }
+
+  /**
+   * Normalizes user-entered URLs, adding a default scheme for bare domain inputs like
+   * `vimeo.com/123` while rejecting plain prose or non-HTTP schemes like `ftp://`.
+   */
+  fun normalizeUserUrl(text: String?): String? {
+    val trimmed = text?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    extractUrl(trimmed)?.let { return it }
+
+    if (trimmed.any { it.isWhitespace() }) return null
+    if (!hostLikeRegex.matches(trimmed) && !ipv4LikeRegex.matches(trimmed)) {
+      return null
+    }
+
+    val defaultScheme =
+      if (isLocalOrPrivateHost(trimmed)) {
+        "http://"
+      } else {
+        "https://"
+      }
+    return validateHttpUrl("$defaultScheme$trimmed")
+  }
+
+  /** Converts browser omnibox input into either a valid HTTP/HTTPS URL or a web search URL. */
+  fun resolveBrowserInput(input: String?): String? {
+    val trimmed = input?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+
+    normalizeUserUrl(trimmed)?.let { return it }
+    if (schemePrefixRegex.containsMatchIn(trimmed) && !trimmed.contains(' ')) {
+      return null
+    }
+
+    val encodedQuery = URLEncoder.encode(trimmed, "UTF-8")
+    return "https://duckduckgo.com/?q=$encodedQuery"
+  }
+
+  private fun validateHttpUrl(candidate: String): String? =
+    runCatching {
+      val uri = URI(candidate)
+      val scheme = uri.scheme?.lowercase()
+      if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) {
+        candidate
+      } else {
+        null
+      }
+    }.getOrNull()
+
+  private fun isLocalOrPrivateHost(hostAndPath: String): Boolean {
+    val host = hostAndPath.substringBefore('/').substringBefore('?').substringBefore(':').lowercase()
+    return host == "localhost" ||
+      host.startsWith("127.") ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.")
+  }
+}

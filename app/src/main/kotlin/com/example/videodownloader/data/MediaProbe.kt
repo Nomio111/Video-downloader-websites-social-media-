@@ -1,0 +1,380 @@
+package com.example.videodownloader.data
+
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+sealed interface ProbeOutcome {
+  data class Verified(
+    val media: DetectedMedia,
+    val suppressedChildUrls: Set<String> = emptySet(),
+  ) : ProbeOutcome
+
+  data class Rejected(val reason: String) : ProbeOutcome
+}
+
+data class ProbedVideoMetadata(
+  val width: Int? = null,
+  val height: Int? = null,
+  val durationSeconds: Int? = null,
+)
+
+interface MediaProbeClient {
+  suspend fun probe(candidate: DetectedMedia): ProbeOutcome
+}
+
+/**
+ * Verifies captured media candidates over HTTP(S) so tiny/empty blank stubs, HTML error pages,
+ * subtitle/audio-only playlists, and redundant HLS child variants are filtered out before display.
+ */
+class HttpMediaProbeClient(
+  private val cookieProvider: (String) -> String? = { null },
+  private val metadataExtractor: suspend (DetectedMedia, String?) -> ProbedVideoMetadata? = { _, _ -> null },
+) : MediaProbeClient {
+
+  override suspend fun probe(candidate: DetectedMedia): ProbeOutcome =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        when (candidate.type) {
+          DetectedMediaType.HLS -> probeHls(candidate)
+          DetectedMediaType.DASH -> probeDash(candidate)
+          DetectedMediaType.VIDEO -> probeProgressiveVideo(candidate)
+        }
+      }.getOrElse { err ->
+        ProbeOutcome.Rejected(err.message ?: "Probe failed")
+      }
+    }
+
+  private fun probeHls(candidate: DetectedMedia): ProbeOutcome {
+    val result = fetchTextManifest(candidate, maxBytes = 256 * 1024)
+      ?: return ProbeOutcome.Rejected("Unreachable HLS manifest")
+
+    if (result.statusCode !in 200..299) {
+      return ProbeOutcome.Rejected("HTTP ${result.statusCode}")
+    }
+    if (isHtmlOrBinaryNonManifest(result.contentType)) {
+      return ProbeOutcome.Rejected("Non-manifest response (${result.contentType})")
+    }
+
+    return when (val parsed = HlsManifestParser.parseHls(result.finalUrl, result.body)) {
+      ManifestProbeResult.Invalid -> ProbeOutcome.Rejected("Empty or invalid HLS playlist")
+      is ManifestProbeResult.MasterHls -> {
+        var resolvedDuration = candidate.durationSeconds
+        val variantUrl = parsed.firstVideoVariantUrl
+        if (variantUrl != null) {
+          val variantOutcome = probeVariantForDuration(candidate.copy(url = variantUrl))
+          if (variantOutcome is VariantDurationCheck.EmptyOrStub) {
+            return ProbeOutcome.Rejected(variantOutcome.reason)
+          }
+          if (variantOutcome is VariantDurationCheck.Valid) {
+            resolvedDuration = variantOutcome.durationSeconds ?: resolvedDuration
+          }
+        }
+        val enriched =
+          candidate.copy(
+            height = parsed.maxHeight ?: candidate.height,
+            durationSeconds = resolvedDuration,
+            isAdaptive = parsed.isAdaptive,
+            availableHeights = parsed.availableHeights,
+          )
+        ProbeOutcome.Verified(
+          media = enriched,
+          suppressedChildUrls = parsed.childUrls,
+        )
+      }
+      is ManifestProbeResult.MediaHls -> {
+        when {
+          parsed.isTrickPlayOnly -> ProbeOutcome.Rejected("I-frame trickplay playlist")
+          parsed.isSubtitleOnly -> ProbeOutcome.Rejected("Subtitle-only HLS playlist")
+          parsed.isAudioOnly -> ProbeOutcome.Rejected("Audio-only HLS playlist")
+          parsed.segmentCount == 0 -> ProbeOutcome.Rejected("Empty HLS playlist (0 segments)")
+          parsed.hasEndList && (parsed.durationSeconds ?: 0) < MIN_HLS_DURATION_SECONDS ->
+            ProbeOutcome.Rejected("Short blank HLS stub (${parsed.durationSeconds ?: 0}s)")
+          else ->
+            ProbeOutcome.Verified(
+              media = candidate.copy(durationSeconds = parsed.durationSeconds ?: candidate.durationSeconds),
+            )
+        }
+      }
+      is ManifestProbeResult.DashMpd -> ProbeOutcome.Rejected("Unexpected DASH manifest")
+    }
+  }
+
+  private sealed interface VariantDurationCheck {
+    data class Valid(val durationSeconds: Int?) : VariantDurationCheck
+    data class EmptyOrStub(val reason: String) : VariantDurationCheck
+    data object Unknown : VariantDurationCheck
+  }
+
+  private fun probeVariantForDuration(variantCandidate: DetectedMedia): VariantDurationCheck {
+    val result = fetchTextManifest(variantCandidate, maxBytes = 256 * 1024) ?: return VariantDurationCheck.Unknown
+    if (result.statusCode !in 200..299 || isHtmlOrBinaryNonManifest(result.contentType)) {
+      return VariantDurationCheck.Unknown
+    }
+    return when (val parsed = HlsManifestParser.parseHls(result.finalUrl, result.body)) {
+      is ManifestProbeResult.MediaHls -> {
+        when {
+          parsed.segmentCount == 0 -> VariantDurationCheck.EmptyOrStub("Empty HLS variant playlist")
+          parsed.hasEndList && (parsed.durationSeconds ?: 0) < MIN_HLS_DURATION_SECONDS ->
+            VariantDurationCheck.EmptyOrStub("Short blank HLS stub (${parsed.durationSeconds ?: 0}s)")
+          else -> VariantDurationCheck.Valid(parsed.durationSeconds)
+        }
+      }
+      else -> VariantDurationCheck.Unknown
+    }
+  }
+
+  private fun probeDash(candidate: DetectedMedia): ProbeOutcome {
+    val result = fetchTextManifest(candidate, maxBytes = 512 * 1024)
+      ?: return ProbeOutcome.Rejected("Unreachable DASH manifest")
+
+    if (result.statusCode !in 200..299) {
+      return ProbeOutcome.Rejected("HTTP ${result.statusCode}")
+    }
+    return when (val parsed = HlsManifestParser.parseDash(result.body)) {
+      is ManifestProbeResult.DashMpd -> {
+        if (!parsed.hasVideo) {
+          ProbeOutcome.Rejected("DASH manifest has no video track")
+        } else if (parsed.durationSeconds != null && parsed.durationSeconds < MIN_HLS_DURATION_SECONDS) {
+          ProbeOutcome.Rejected("Short blank DASH stub (${parsed.durationSeconds}s)")
+        } else {
+          ProbeOutcome.Verified(
+            media =
+              candidate.copy(
+                height = parsed.maxHeight ?: candidate.height,
+                durationSeconds = parsed.durationSeconds ?: candidate.durationSeconds,
+                isAdaptive = parsed.isAdaptive,
+                availableHeights = parsed.availableHeights,
+              ),
+          )
+        }
+      }
+      else -> ProbeOutcome.Rejected("Invalid DASH manifest")
+    }
+  }
+
+  private suspend fun probeProgressiveVideo(candidate: DetectedMedia): ProbeOutcome {
+    val ranged = openFollowedConnection(candidate, sendByteRange = true)
+    val probe =
+      if (ranged != null && ranged.statusCode in listOf(400, 403, 405, 501)) {
+        ranged.disconnect()
+        val head = openFollowedConnection(candidate, sendByteRange = false, method = "HEAD")
+        if (head != null && head.statusCode in 200..299) {
+          head
+        } else {
+          head?.disconnect()
+          openFollowedConnection(candidate, sendByteRange = false, method = "GET")
+        }
+      } else {
+        ranged
+      }
+
+    if (probe == null) {
+      return ProbeOutcome.Rejected("Unreachable video URL")
+    }
+
+    val verifiedSizeBytes: Long?
+    val finalUrl: String
+    try {
+      val code = probe.statusCode
+      if (code == 416) {
+        val totalFromRange = parseContentRangeTotal(probe.contentRange)
+        if (totalFromRange == 0L) {
+          return ProbeOutcome.Rejected("Empty 0-byte video file")
+        }
+        return ProbeOutcome.Rejected("HTTP 416")
+      }
+      if (code == 204 || code !in 200..299) {
+        return ProbeOutcome.Rejected("HTTP $code")
+      }
+
+      val ct = probe.contentType.lowercase()
+      if (isNonVideoMime(ct)) {
+        return ProbeOutcome.Rejected("Non-video Content-Type ($ct)")
+      }
+
+      val totalBytes =
+        parseContentRangeTotal(probe.contentRange)
+          ?: probe.contentLength.takeIf { it >= 0L }
+
+      if (totalBytes != null && totalBytes < MIN_VIDEO_SIZE_BYTES) {
+        return ProbeOutcome.Rejected("File too small (${totalBytes} B)")
+      }
+      verifiedSizeBytes = totalBytes ?: candidate.fileSizeBytes
+      finalUrl = probe.finalUrl
+    } finally {
+      probe.disconnect()
+    }
+
+    var enriched = candidate.copy(fileSizeBytes = verifiedSizeBytes)
+    if (enriched.height == null || enriched.durationSeconds == null) {
+      val cookie = cookieProvider(finalUrl) ?: cookieProvider(candidate.url)
+      val meta = runCatching { metadataExtractor(enriched, cookie) }.getOrNull()
+      if (meta != null) {
+        if ((meta.width != null && meta.width in 1..64) || (meta.height != null && meta.height in 1..64)) {
+          return ProbeOutcome.Rejected("Tiny pixel video (${meta.width ?: 0}x${meta.height ?: 0})")
+        }
+        if (meta.durationSeconds != null && meta.durationSeconds in 1..2) {
+          return ProbeOutcome.Rejected("Short blank video stub (${meta.durationSeconds}s)")
+        }
+        enriched =
+          enriched.copy(
+            width = enriched.width ?: meta.width?.takeIf { it > 0 },
+            height = enriched.height ?: meta.height?.takeIf { it > 0 },
+            durationSeconds = enriched.durationSeconds ?: meta.durationSeconds?.takeIf { it > 0 },
+          )
+      }
+    }
+
+    return ProbeOutcome.Verified(media = enriched)
+  }
+
+  private data class ManifestFetchResult(
+    val statusCode: Int,
+    val finalUrl: String,
+    val contentType: String,
+    val body: String,
+  )
+
+  private fun fetchTextManifest(candidate: DetectedMedia, maxBytes: Int): ManifestFetchResult? {
+    val connHolder = openFollowedConnection(candidate, sendByteRange = false, method = "GET") ?: return null
+    return try {
+      val code = connHolder.statusCode
+      val body =
+        if (code in 200..299) {
+          readLimitedText(connHolder.connection, maxBytes)
+        } else {
+          ""
+        }
+      ManifestFetchResult(
+        statusCode = code,
+        finalUrl = connHolder.finalUrl,
+        contentType = connHolder.contentType,
+        body = body,
+      )
+    } finally {
+      connHolder.disconnect()
+    }
+  }
+
+  private class OpenedConnection(
+    val connection: HttpURLConnection,
+    val statusCode: Int,
+    val finalUrl: String,
+    val contentType: String,
+    val contentLength: Long,
+    val contentRange: String?,
+  ) {
+    fun disconnect() {
+      runCatching { connection.disconnect() }
+    }
+  }
+
+  private fun openFollowedConnection(
+    candidate: DetectedMedia,
+    sendByteRange: Boolean,
+    method: String = "GET",
+  ): OpenedConnection? {
+    var currentUrl = candidate.url
+    for (hop in 0..MAX_REDIRECTS) {
+      val conn = (URL(currentUrl).openConnection() as? HttpURLConnection) ?: return null
+      conn.instanceFollowRedirects = false
+      conn.connectTimeout = CONNECT_TIMEOUT_MS
+      conn.readTimeout = READ_TIMEOUT_MS
+      conn.requestMethod = method
+      conn.setRequestProperty("Accept", "*/*")
+      candidate.userAgent?.takeIf { it.isNotBlank() }?.let { conn.setRequestProperty("User-Agent", it) }
+      (candidate.referer ?: candidate.pageUrl)?.takeIf { it.isNotBlank() }?.let {
+        conn.setRequestProperty("Referer", it)
+      }
+      candidate.origin?.takeIf { it.isNotBlank() }?.let { conn.setRequestProperty("Origin", it) }
+      if (sendByteRange) {
+        conn.setRequestProperty("Range", "bytes=0-0")
+      }
+      val cookie = cookieProvider(currentUrl) ?: cookieProvider(candidate.url)
+      if (!cookie.isNullOrBlank()) {
+        conn.setRequestProperty("Cookie", cookie)
+      }
+
+      val code =
+        try {
+          conn.connect()
+          conn.responseCode
+        } catch (e: Exception) {
+          runCatching { conn.disconnect() }
+          throw e
+        }
+      if (code in 300..399) {
+        val loc = conn.getHeaderField("Location")
+        conn.disconnect()
+        if (loc.isNullOrBlank()) return null
+        currentUrl = URL(URL(currentUrl), loc).toString()
+        continue
+      }
+
+      val ct = conn.contentType?.substringBefore(';')?.trim().orEmpty()
+      val length = conn.contentLengthLong
+      val contentRange = conn.getHeaderField("Content-Range")
+      return OpenedConnection(
+        connection = conn,
+        statusCode = code,
+        finalUrl = currentUrl,
+        contentType = ct,
+        contentLength = length,
+        contentRange = contentRange,
+      )
+    }
+    return null
+  }
+
+  private fun readLimitedText(conn: HttpURLConnection, maxBytes: Int): String {
+    val out = ByteArrayOutputStream()
+    conn.inputStream.use { input ->
+      val buf = ByteArray(8192)
+      var total = 0
+      while (total < maxBytes) {
+        val toRead = minOf(buf.size, maxBytes - total)
+        val n = input.read(buf, 0, toRead)
+        if (n <= 0) break
+        out.write(buf, 0, n)
+        total += n
+      }
+    }
+    return out.toString(Charsets.UTF_8.name())
+  }
+
+  private fun parseContentRangeTotal(contentRange: String?): Long? {
+    val totalPart = contentRange?.substringAfterLast('/')?.trim() ?: return null
+    if (totalPart == "*") return null
+    return totalPart.toLongOrNull()
+  }
+
+  private fun isHtmlOrBinaryNonManifest(contentType: String): Boolean {
+    val ct = contentType.lowercase()
+    return ct.startsWith("text/html") ||
+      ct.startsWith("image/") ||
+      ct == "application/json" ||
+      ct == "application/xhtml+xml"
+  }
+
+  private fun isNonVideoMime(contentType: String): Boolean {
+    if (contentType.isBlank()) return false
+    return contentType.startsWith("text/") ||
+      contentType.startsWith("image/") ||
+      contentType.startsWith("audio/") ||
+      contentType == "application/json" ||
+      contentType == "application/javascript" ||
+      contentType == "application/xml" ||
+      contentType == "application/xhtml+xml"
+  }
+
+  companion object {
+    const val MIN_VIDEO_SIZE_BYTES = 250 * 1024L
+    const val MIN_HLS_DURATION_SECONDS = 3
+    private const val MAX_REDIRECTS = 5
+    private const val CONNECT_TIMEOUT_MS = 10_000
+    private const val READ_TIMEOUT_MS = 12_000
+  }
+}

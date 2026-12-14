@@ -1,0 +1,95 @@
+package com.example.videodownloader.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AdClassifierTest {
+  @Test
+  fun separatesPrerollAdsAndShortClipsFromMainMovie() {
+    val mainMovie =
+      DetectedMedia(
+        url = "https://cdn.example.com/movies/full_film.m3u8",
+        type = DetectedMediaType.HLS,
+        fileName = "full_film.m3u8",
+        host = "cdn.example.com",
+        durationSeconds = 5400,
+        height = 1080,
+      )
+    val shortAd =
+      DetectedMedia(
+        url = "https://ad-cdn.example.net/promo_15s.mp4",
+        type = DetectedMediaType.VIDEO,
+        fileName = "promo_15s.mp4",
+        host = "ad-cdn.example.net",
+        durationSeconds = 15,
+        fileSizeBytes = 1_200_000L,
+      )
+    val borderlineRelativeAd =
+      DetectedMedia(
+        url = "https://cdn2.example.net/intro.mp4",
+        type = DetectedMediaType.VIDEO,
+        fileName = "intro.mp4",
+        host = "cdn2.example.net",
+        durationSeconds = 50,
+        fileSizeBytes = 4_000_000L,
+      )
+
+    val result = AdClassifier.classify(listOf(shortAd, borderlineRelativeAd, mainMovie))
+
+    assertEquals(listOf(mainMovie), result.mainMedia)
+    assertEquals(2, result.suspectedAds.size)
+    assertTrue(result.suspectedAds.any { it.media == shortAd && it.reasons.any { r -> r.contains("Short clip") } })
+    assertTrue(result.suspectedAds.any { it.media == borderlineRelativeAd && it.reasons.any { r -> r.contains("Much shorter") } })
+  }
+
+  @Test
+  fun doesNotFalselyFlagLongLowBitrateVideoOrDownloadsPath() {
+    val lecture =
+      DetectedMedia(
+        url = "https://example.edu/downloads/lecture_01.mp4",
+        type = DetectedMediaType.VIDEO,
+        fileName = "lecture_01.mp4",
+        host = "example.edu",
+        durationSeconds = 240,
+        fileSizeBytes = 1_800_000L,
+      )
+
+    val result = AdClassifier.classify(listOf(lecture))
+    assertEquals(listOf(lecture), result.mainMedia)
+    assertTrue(result.suspectedAds.isEmpty())
+  }
+
+  @Test
+  fun flagsDomAutoLoopMutedAndRelativeSmallMp4WithoutDuration() {
+    val largeMovie =
+      DetectedMedia(
+        url = "https://cdn.example.com/movie.mp4",
+        type = DetectedMediaType.VIDEO,
+        fileName = "movie.mp4",
+        host = "cdn.example.com",
+        fileSizeBytes = 120L * 1024L * 1024L,
+      )
+    val smallClip =
+      DetectedMedia(
+        url = "https://cdn.example.com/clip.mp4",
+        type = DetectedMediaType.VIDEO,
+        fileName = "clip.mp4",
+        host = "cdn.example.com",
+        fileSizeBytes = 4L * 1024L * 1024L,
+      )
+    val bannerLoop =
+      DetectedMedia(
+        url = "https://cdn.example.com/hero.mp4",
+        type = DetectedMediaType.VIDEO,
+        fileName = "hero.mp4",
+        host = "cdn.example.com",
+        isDomAutoLoopMuted = true,
+        durationSeconds = 12,
+      )
+
+    val result = AdClassifier.classify(listOf(largeMovie, smallClip, bannerLoop))
+    assertEquals(listOf(largeMovie), result.mainMedia)
+    assertEquals(2, result.suspectedAds.size)
+  }
+}

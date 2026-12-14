@@ -1,0 +1,405 @@
+package com.example.videodownloader.ui.browser
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.videodownloader.data.AdClassifier
+import com.example.videodownloader.data.DetectedMedia
+import com.example.videodownloader.data.HttpMediaProbeClient
+import com.example.videodownloader.data.MediaProbeClient
+import com.example.videodownloader.data.MediaSniffer
+import com.example.videodownloader.data.ProbeOutcome
+import com.example.videodownloader.data.QuickSiteShortcut
+import com.example.videodownloader.data.SettingsStore
+import com.example.videodownloader.data.SuspectedAdMedia
+import com.example.videodownloader.data.UrlParser
+import java.net.URI
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+data class BrowserUiState(
+  val addressBarInput: String = "",
+  val currentUrl: String? = null,
+  val pageTitle: String? = null,
+  val isLoading: Boolean = false,
+  val loadProgress: Int = 0,
+  val canGoBack: Boolean = false,
+  val canGoForward: Boolean = false,
+  val isDesktopMode: Boolean = false,
+  val isProbingMedia: Boolean = false,
+  val detectedMedia: List<DetectedMedia> = emptyList(),
+  val suspectedAds: List<SuspectedAdMedia> = emptyList(),
+  val quickSites: List<QuickSiteShortcut> = emptyList(),
+  val pendingNavigationUrl: String? = null,
+  val blockedPopupUrl: String? = null,
+) {
+  val isOnStartPage: Boolean
+    get() = currentUrl == null && pendingNavigationUrl == null
+}
+
+class BrowserViewModel(
+  private val mediaProbeClient: MediaProbeClient = HttpMediaProbeClient(),
+  private val settingsStore: SettingsStore? = null,
+) : ViewModel() {
+  private val builtInQuickSites: List<QuickSiteShortcut> =
+    listOf(
+      QuickSiteShortcut("DuckDuckGo", "https://duckduckgo.com", "Search any website"),
+      QuickSiteShortcut("Yandex", "https://ya.ru", "Search & video"),
+      QuickSiteShortcut("Vimeo", "https://vimeo.com", "Creative & HD videos"),
+      QuickSiteShortcut("Dailymotion", "https://www.dailymotion.com", "News, sports & clips"),
+      QuickSiteShortcut("Rutube", "https://rutube.ru", "Russian video platform"),
+      QuickSiteShortcut("VK Video", "https://vkvideo.ru", "VK videos & streams"),
+      QuickSiteShortcut("Archive.org", "https://archive.org/details/movies", "Open public films"),
+      QuickSiteShortcut("Twitch", "https://m.twitch.tv", "Streams & VODs"),
+      QuickSiteShortcut("YouTube", "https://m.youtube.com", "Mobile web player"),
+    )
+
+  private val customSites =
+    (settingsStore?.getCustomSites().orEmpty()).map { it.copy(isCustom = true) }.toMutableList()
+
+  private val _uiState =
+    MutableStateFlow(
+      BrowserUiState(
+        quickSites = customSites + builtInQuickSites,
+      ),
+    )
+  val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
+
+  private val probeLock = Any()
+  private val probeSemaphore = Semaphore(4)
+  private var navigationEpoch = 0L
+  private val seenCandidateUrls = HashSet<String>()
+  private val suppressedChildUrls = HashSet<String>()
+  private var activeProbesCount = 0
+
+  fun addCustomSite(
+    nameInput: String,
+    urlInput: String,
+  ): Boolean {
+    val normalizedUrl = UrlParser.normalizeUserUrl(urlInput) ?: return false
+    val host =
+      runCatching { URI(normalizedUrl).host?.removePrefix("www.") }.getOrNull().orEmpty()
+    val resolvedName = nameInput.trim().ifEmpty { host.ifEmpty { normalizedUrl } }
+    val subtitle = host.ifEmpty { normalizedUrl }
+
+    val newEntry =
+      QuickSiteShortcut(
+        name = resolvedName,
+        url = normalizedUrl,
+        subtitle = subtitle,
+        isCustom = true,
+      )
+
+    customSites.removeAll { it.url.equals(normalizedUrl, ignoreCase = true) }
+    if (builtInQuickSites.any { it.url.equals(normalizedUrl, ignoreCase = true) }) {
+      // Built-in site already exists; keep list clean without duplicate.
+      settingsStore?.setCustomSites(customSites.toList())
+      _uiState.update { it.copy(quickSites = customSites.toList() + builtInQuickSites) }
+      return true
+    }
+
+    customSites.add(0, newEntry)
+    settingsStore?.setCustomSites(customSites.toList())
+    _uiState.update { it.copy(quickSites = customSites.toList() + builtInQuickSites) }
+    return true
+  }
+
+  fun removeCustomSite(url: String) {
+    val removed = customSites.removeAll { it.url == url }
+    if (!removed) return
+    settingsStore?.setCustomSites(customSites.toList())
+    _uiState.update { it.copy(quickSites = customSites.toList() + builtInQuickSites) }
+  }
+
+  fun onAddressInputChanged(input: String) {
+    _uiState.update { it.copy(addressBarInput = input) }
+  }
+
+  fun submitAddressOrSearch() {
+    val resolved = UrlParser.resolveBrowserInput(_uiState.value.addressBarInput) ?: return
+    openUrl(resolved)
+  }
+
+  fun openUrl(url: String) {
+    val normalized = UrlParser.normalizeUserUrl(url) ?: return
+    resetProbeSession()
+    _uiState.update {
+      it.copy(
+        addressBarInput = normalized,
+        currentUrl = normalized,
+        pageTitle = null,
+        isLoading = true,
+        loadProgress = 5,
+        isProbingMedia = false,
+        detectedMedia = emptyList(),
+        suspectedAds = emptyList(),
+        pendingNavigationUrl = normalized,
+        blockedPopupUrl = null,
+      )
+    }
+  }
+
+  fun consumePendingNavigation() {
+    _uiState.update { it.copy(pendingNavigationUrl = null) }
+  }
+
+  fun goHome() {
+    resetProbeSession()
+    _uiState.update {
+      it.copy(
+        addressBarInput = "",
+        currentUrl = null,
+        pageTitle = null,
+        isLoading = false,
+        loadProgress = 0,
+        isProbingMedia = false,
+        detectedMedia = emptyList(),
+        suspectedAds = emptyList(),
+        pendingNavigationUrl = null,
+        blockedPopupUrl = null,
+      )
+    }
+  }
+
+  fun onPageStarted(url: String?) {
+    if (url.isNullOrBlank() || url == "about:blank") return
+    val urlChanged = _uiState.value.currentUrl != url
+    if (urlChanged) {
+      resetProbeSession()
+    }
+    _uiState.update { current ->
+      current.copy(
+        addressBarInput = url,
+        currentUrl = url,
+        isLoading = true,
+        loadProgress = 10,
+        isProbingMedia = if (urlChanged) false else current.isProbingMedia,
+        detectedMedia = if (urlChanged) emptyList() else current.detectedMedia,
+        suspectedAds = if (urlChanged) emptyList() else current.suspectedAds,
+        blockedPopupUrl = if (urlChanged) null else current.blockedPopupUrl,
+      )
+    }
+  }
+
+  fun onPageFinished(
+    url: String?,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+  ) {
+    _uiState.update { current ->
+      current.copy(
+        addressBarInput = url?.takeIf { it != "about:blank" } ?: current.addressBarInput,
+        currentUrl = url?.takeIf { it != "about:blank" } ?: current.currentUrl,
+        isLoading = false,
+        loadProgress = 100,
+        canGoBack = canGoBack,
+        canGoForward = canGoForward,
+      )
+    }
+  }
+
+  fun onNavigationHistoryChanged(
+    url: String?,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+  ) {
+    _uiState.update { current ->
+      current.copy(
+        addressBarInput = url?.takeIf { it != "about:blank" } ?: current.addressBarInput,
+        currentUrl = url?.takeIf { it != "about:blank" } ?: current.currentUrl,
+        canGoBack = canGoBack,
+        canGoForward = canGoForward,
+      )
+    }
+  }
+
+  fun onPageTitleChanged(title: String?) {
+    val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() && it != "about:blank" } ?: return
+    _uiState.update { it.copy(pageTitle = cleanTitle) }
+  }
+
+  fun onProgressChanged(progress: Int) {
+    _uiState.update {
+      it.copy(
+        loadProgress = progress.coerceIn(0, 100),
+        isLoading = progress in 1..99,
+      )
+    }
+  }
+
+  fun onNetworkRequestCaptured(
+    url: String,
+    method: String?,
+    headers: Map<String, String>,
+  ) {
+    val snapshot = _uiState.value
+    val candidate =
+      MediaSniffer.inspectNetworkRequest(
+        url = url,
+        method = method,
+        headers = headers,
+        pageUrl = snapshot.currentUrl,
+        pageTitle = snapshot.pageTitle,
+      ) ?: return
+
+    submitCandidatesForVerification(listOf(candidate))
+  }
+
+  fun onDomScanResult(
+    rawJsResult: String?,
+    pageUrl: String?,
+    pageTitle: String?,
+    userAgent: String?,
+  ) {
+    val parsed = BrowserDomScanner.parseScriptResult(rawJsResult)
+    if (parsed.isEmpty()) return
+    val detected =
+      BrowserDomScanner.toDetectedMedia(
+        candidates = parsed,
+        pageUrl = pageUrl ?: _uiState.value.currentUrl,
+        pageTitle = pageTitle ?: _uiState.value.pageTitle,
+        userAgent = userAgent,
+      )
+    if (detected.isEmpty()) return
+
+    // Enrich any already-verified stream immediately with DOM width/height/duration/ad cues,
+    // and probe any newly seen DOM candidates before displaying them.
+    _uiState.update { current ->
+      val combinedPool = current.detectedMedia + current.suspectedAds.map { it.media }
+      var updated = combinedPool
+      var changed = false
+      detected.forEach { candidate ->
+        if (updated.any { it.url == candidate.url }) {
+          updated = MediaSniffer.mergeCandidate(updated, candidate)
+          changed = true
+        }
+      }
+      if (changed) {
+        val classified = AdClassifier.classify(updated)
+        current.copy(
+          detectedMedia = classified.mainMedia,
+          suspectedAds = classified.suspectedAds,
+        )
+      } else {
+        current
+      }
+    }
+
+    submitCandidatesForVerification(detected)
+  }
+
+  fun clearDetectedMedia() {
+    resetProbeSession()
+    _uiState.update {
+      it.copy(
+        detectedMedia = emptyList(),
+        suspectedAds = emptyList(),
+        isProbingMedia = false,
+      )
+    }
+  }
+
+  fun toggleDesktopMode() {
+    _uiState.update { it.copy(isDesktopMode = !it.isDesktopMode) }
+  }
+
+  fun onPopupBlocked(url: String?) {
+    val validUrl = UrlParser.extractUrl(url) ?: return
+    _uiState.update { it.copy(blockedPopupUrl = validUrl) }
+  }
+
+  fun dismissBlockedPopup() {
+    _uiState.update { it.copy(blockedPopupUrl = null) }
+  }
+
+  fun openBlockedPopup() {
+    val target = _uiState.value.blockedPopupUrl ?: return
+    openUrl(target)
+  }
+
+  private fun resetProbeSession() {
+    synchronized(probeLock) {
+      navigationEpoch++
+      seenCandidateUrls.clear()
+      suppressedChildUrls.clear()
+      activeProbesCount = 0
+    }
+  }
+
+  private fun submitCandidatesForVerification(candidates: List<DetectedMedia>) {
+    val epoch: Long
+    val toProbe: List<DetectedMedia>
+    synchronized(probeLock) {
+      epoch = navigationEpoch
+      toProbe =
+        candidates.filter { candidate ->
+          candidate.url !in suppressedChildUrls && seenCandidateUrls.add(candidate.url)
+        }
+      if (toProbe.isEmpty()) return
+      activeProbesCount += toProbe.size
+    }
+
+    _uiState.update { it.copy(isProbingMedia = true) }
+
+    toProbe.forEach { candidate ->
+      viewModelScope.launch {
+        val outcome =
+          probeSemaphore.withPermit {
+            mediaProbeClient.probe(candidate)
+          }
+
+        val currentSuppressed: Set<String>
+        val stillProbing: Boolean
+        val acceptVerified: DetectedMedia?
+
+        synchronized(probeLock) {
+          if (epoch != navigationEpoch) {
+            return@launch
+          }
+          activeProbesCount = (activeProbesCount - 1).coerceAtLeast(0)
+          stillProbing = activeProbesCount > 0
+
+          if (outcome is ProbeOutcome.Verified) {
+            suppressedChildUrls.addAll(outcome.suppressedChildUrls)
+            acceptVerified =
+              if (outcome.media.url in suppressedChildUrls) {
+                null
+              } else {
+                outcome.media
+              }
+          } else {
+            acceptVerified = null
+          }
+          currentSuppressed = suppressedChildUrls.toSet()
+        }
+
+        _uiState.update { current ->
+          val combinedPool = current.detectedMedia + current.suspectedAds.map { it.media }
+          val filteredExisting = combinedPool.filterNot { it.url in currentSuppressed }
+          val merged =
+            if (acceptVerified != null) {
+              val withFreshTitle =
+                if (acceptVerified.title == null && current.pageTitle != null) {
+                  acceptVerified.copy(title = current.pageTitle)
+                } else {
+                  acceptVerified
+                }
+              MediaSniffer.mergeCandidate(filteredExisting, withFreshTitle)
+            } else {
+              filteredExisting
+            }
+          val classified = AdClassifier.classify(merged)
+          current.copy(
+            detectedMedia = classified.mainMedia,
+            suspectedAds = classified.suspectedAds,
+            isProbingMedia = stillProbing,
+          )
+        }
+      }
+    }
+  }
+}

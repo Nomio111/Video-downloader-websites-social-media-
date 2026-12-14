@@ -1,2 +1,42 @@
-# Video-downloader-websites-social-media-
-Video and audio downloader for websites and social media on Android - featuring an in-app browser with stream detection, quality selection, pause/resume, and background queue.
+# Video Downloader (Android)
+
+![Video Downloader Showcase](docs/video-downloader-showcase.jpg)
+
+Standalone Android video & audio downloader built with **Kotlin** and **Jetpack Compose**, powered by embedded `yt-dlp` and `FFmpeg` (`io.github.junkfood02.youtubedl-android`) plus a built-in WebView browser with live stream sniffing.
+
+## Features
+
+- **Download from any website (Built-in Browser + Stream Detector)**:
+  - Open any site on the **Browser** tab (or search via DuckDuckGo / Yandex / Quick sites, plus custom **+ Add site** bookmarks).
+  - Automatically intercepts `.mp4`, `.webm`, `.mov`, `.mkv`, HLS (`.m3u8`), and DASH (`.mpd`) streams from network requests and HTML5 `<video>` / `<source>` elements together with page `Referer`, `Origin`, `User-Agent`, and `CookieManager` cookies.
+  - Pre-verifies streams via `HttpMediaProbeClient` and `AndroidVideoMetadataExtractor` to filter out empty stubs, tiny placeholders, subtitle/audio-only playlists, and redundant HLS child variants.
+  - Separates probable pre-roll ads and short clips into a collapsible **Possible ads / short clips** section (`AdClassifier`).
+  - Indicates whether a stream is **Adaptive** (uses your selected quality) or **Fixed / Single stream** (warns if quality depends on the web player).
+- **Direct link extraction & HTTP fallback**:
+  - Paste or share (`ACTION_SEND`) URLs from social networks or websites; offers a one-tap **Open in Browser to detect video** button when direct extraction fails.
+  - Falls back to `DirectMediaDownloader` for progressive HTTP(S) video endpoints when needed.
+- **Pause, Resume & Background Queue (`ForegroundService`)**:
+  - Downloads continue in the background with a live progress bar, **Pause / Resume** (`--continue` for `yt-dlp` and `Range` resume for direct HTTP downloads), and **Cancel** controls both in the app and in notifications.
+  - Queue multiple links sequentially; completed banners shrink into a compact row once a new download starts.
+- **Quality & Audio Formats**:
+  - **Best MP4**, **1080p**, **720p**, **480p**, **360p**, **Audio only (`M4A` / `MP3`)**, and optional embedded **subtitles (`EN/RU`)**.
+- **Persistent `MediaStore` History & `yt-dlp` Settings**:
+  - Saved files in `Movies/VideoDownloader` and `Music/VideoDownloader` stay accessible after restart (Open / Share / Delete).
+  - Built-in **Stable / Nightly** `yt-dlp` updates, cache cleanup, and optional `cookies.txt` import.
+
+## Install Pre-built APK
+
+Download `app-debug.apk` from the **Releases** section of this repository and install it on an `arm64-v8a` Android device (Android 7.0+), or install via `adb` after building locally:
+
+```powershell
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+```
+
+## Build & Test Locally
+
+```powershell
+$env:JAVA_HOME = "C:\Users\HelloWorld\AppData\Local\Android\jdk-17\jdk-17.0.21.1+2"
+$env:ANDROID_HOME = "C:\Users\HelloWorld\AppData\Local\Android\Sdk"
+$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+```

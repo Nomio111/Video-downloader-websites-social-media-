@@ -1,0 +1,242 @@
+package com.example.videodownloader.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class MediaSnifferTest {
+  @Test
+  fun detectsHlsDashAndDirectVideoRequestsWithHeaders() {
+    val hls =
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/streams/master.m3u8?token=abc",
+        method = "GET",
+        headers =
+          mapOf(
+            "Referer" to "https://player.example.com/embed/1",
+            "Origin" to "https://player.example.com",
+            "User-Agent" to "CustomUA/1.0",
+          ),
+        pageUrl = "https://site.example.com/watch/1",
+        pageTitle = "Sample Movie",
+      )
+    assertNotNull(hls)
+    assertEquals(DetectedMediaType.HLS, hls!!.type)
+    assertEquals("master.m3u8", hls.fileName)
+    assertEquals("https://player.example.com/embed/1", hls.referer)
+    assertEquals("https://player.example.com", hls.origin)
+    assertEquals("CustomUA/1.0", hls.userAgent)
+
+    val dash =
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/dash/manifest.mpd",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = "https://site.example.com/watch/1",
+        pageTitle = "Sample Movie",
+      )
+    assertNotNull(dash)
+    assertEquals(DetectedMediaType.DASH, dash!!.type)
+    assertEquals("https://site.example.com/watch/1", dash.referer)
+
+    val mp4 =
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://media.example.org/videos/episode_01.mp4",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = "https://example.org/page",
+        pageTitle = "Episode 1",
+      )
+    assertNotNull(mp4)
+    assertEquals(DetectedMediaType.VIDEO, mp4!!.type)
+    assertEquals("episode_01.mp4", mp4.fileName)
+  }
+
+  @Test
+  fun ignoresSegmentsRangesTrackersAndStaticAssets() {
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/hls/seg-001.ts",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      ),
+    )
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/dash/chunk_12.m4s",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      ),
+    )
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/dash/init-v1.mp4",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      ),
+    )
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/videoplayback?mime=video%2Fmp4&range=0-65535",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      ),
+    )
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://doubleclick.net/ads/promo.mp4",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      ),
+    )
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/app.js",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      ),
+    )
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/video.mp4",
+        method = "POST",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      ),
+    )
+  }
+
+  @Test
+  fun domCandidateSupportsExtensionlessVideoAndRejectsBlobUrls() {
+    assertNull(
+      MediaSniffer.fromDomCandidate(
+        url = "blob:https://example.com/1234",
+        mimeType = "video/mp4",
+        pageUrl = "https://example.com",
+        pageTitle = "Blob",
+      ),
+    )
+
+    val domVideo =
+      MediaSniffer.fromDomCandidate(
+        url = "https://example.com/play.php?id=99",
+        mimeType = "video/mp4",
+        pageUrl = "https://example.com/watch",
+        pageTitle = "Watch Video",
+        width = 1920,
+        height = 1080,
+        durationSeconds = 125,
+      )
+    assertNotNull(domVideo)
+    assertEquals(DetectedMediaType.VIDEO, domVideo!!.type)
+    assertEquals("1080p", domVideo.qualityLabel)
+    assertEquals(125, domVideo.durationSeconds)
+  }
+
+  @Test
+  fun mergeCandidateDeduplicatesAndEnrichesMetadata() {
+    val first =
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/movie.mp4",
+        method = "GET",
+        headers = mapOf("Referer" to "https://example.com/embed"),
+        pageUrl = "https://example.com/watch",
+        pageTitle = "Movie",
+      )!!
+    val second =
+      MediaSniffer.fromDomCandidate(
+        url = "https://cdn.example.com/movie.mp4",
+        mimeType = "video/mp4",
+        pageUrl = "https://example.com/watch",
+        pageTitle = "Movie",
+        width = 1280,
+        height = 720,
+        durationSeconds = 90,
+      )!!
+
+    val merged = MediaSniffer.mergeCandidate(listOf(first), second)
+    assertEquals(1, merged.size)
+    assertEquals("720p", merged.first().qualityLabel)
+    assertEquals(90, merged.first().durationSeconds)
+    assertEquals("https://example.com/embed", merged.first().referer)
+  }
+
+  @Test
+  fun sanitizeFileTitleRemovesUnsafeAndPercentCharacters() {
+    assertEquals(
+      "100 Working Video Name",
+      MediaSniffer.sanitizeFileTitle("  100% Working: Video/Name?  "),
+    )
+  }
+
+  @Test
+  fun filtersTinyDomVideosAndAdMarkersWithoutBlockingRealMovieNames() {
+    assertNull(
+      MediaSniffer.fromDomCandidate(
+        url = "https://cdn.example.com/pixel.mp4",
+        mimeType = "video/mp4",
+        pageUrl = "https://example.com",
+        pageTitle = "Tiny",
+        width = 32,
+        height = 32,
+        durationSeconds = 10,
+      ),
+    )
+    assertNull(
+      MediaSniffer.fromDomCandidate(
+        url = "https://cdn.example.com/short.mp4",
+        mimeType = "video/mp4",
+        pageUrl = "https://example.com",
+        pageTitle = "Short",
+        width = 640,
+        height = 360,
+        durationSeconds = 1,
+      ),
+    )
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/ads/preroll_123.mp4",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      ),
+    )
+    assertNotNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/movies/Silent_Hill.mp4",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      ),
+    )
+  }
+
+  @Test
+  fun rankDetectedMediaPrioritizesStreamsAndLargerFiles() {
+    val smallVideo =
+      DetectedMedia("https://cdn.example.com/small.mp4", DetectedMediaType.VIDEO, "small.mp4", "cdn.example.com", fileSizeBytes = 500_000L)
+    val bigVideo =
+      DetectedMedia("https://cdn.example.com/big.mp4", DetectedMediaType.VIDEO, "big.mp4", "cdn.example.com", fileSizeBytes = 50_000_000L)
+    val hlsMaster =
+      DetectedMedia("https://cdn.example.com/master.m3u8", DetectedMediaType.HLS, "master.m3u8", "cdn.example.com", height = 1080)
+
+    val ranked = MediaSniffer.rankDetectedMedia(listOf(smallVideo, bigVideo, hlsMaster))
+    assertEquals(listOf(hlsMaster, bigVideo, smallVideo), ranked)
+  }
+}

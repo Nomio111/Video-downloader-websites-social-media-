@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist download arrow with Play triangle cutout + bottom tray -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M45,26.5h18c3.04,0 5.5,2.46 5.5,5.5v20h7.5L54,72.5L32,52h7.5V32c0,-3.04 2.46,-5.5 5.5,-5.5zM49.2,33.5v13.2L61.6,40.1L49.2,33.5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34.2,76.5h39.6a2.3,2.3 0 0,1 0,4.6H34.2a2.3,2.3 0 0,1 0,-4.6z" />
+</vector>

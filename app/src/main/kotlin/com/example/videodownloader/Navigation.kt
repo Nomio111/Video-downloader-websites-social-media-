@@ -1,0 +1,304 @@
+package com.example.videodownloader
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.webkit.CookieManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.ui.NavDisplay
+import com.example.videodownloader.data.AndroidVideoMetadataExtractor
+import com.example.videodownloader.data.DownloadRequestOptions
+import com.example.videodownloader.data.HttpMediaProbeClient
+import com.example.videodownloader.ui.browser.BrowserScreen
+import com.example.videodownloader.ui.browser.BrowserViewModel
+import com.example.videodownloader.ui.browser.rememberBrowserWebViewHolder
+import com.example.videodownloader.ui.main.MainScreen
+import com.example.videodownloader.ui.main.MainScreenViewModel
+import com.example.videodownloader.ui.main.openMediaItem
+import kotlinx.coroutines.launch
+
+private enum class AppTab(val label: String) {
+  DOWNLOADER("Downloader"),
+  BROWSER("Browser"),
+}
+
+private sealed interface PendingDownloadAction {
+  data object StartMain : PendingDownloadAction
+  data object AcceptClipboard : PendingDownloadAction
+  data class EnqueueCustom(val options: DownloadRequestOptions) : PendingDownloadAction
+}
+
+@Composable
+fun MainNavigation(
+  sharedText: String?,
+  onSharedTextConsumed: () -> Unit,
+) {
+  val backStack = rememberNavBackStack(Main)
+
+  NavDisplay(
+    backStack = backStack,
+    onBack = { backStack.removeLastOrNull() },
+    entryProvider =
+      entryProvider {
+        entry<Main> {
+          VideoDownloaderShell(
+            sharedText = sharedText,
+            onSharedTextConsumed = onSharedTextConsumed,
+          )
+        }
+      },
+  )
+}
+
+@Composable
+private fun VideoDownloaderShell(
+  sharedText: String?,
+  onSharedTextConsumed: () -> Unit,
+) {
+  val context = LocalContext.current
+  val app = context.applicationContext as VideoDownloaderApp
+  val mainViewModel: MainScreenViewModel = viewModel {
+    MainScreenViewModel(
+      repository = app.repository,
+      queueManager = app.queueManager,
+      settings = app.preferences,
+      initialEngineState = app.initState,
+    )
+  }
+  val browserViewModel: BrowserViewModel = viewModel {
+    BrowserViewModel(
+      mediaProbeClient =
+        HttpMediaProbeClient(
+          cookieProvider = { url ->
+            runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+          },
+          metadataExtractor = AndroidVideoMetadataExtractor::extract,
+        ),
+      settingsStore = app.preferences,
+    )
+  }
+  val webViewHolder = rememberBrowserWebViewHolder()
+  val snackbarHostState = remember { SnackbarHostState() }
+  val scope = rememberCoroutineScope()
+
+  var selectedTab by rememberSaveable { mutableStateOf(AppTab.DOWNLOADER) }
+  var pendingAction by remember { mutableStateOf<PendingDownloadAction?>(null) }
+
+  val mainState by mainViewModel.uiState.collectAsStateWithLifecycle()
+  val browserState by browserViewModel.uiState.collectAsStateWithLifecycle()
+
+  LaunchedEffect(sharedText) {
+    if (!sharedText.isNullOrBlank()) {
+      selectedTab = AppTab.DOWNLOADER
+    }
+  }
+
+  LaunchedEffect(mainViewModel) {
+    mainViewModel.completedEvents.collect { item ->
+      val result =
+        snackbarHostState.showSnackbar(
+          message = "Download complete: ${item.fileName}",
+          actionLabel = "Open",
+          withDismissAction = true,
+          duration = SnackbarDuration.Long,
+        )
+      if (result == SnackbarResult.ActionPerformed) {
+        openMediaItem(context, item)
+      }
+    }
+  }
+
+  fun performAction(action: PendingDownloadAction) {
+    when (action) {
+      PendingDownloadAction.StartMain -> mainViewModel.startDownload()
+      PendingDownloadAction.AcceptClipboard ->
+        mainViewModel.acceptClipboardSuggestion(startImmediately = true)
+      is PendingDownloadAction.EnqueueCustom -> {
+        val wasPaused = mainState.isPaused
+        mainViewModel.enqueueCustomDownload(action.options)
+        scope.launch {
+          val result =
+            snackbarHostState.showSnackbar(
+              message = if (wasPaused) "Added to queue (paused)" else "Added to download queue",
+              actionLabel = "View",
+              withDismissAction = true,
+              duration = SnackbarDuration.Short,
+            )
+          if (result == SnackbarResult.ActionPerformed) {
+            selectedTab = AppTab.DOWNLOADER
+          }
+        }
+      }
+    }
+  }
+
+  val storagePermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      val action = pendingAction
+      pendingAction = null
+      if (granted && action != null) {
+        performAction(action)
+      }
+    }
+
+  val notificationPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+      val action = pendingAction
+      pendingAction = null
+      if (action != null) {
+        performAction(action)
+      }
+    }
+
+  fun launchWithPermissions(action: PendingDownloadAction) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      val granted =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+          PackageManager.PERMISSION_GRANTED
+      if (!granted) {
+        pendingAction = action
+        storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        return
+      }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val notifGranted =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+          PackageManager.PERMISSION_GRANTED
+      if (!notifGranted) {
+        pendingAction = action
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        return
+      }
+    }
+    performAction(action)
+  }
+
+  val bottomBar: @Composable () -> Unit = {
+    val activeQueueCount =
+      (if (mainState.isDownloading || mainState.isPaused) 1 else 0) + mainState.queuedTasks.size
+    val detectedCount = browserState.detectedMedia.size
+
+    NavigationBar {
+      NavigationBarItem(
+        selected = selectedTab == AppTab.DOWNLOADER,
+        onClick = { selectedTab = AppTab.DOWNLOADER },
+        icon = {
+          BadgedBox(
+            badge = {
+              if (activeQueueCount > 0) {
+                Badge { Text(activeQueueCount.toString()) }
+              }
+            },
+          ) {
+            Icon(Icons.Default.Download, contentDescription = AppTab.DOWNLOADER.label)
+          }
+        },
+        label = { Text(AppTab.DOWNLOADER.label) },
+      )
+      NavigationBarItem(
+        selected = selectedTab == AppTab.BROWSER,
+        onClick = { selectedTab = AppTab.BROWSER },
+        icon = {
+          BadgedBox(
+            badge = {
+              if (detectedCount > 0) {
+                Badge { Text(detectedCount.toString()) }
+              }
+            },
+          ) {
+            Icon(Icons.Default.Language, contentDescription = AppTab.BROWSER.label)
+          }
+        },
+        label = { Text(AppTab.BROWSER.label) },
+      )
+    }
+  }
+
+  when (selectedTab) {
+    AppTab.DOWNLOADER -> {
+      MainScreen(
+        sharedText = sharedText,
+        onSharedTextConsumed = onSharedTextConsumed,
+        providedViewModel = mainViewModel,
+        snackbarHostState = snackbarHostState,
+        useExternalPermissionHandler = true,
+        onRequestDownloadWithPermissions = { fromClipboard ->
+          launchWithPermissions(
+            if (fromClipboard) {
+              PendingDownloadAction.AcceptClipboard
+            } else {
+              PendingDownloadAction.StartMain
+            },
+          )
+        },
+        onOpenUrlInBrowser = { targetUrl ->
+          browserViewModel.openUrl(targetUrl)
+          selectedTab = AppTab.BROWSER
+        },
+        bottomBar = bottomBar,
+      )
+    }
+
+    AppTab.BROWSER -> {
+      Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        bottomBar = bottomBar,
+      ) { innerPadding ->
+        BrowserScreen(
+          viewModel = browserViewModel,
+          webViewHolder = webViewHolder,
+          isTabVisible = true,
+          selectedQuality = mainState.selectedQuality,
+          selectedAudioFormat = mainState.selectedAudioFormat,
+          includeSubtitles = mainState.includeSubtitles,
+          onQualitySelected = mainViewModel::onQualitySelected,
+          onAudioFormatSelected = mainViewModel::onAudioFormatSelected,
+          onEnqueueDownload = { options ->
+            launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
+          },
+          onShowMessage = { msg ->
+            scope.launch {
+              snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+            }
+          },
+          onExitBrowserToDownloads = { selectedTab = AppTab.DOWNLOADER },
+          modifier = Modifier.padding(innerPadding),
+        )
+      }
+    }
+  }
+}

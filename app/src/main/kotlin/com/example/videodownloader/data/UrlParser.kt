@@ -56,6 +56,40 @@ object UrlParser {
     return "https://duckduckgo.com/?q=$encodedQuery"
   }
 
+  /** Returns true when the URL clearly points to a playlist/set/channel rather than one video. */
+  fun isPurePlaylistUrl(url: String?): Boolean {
+    val uri = runCatching { URI(url?.trim() ?: return false) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase().orEmpty()
+    val path = uri.path?.lowercase().orEmpty()
+    val query = uri.rawQuery?.lowercase().orEmpty()
+
+    if ((host == "youtube.com" || host.endsWith(".youtube.com")) && path == "/playlist") {
+      return query.contains("list=")
+    }
+    if (path.contains("/playlist/") || path.endsWith("/playlist")) return true
+    if (path.contains("/plst/")) return true
+    if (path.contains("/showcase/")) return true
+    if (host.contains("soundcloud.com") && path.contains("/sets/")) return true
+    if ((host == "youtube.com" || host.endsWith(".youtube.com")) &&
+      (path.endsWith("/videos") || path.endsWith("/playlists") || path.endsWith("/streams"))
+    ) {
+      return true
+    }
+    return false
+  }
+
+  /** Returns true when a URL is either a playlist URL or a video link containing a playlist reference. */
+  fun hasPlaylistHint(url: String?): Boolean {
+    if (isPurePlaylistUrl(url)) return true
+    val uri = runCatching { URI(url?.trim() ?: return false) }.getOrNull() ?: return false
+    val path = uri.path?.lowercase().orEmpty()
+    val query = uri.rawQuery?.lowercase().orEmpty()
+    return Regex("""(?:^|&)list=[^&]+""").containsMatchIn(query) ||
+      path.contains("playlist") ||
+      path.contains("/sets/") ||
+      path.contains("/album")
+  }
+
   private fun validateHttpUrl(candidate: String): String? =
     runCatching {
       val uri = URI(candidate)

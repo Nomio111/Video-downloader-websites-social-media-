@@ -23,6 +23,21 @@ interface SettingsStore {
 
   fun getCustomSites(): List<QuickSiteShortcut> = emptyList()
   fun setCustomSites(sites: List<QuickSiteShortcut>) = Unit
+
+  fun getBrowserHistory(): List<BrowserHistoryItem> = emptyList()
+  fun setBrowserHistory(history: List<BrowserHistoryItem>) = Unit
+
+  fun isBrowserAdBlockEnabled(): Boolean = true
+  fun setBrowserAdBlockEnabled(enabled: Boolean) = Unit
+
+  fun isAutoCheckAppUpdatesEnabled(): Boolean = true
+  fun setAutoCheckAppUpdatesEnabled(enabled: Boolean) = Unit
+
+  fun getLastAppUpdateCheckMs(): Long = 0L
+  fun setLastAppUpdateCheckMs(timestampMs: Long) = Unit
+
+  fun getSkippedAppUpdateTag(): String? = null
+  fun setSkippedAppUpdateTag(tag: String?) = Unit
 }
 
 /** Encodes/decodes custom quick sites as tab-separated lines for SharedPreferences storage. */
@@ -54,6 +69,42 @@ object QuickSiteCodec {
           isCustom = true,
         )
       }
+      .toList()
+  }
+
+  private fun sanitizeField(value: String): String =
+    value.replace(Regex("[\r\n\t]+"), " ").trim()
+}
+
+/** Encodes/decodes browser history entries as tab-separated lines for SharedPreferences storage. */
+object BrowserHistoryCodec {
+  const val MAX_ITEMS = 100
+
+  fun encode(items: List<BrowserHistoryItem>): String =
+    items.take(MAX_ITEMS).joinToString("\n") { item ->
+      val cleanTitle = sanitizeField(item.title)
+      val cleanUrl = sanitizeField(item.url)
+      "${item.visitedAtMs}\t$cleanTitle\t$cleanUrl"
+    }
+
+  fun decode(raw: String?): List<BrowserHistoryItem> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw
+      .lineSequence()
+      .mapNotNull { line ->
+        if (line.isBlank()) return@mapNotNull null
+        val parts = line.split('\t', limit = 3)
+        if (parts.size < 3) return@mapNotNull null
+        val timestamp = parts[0].toLongOrNull() ?: return@mapNotNull null
+        val title = parts[1].trim()
+        val url = UrlParser.normalizeUserUrl(parts[2]) ?: return@mapNotNull null
+        BrowserHistoryItem(
+          url = url,
+          title = title.ifEmpty { url },
+          visitedAtMs = timestamp,
+        )
+      }
+      .take(MAX_ITEMS)
       .toList()
   }
 
@@ -117,6 +168,40 @@ class AppPreferences(context: Context) : SettingsStore {
     prefs.edit().putString(KEY_CUSTOM_SITES, QuickSiteCodec.encode(sites)).apply()
   }
 
+  override fun getBrowserHistory(): List<BrowserHistoryItem> =
+    BrowserHistoryCodec.decode(prefs.getString(KEY_BROWSER_HISTORY, null))
+
+  override fun setBrowserHistory(history: List<BrowserHistoryItem>) {
+    prefs.edit().putString(KEY_BROWSER_HISTORY, BrowserHistoryCodec.encode(history)).apply()
+  }
+
+  override fun isBrowserAdBlockEnabled(): Boolean =
+    prefs.getBoolean(KEY_BROWSER_AD_BLOCK, true)
+
+  override fun setBrowserAdBlockEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_BROWSER_AD_BLOCK, enabled).apply()
+  }
+
+  override fun isAutoCheckAppUpdatesEnabled(): Boolean =
+    prefs.getBoolean(KEY_AUTO_CHECK_APP_UPDATES, true)
+
+  override fun setAutoCheckAppUpdatesEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_AUTO_CHECK_APP_UPDATES, enabled).apply()
+  }
+
+  override fun getLastAppUpdateCheckMs(): Long = prefs.getLong(KEY_LAST_APP_UPDATE_CHECK_MS, 0L)
+
+  override fun setLastAppUpdateCheckMs(timestampMs: Long) {
+    prefs.edit().putLong(KEY_LAST_APP_UPDATE_CHECK_MS, timestampMs).apply()
+  }
+
+  override fun getSkippedAppUpdateTag(): String? =
+    prefs.getString(KEY_SKIPPED_APP_UPDATE_TAG, null)
+
+  override fun setSkippedAppUpdateTag(tag: String?) {
+    prefs.edit().putString(KEY_SKIPPED_APP_UPDATE_TAG, tag).apply()
+  }
+
   private companion object {
     const val KEY_SELECTED_QUALITY = "selected_quality"
     const val KEY_AUDIO_FORMAT = "audio_format"
@@ -125,5 +210,10 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_UPDATE_CHANNEL = "update_channel"
     const val KEY_LAST_AUTO_UPDATE_MS = "last_auto_update_ms"
     const val KEY_CUSTOM_SITES = "custom_quick_sites"
+    const val KEY_BROWSER_HISTORY = "browser_history"
+    const val KEY_BROWSER_AD_BLOCK = "browser_ad_block"
+    const val KEY_AUTO_CHECK_APP_UPDATES = "auto_check_app_updates"
+    const val KEY_LAST_APP_UPDATE_CHECK_MS = "last_app_update_check_ms"
+    const val KEY_SKIPPED_APP_UPDATE_TAG = "skipped_app_update_tag"
   }
 }

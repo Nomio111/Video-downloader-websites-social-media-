@@ -9,6 +9,8 @@ import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.PausedDownloadTask
+import com.example.videodownloader.data.PlaylistEntry
+import com.example.videodownloader.data.PlaylistInfo
 import com.example.videodownloader.data.QueuedDownloadTask
 import com.example.videodownloader.data.VideoQuality
 import org.junit.Rule
@@ -117,5 +119,31 @@ class MainScreenTest {
     composeTestRule.onNodeWithText("Completed: first_video.mp4").assertExists()
     composeTestRule.onNodeWithContentDescription("Hide notification").assertExists()
     composeTestRule.onNodeWithText("Download complete!").assertDoesNotExist()
+  }
+
+  @Test
+  fun playlistHintAndPickerSheetRenderSelectedCount() {
+    val playlist =
+      PlaylistInfo(
+        title = "My Playlist",
+        sourceUrl = "https://www.youtube.com/playlist?list=PL1",
+        entries =
+          listOf(
+            PlaylistEntry("1", "First Video", "https://www.youtube.com/watch?v=1", 90),
+            PlaylistEntry("2", "Second Video", "https://www.youtube.com/watch?v=2", 120),
+          ),
+      )
+    setScreenContent(
+      MainUiState(
+        engineInitState = EngineInitState.Ready,
+        urlInput = "https://www.youtube.com/watch?v=1&list=PL1",
+        playlistPreview = playlist,
+        selectedPlaylistEntryUrls = setOf("https://www.youtube.com/watch?v=1"),
+      ),
+    )
+    composeTestRule.onNodeWithText("Load playlist").assertExists()
+    composeTestRule.onNodeWithText("My Playlist").assertExists()
+    composeTestRule.onNodeWithText("1. First Video").assertExists()
+    composeTestRule.onNodeWithText("Download (1)").assertExists()
   }
 }

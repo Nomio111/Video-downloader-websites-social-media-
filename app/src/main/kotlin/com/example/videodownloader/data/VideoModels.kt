@@ -1,6 +1,7 @@
 package com.example.videodownloader.data
 
 import java.net.URI
+import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 
 enum class VideoQuality(
@@ -33,6 +34,41 @@ data class DownloadHttpHeaders(
   val cookiesByUrl: Map<String, String> = emptyMap(),
 )
 
+data class DownloadTimeRange(
+  val startSeconds: Long? = null,
+  val endSeconds: Long? = null,
+) {
+  fun formattedStart(): String = formatTimecode(startSeconds ?: 0L)
+
+  fun formattedEnd(): String = endSeconds?.let(::formatTimecode) ?: "End"
+
+  fun displayLabel(): String = "${formattedStart()} – ${formattedEnd()}"
+
+  fun toYtDlpSectionSpec(): String {
+    val startSpec = formatTimecode(startSeconds ?: 0L)
+    val endSpec = endSeconds?.let(::formatTimecode) ?: "inf"
+    return "*$startSpec-$endSpec"
+  }
+
+  fun toFileNameTag(): String {
+    val startTag = formatTimecode(startSeconds ?: 0L).replace(':', '-')
+    val endTag = (endSeconds?.let(::formatTimecode) ?: "end").replace(':', '-')
+    return "${startTag}_to_${endTag}"
+  }
+}
+
+fun formatTimecode(totalSeconds: Long): String {
+  val safe = totalSeconds.coerceAtLeast(0L)
+  val hours = safe / 3600L
+  val minutes = (safe % 3600L) / 60L
+  val seconds = safe % 60L
+  return if (hours > 0L) {
+    String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
+  } else {
+    String.format(Locale.US, "%02d:%02d", minutes, seconds)
+  }
+}
+
 data class DownloadRequestOptions(
   val url: String,
   val quality: VideoQuality,
@@ -42,6 +78,7 @@ data class DownloadRequestOptions(
   val pageUrl: String? = null,
   val headers: DownloadHttpHeaders? = null,
   val allowDirectFallback: Boolean = false,
+  val timeRange: DownloadTimeRange? = null,
 )
 
 data class QueuedDownloadTask(
@@ -80,6 +117,35 @@ data class QuickSiteShortcut(
   val isCustom: Boolean = false,
 )
 
+data class BrowserHistoryItem(
+  val url: String,
+  val title: String,
+  val visitedAtMs: Long,
+)
+
+data class PlaylistEntry(
+  val id: String,
+  val title: String,
+  val url: String,
+  val durationSeconds: Int? = null,
+  val uploader: String? = null,
+)
+
+data class PlaylistInfo(
+  val title: String,
+  val sourceUrl: String,
+  val entries: List<PlaylistEntry>,
+)
+
+data class VideoPreviewInfo(
+  val sourceUrl: String,
+  val title: String,
+  val uploader: String? = null,
+  val durationSeconds: Int? = null,
+  val thumbnailUrl: String? = null,
+  val estimatedSizesByQuality: Map<VideoQuality, Long> = emptyMap(),
+)
+
 enum class EngineUpdateStatus {
   DONE,
   ALREADY_UP_TO_DATE,
@@ -116,6 +182,17 @@ interface VideoRepository {
   suspend fun importCookies(sourceUri: String): Boolean = false
 
   fun clearCookies() = Unit
+
+  suspend fun fetchPlaylist(url: String): PlaylistInfo =
+    PlaylistInfo(title = "", sourceUrl = url, entries = emptyList())
+
+  fun cancelPlaylistFetch() = Unit
+
+  suspend fun fetchVideoPreview(url: String): VideoPreviewInfo? = null
+
+  fun cancelPreviewFetch() = Unit
+
+  suspend fun pruneOrphanedPartialJobs(retainedProcessIds: Set<String>) = Unit
 }
 
 /** Formats raw yt-dlp or direct-download error output into a concise, actionable message. */

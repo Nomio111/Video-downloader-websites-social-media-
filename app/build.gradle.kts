@@ -1,8 +1,18 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
 }
+
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties =
+  Properties().apply {
+    if (keystorePropertiesFile.isFile) {
+      keystorePropertiesFile.inputStream().use { load(it) }
+    }
+  }
 
 android {
   namespace = "com.example.videodownloader"
@@ -11,16 +21,31 @@ android {
     applicationId = "com.example.videodownloader"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1"
     ndk {
       abiFilters += listOf("arm64-v8a")
+    }
+  }
+
+  signingConfigs {
+    if (keystorePropertiesFile.isFile) {
+      create("release") {
+        val storePath = keystoreProperties.getProperty("storeFile").orEmpty()
+        if (storePath.isNotBlank()) {
+          storeFile = file(storePath)
+        }
+        storePassword = keystoreProperties.getProperty("storePassword")
+        keyAlias = keystoreProperties.getProperty("keyAlias")
+        keyPassword = keystoreProperties.getProperty("keyPassword")
+      }
     }
   }
 
   buildTypes {
     release {
       isMinifyEnabled = false
+      signingConfig = signingConfigs.findByName("release")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }

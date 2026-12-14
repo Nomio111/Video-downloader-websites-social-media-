@@ -57,6 +57,7 @@ private enum class AppTab(val label: String) {
 private sealed interface PendingDownloadAction {
   data object StartMain : PendingDownloadAction
   data object AcceptClipboard : PendingDownloadAction
+  data object DownloadPlaylistSelection : PendingDownloadAction
   data class EnqueueCustom(val options: DownloadRequestOptions) : PendingDownloadAction
 }
 
@@ -95,6 +96,8 @@ private fun VideoDownloaderShell(
       queueManager = app.queueManager,
       settings = app.preferences,
       initialEngineState = app.initState,
+      appUpdateRepository = app.appUpdateRepository,
+      currentAppVersion = app.currentVersionName,
     )
   }
   val browserViewModel: BrowserViewModel = viewModel {
@@ -145,6 +148,8 @@ private fun VideoDownloaderShell(
       PendingDownloadAction.StartMain -> mainViewModel.startDownload()
       PendingDownloadAction.AcceptClipboard ->
         mainViewModel.acceptClipboardSuggestion(startImmediately = true)
+      PendingDownloadAction.DownloadPlaylistSelection ->
+        mainViewModel.downloadSelectedPlaylistEntries()
       is PendingDownloadAction.EnqueueCustom -> {
         val wasPaused = mainState.isPaused
         mainViewModel.enqueueCustomDownload(action.options)
@@ -263,6 +268,9 @@ private fun VideoDownloaderShell(
               PendingDownloadAction.StartMain
             },
           )
+        },
+        onRequestPlaylistDownloadWithPermissions = {
+          launchWithPermissions(PendingDownloadAction.DownloadPlaylistSelection)
         },
         onOpenUrlInBrowser = { targetUrl ->
           browserViewModel.openUrl(targetUrl)

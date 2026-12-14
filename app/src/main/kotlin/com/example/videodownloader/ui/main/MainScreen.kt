@@ -5,13 +5,19 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,12 +33,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -48,7 +57,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -69,22 +78,32 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -93,14 +112,27 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.R
 import com.example.videodownloader.VideoDownloaderApp
+import com.example.videodownloader.data.AppReleaseInfo
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
+import com.example.videodownloader.data.PlaylistEntry
+import com.example.videodownloader.data.PlaylistInfo
 import com.example.videodownloader.data.QueuedDownloadTask
+import com.example.videodownloader.data.TimeRangeParseResult
+import com.example.videodownloader.data.TimeRangeParser
 import com.example.videodownloader.data.UrlParser
+import com.example.videodownloader.data.VideoPreviewInfo
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.formatFileSize
+import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun MainScreen(
@@ -110,6 +142,7 @@ fun MainScreen(
   providedViewModel: MainScreenViewModel? = null,
   snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
   onRequestDownloadWithPermissions: (fromClipboardSuggestion: Boolean) -> Unit = {},
+  onRequestPlaylistDownloadWithPermissions: () -> Unit = {},
   onOpenUrlInBrowser: (String) -> Unit = {},
   bottomBar: @Composable () -> Unit = {},
   useExternalPermissionHandler: Boolean = false,
@@ -125,6 +158,8 @@ fun MainScreen(
             queueManager = app.queueManager,
             settings = app.preferences,
             initialEngineState = app.initState,
+            appUpdateRepository = app.appUpdateRepository,
+            currentAppVersion = app.currentVersionName,
           )
         }
       }
@@ -167,28 +202,76 @@ fun MainScreen(
 
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   var pendingClipboardStart by remember { mutableStateOf(false) }
+  var pendingPlaylistStart by remember { mutableStateOf(false) }
+  var pendingInstallApkFile by remember { mutableStateOf<File?>(null) }
+
+  val unknownSourcesLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+      val apkFile = pendingInstallApkFile
+      pendingInstallApkFile = null
+      if (apkFile != null && apkFile.isFile) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+          context.packageManager.canRequestPackageInstalls()
+        ) {
+          launchApkInstaller(context, apkFile)
+        }
+      }
+    }
+
+  fun installApkOrRequestPermission(apkFile: File) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+      !context.packageManager.canRequestPackageInstalls()
+    ) {
+      pendingInstallApkFile = apkFile
+      val permissionIntent =
+        Intent(
+          Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+          Uri.parse("package:${context.packageName}"),
+        )
+      runCatching { unknownSourcesLauncher.launch(permissionIntent) }
+      return
+    }
+    launchApkInstaller(context, apkFile)
+  }
+
+  LaunchedEffect(viewModel) {
+    viewModel.apkInstallEvents.collect { apkFile ->
+      installApkOrRequestPermission(apkFile)
+    }
+  }
 
   val storagePermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       if (granted) {
-        if (pendingClipboardStart) {
-          pendingClipboardStart = false
-          viewModel.acceptClipboardSuggestion(startImmediately = true)
-        } else {
-          viewModel.startDownload()
+        when {
+          pendingPlaylistStart -> {
+            pendingPlaylistStart = false
+            viewModel.downloadSelectedPlaylistEntries()
+          }
+          pendingClipboardStart -> {
+            pendingClipboardStart = false
+            viewModel.acceptClipboardSuggestion(startImmediately = true)
+          }
+          else -> viewModel.startDownload()
         }
       } else {
         pendingClipboardStart = false
+        pendingPlaylistStart = false
       }
     }
 
   val notificationPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-      if (pendingClipboardStart) {
-        pendingClipboardStart = false
-        viewModel.acceptClipboardSuggestion(startImmediately = true)
-      } else {
-        viewModel.startDownload()
+      when {
+        pendingPlaylistStart -> {
+          pendingPlaylistStart = false
+          viewModel.downloadSelectedPlaylistEntries()
+        }
+        pendingClipboardStart -> {
+          pendingClipboardStart = false
+          viewModel.acceptClipboardSuggestion(startImmediately = true)
+        }
+        else -> viewModel.startDownload()
       }
     }
 
@@ -205,6 +288,7 @@ fun MainScreen(
       return
     }
     pendingClipboardStart = fromClipboardSuggestion
+    pendingPlaylistStart = false
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
       val granted =
         ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
@@ -231,6 +315,35 @@ fun MainScreen(
     }
   }
 
+  fun launchPlaylistDownloadWithPermissions() {
+    if (useExternalPermissionHandler) {
+      onRequestPlaylistDownloadWithPermissions()
+      return
+    }
+    pendingPlaylistStart = true
+    pendingClipboardStart = false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      val granted =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+          PackageManager.PERMISSION_GRANTED
+      if (!granted) {
+        storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        return
+      }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val notifGranted =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+          PackageManager.PERMISSION_GRANTED
+      if (!notifGranted) {
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        return
+      }
+    }
+    pendingPlaylistStart = false
+    viewModel.downloadSelectedPlaylistEntries()
+  }
+
   MainScreenContent(
     state = uiState,
     snackbarHostState = snackbarHostState,
@@ -238,15 +351,26 @@ fun MainScreen(
     onPasteClicked = {
       val text = readClipboardText(context)
       if (!text.isNullOrBlank()) {
-        viewModel.onUrlChanged(text)
+        viewModel.onUrlChanged(text, immediatePreview = true)
       }
     },
+    onRefreshPreviewClicked = viewModel::refreshVideoPreview,
+    onCancelPreviewClicked = viewModel::cancelVideoPreview,
+    onAutoCheckAppUpdatesChanged = viewModel::onAutoCheckAppUpdatesChanged,
+    onCheckAppUpdatesClicked = viewModel::checkForAppUpdatesManually,
+    onOpenAppUpdateDialog = viewModel::openAppUpdateDialog,
+    onDismissAppUpdateDialog = viewModel::dismissAppUpdateDialog,
+    onDownloadAndInstallUpdate = viewModel::downloadAndInstallAppUpdate,
+    onCancelAppUpdateDownload = viewModel::cancelAppUpdateDownload,
     onAcceptClipboardPaste = { viewModel.acceptClipboardSuggestion(startImmediately = false) },
     onAcceptClipboardDownload = { launchDownloadWithPermissions(fromClipboardSuggestion = true) },
     onDismissClipboard = viewModel::dismissClipboardSuggestion,
     onQualitySelected = viewModel::onQualitySelected,
     onAudioFormatSelected = viewModel::onAudioFormatSelected,
     onIncludeSubtitlesChanged = viewModel::onIncludeSubtitlesChanged,
+    onCutSectionEnabledChanged = viewModel::onCutSectionEnabledChanged,
+    onCutStartChanged = viewModel::onCutStartChanged,
+    onCutEndChanged = viewModel::onCutEndChanged,
     onAutoDownloadSharedChanged = viewModel::onAutoDownloadSharedChanged,
     onUpdateChannelSelected = viewModel::onUpdateChannelSelected,
     onDownloadClicked = { launchDownloadWithPermissions(fromClipboardSuggestion = false) },
@@ -254,6 +378,14 @@ fun MainScreen(
     onResumeClicked = viewModel::resumeDownload,
     onCancelPausedClicked = viewModel::cancelPausedDownload,
     onCancelClicked = viewModel::cancelDownload,
+    onLoadPlaylistClicked = { viewModel.loadPlaylist() },
+    onCancelPlaylistLoad = viewModel::cancelPlaylistLoad,
+    onTogglePlaylistEntry = viewModel::togglePlaylistEntry,
+    onSelectAllPlaylist = viewModel::selectAllPlaylistEntries,
+    onDeselectAllPlaylist = viewModel::deselectAllPlaylistEntries,
+    onDismissPlaylistPreview = viewModel::dismissPlaylistPreview,
+    onDownloadSelectedPlaylist = { launchPlaylistDownloadWithPermissions() },
+    onClearQueue = viewModel::clearQueue,
     onRemoveFromQueue = viewModel::removeFromQueue,
     onDismissCompletedBanner = viewModel::dismissCompletedBanner,
     onAttachCookiesClicked = { cookiesPickerLauncher.launch(arrayOf("text/plain", "*/*")) },
@@ -301,6 +433,25 @@ internal fun MainScreenContent(
   onPauseClicked: () -> Unit = {},
   onResumeClicked: () -> Unit = {},
   onCancelPausedClicked: () -> Unit = {},
+  onLoadPlaylistClicked: () -> Unit = {},
+  onCancelPlaylistLoad: () -> Unit = {},
+  onTogglePlaylistEntry: (String) -> Unit = {},
+  onSelectAllPlaylist: () -> Unit = {},
+  onDeselectAllPlaylist: () -> Unit = {},
+  onDismissPlaylistPreview: () -> Unit = {},
+  onDownloadSelectedPlaylist: () -> Unit = {},
+  onClearQueue: () -> Unit = {},
+  onCutSectionEnabledChanged: (Boolean) -> Unit = {},
+  onCutStartChanged: (String) -> Unit = {},
+  onCutEndChanged: (String) -> Unit = {},
+  onRefreshPreviewClicked: () -> Unit = {},
+  onCancelPreviewClicked: () -> Unit = {},
+  onAutoCheckAppUpdatesChanged: (Boolean) -> Unit = {},
+  onCheckAppUpdatesClicked: () -> Unit = {},
+  onOpenAppUpdateDialog: () -> Unit = {},
+  onDismissAppUpdateDialog: (skipThisVersion: Boolean) -> Unit = {},
+  onDownloadAndInstallUpdate: () -> Unit = {},
+  onCancelAppUpdateDownload: () -> Unit = {},
 ) {
   var showSettingsSheet by remember { mutableStateOf(false) }
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
@@ -310,12 +461,13 @@ internal fun MainScreenContent(
     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     bottomBar = bottomBar,
     topBar = {
-      CenterAlignedTopAppBar(
+      TopAppBar(
         title = { Text(stringResource(R.string.app_name)) },
         colors =
           TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
           ),
         actions = {
           IconButton(
@@ -395,19 +547,94 @@ internal fun MainScreenContent(
       }
 
       val normalizedInputUrl = UrlParser.normalizeUserUrl(state.urlInput)
+      val activePreview =
+        state.videoPreview?.takeIf { normalizedInputUrl != null && it.sourceUrl == normalizedInputUrl }
       if (normalizedInputUrl != null) {
         item {
-          OutlinedButton(
-            onClick = { onOpenUrlInBrowser(normalizedInputUrl) },
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Icon(
-              Icons.Default.Language,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Open in Browser & detect streams")
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+              onClick = { onOpenUrlInBrowser(normalizedInputUrl) },
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Icon(
+                Icons.Default.Language,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Open in Browser & detect streams")
+            }
+            if (UrlParser.hasPlaylistHint(normalizedInputUrl)) {
+              FilledTonalButton(
+                onClick = onLoadPlaylistClicked,
+                enabled = !state.isLoadingPlaylist && state.engineInitState is EngineInitState.Ready,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Icon(
+                  Icons.AutoMirrored.Filled.PlaylistPlay,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (state.isLoadingPlaylist) "Loading playlist..." else "Load playlist")
+              }
+            }
+          }
+        }
+
+        if (!UrlParser.isPurePlaylistUrl(normalizedInputUrl)) {
+          when {
+            state.isLoadingPreview -> {
+              item(key = "preview_loading") {
+                Card(
+                  colors =
+                    CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text(
+                      text = "Loading preview & quality sizes...",
+                      style = MaterialTheme.typography.bodySmall,
+                      modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onCancelPreviewClicked) {
+                      Text("Stop")
+                    }
+                  }
+                }
+              }
+            }
+            activePreview != null -> {
+              item(key = "preview_card") {
+                VideoPreviewCard(
+                  preview = activePreview,
+                  onRefresh = onRefreshPreviewClicked,
+                )
+              }
+            }
+            state.previewError && state.engineInitState is EngineInitState.Ready -> {
+              item(key = "preview_error") {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Text(
+                    text = "Preview unavailable for this link",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  TextButton(onClick = onRefreshPreviewClicked) {
+                    Text("Retry preview")
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -418,10 +645,17 @@ internal fun MainScreenContent(
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           VideoQuality.entries.forEach { quality ->
+            val approxBytes = activePreview?.estimatedSizesByQuality?.get(quality)
+            val chipLabel =
+              if (approxBytes != null && approxBytes > 0L) {
+                "${quality.label} • ~${formatFileSize(approxBytes)}"
+              } else {
+                quality.label
+              }
             FilterChip(
               selected = state.selectedQuality == quality,
               onClick = { onQualitySelected(quality) },
-              label = { Text(quality.label) },
+              label = { Text(chipLabel) },
             )
           }
         }
@@ -447,6 +681,29 @@ internal fun MainScreenContent(
               label = { Text("Subtitles (EN/RU)") },
             )
           }
+          FilterChip(
+            selected = state.isCutSectionEnabled,
+            onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
+            leadingIcon = {
+              Icon(
+                Icons.Default.ContentCut,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+            },
+            label = { Text("Cut fragment") },
+          )
+        }
+      }
+
+      if (state.isCutSectionEnabled) {
+        item {
+          TimeRangeSelectorCard(
+            startInput = state.cutStartInput,
+            endInput = state.cutEndInput,
+            onStartChanged = onCutStartChanged,
+            onEndChanged = onCutEndChanged,
+          )
         }
       }
 
@@ -553,6 +810,32 @@ internal fun MainScreenContent(
         }
       }
 
+      if (state.isLoadingPlaylist) {
+        item {
+          Card(
+            colors =
+              CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+              Spacer(modifier = Modifier.width(12.dp))
+              Text(
+                text = "Loading playlist items...",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+              )
+              TextButton(onClick = onCancelPlaylistLoad) {
+                Text("Cancel")
+              }
+            }
+          }
+        }
+      }
+
       if (state.isDownloading || state.isPaused || state.statusMessage != null) {
         item {
           Card(modifier = Modifier.fillMaxWidth()) {
@@ -563,8 +846,9 @@ internal fun MainScreenContent(
               if (state.isDownloading || state.isPaused) {
                 val displayTask = state.activeTask ?: state.pausedTask?.task
                 displayTask?.let { task ->
+                  val rangeTag = task.options.timeRange?.let { " • ${it.displayLabel()}" }.orEmpty()
                   Text(
-                    text = "${task.options.quality.label} • ${task.options.customTitle ?: task.options.url}",
+                    text = "${task.options.quality.label}$rangeTag • ${task.options.customTitle ?: task.options.url}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -607,6 +891,7 @@ internal fun MainScreenContent(
           ActiveQueueSection(
             queuedTasks = state.queuedTasks,
             onRemove = onRemoveFromQueue,
+            onClearAll = onClearQueue,
           )
         }
       }
@@ -690,6 +975,12 @@ internal fun MainScreenContent(
       state = state,
       onDismiss = { showSettingsSheet = false },
       onAutoDownloadSharedChanged = onAutoDownloadSharedChanged,
+      onAutoCheckAppUpdatesChanged = onAutoCheckAppUpdatesChanged,
+      onCheckAppUpdatesClicked = onCheckAppUpdatesClicked,
+      onOpenAppUpdateDialog = {
+        showSettingsSheet = false
+        onOpenAppUpdateDialog()
+      },
       onUpdateChannelSelected = onUpdateChannelSelected,
       onUpdateEngineClicked = onUpdateEngineClicked,
       onClearCacheClicked = onClearCacheClicked,
@@ -699,8 +990,42 @@ internal fun MainScreenContent(
     )
   }
 
+  if (state.showAppUpdateDialog) {
+    state.availableAppUpdate?.let { release ->
+      AppUpdateDialog(
+        release = release,
+        currentVersion = state.currentAppVersion,
+        isDownloading = state.isDownloadingAppUpdate,
+        downloadProgressPercent = state.appUpdateDownloadProgress,
+        isReadyToInstall = state.appUpdateDownloadedApkPath != null,
+        downloadError = state.appUpdateDownloadError,
+        onDownloadAndInstall = onDownloadAndInstallUpdate,
+        onCancelDownload = onCancelAppUpdateDownload,
+        onDismiss = onDismissAppUpdateDialog,
+      )
+    }
+  }
+
   if (showCookiesHelpDialog) {
     CookiesHelpDialog(onDismiss = { showCookiesHelpDialog = false })
+  }
+
+  state.playlistPreview?.let { playlist ->
+    PlaylistPickerSheet(
+      playlist = playlist,
+      selectedUrls = state.selectedPlaylistEntryUrls,
+      qualityLabel =
+        if (state.selectedQuality.isAudioOnly) {
+          "Audio (${state.selectedAudioFormat.label})"
+        } else {
+          state.selectedQuality.label
+        },
+      onToggleEntry = onTogglePlaylistEntry,
+      onSelectAll = onSelectAllPlaylist,
+      onDeselectAll = onDeselectAllPlaylist,
+      onDownloadSelected = onDownloadSelectedPlaylist,
+      onDismiss = onDismissPlaylistPreview,
+    )
   }
 }
 
@@ -751,40 +1076,414 @@ private fun ClipboardBanner(
 }
 
 @Composable
+private fun VideoPreviewCard(
+  preview: VideoPreviewInfo,
+  onRefresh: () -> Unit,
+) {
+  val thumbnailBitmap by
+    produceState<ImageBitmap?>(initialValue = null, key1 = preview.thumbnailUrl) {
+      value = preview.thumbnailUrl?.let { loadPreviewThumbnailBitmap(it) }
+    }
+  val durationLabel = preview.durationSeconds?.takeIf { it > 0 }?.let { formatTimecode(it.toLong()) }
+  val metaLine =
+    listOfNotNull(
+      durationLabel,
+      preview.uploader?.takeIf { it.isNotBlank() },
+    ).joinToString(" • ")
+
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Box(
+        modifier =
+          Modifier
+            .width(116.dp)
+            .height(66.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.secondaryContainer),
+        contentAlignment = Alignment.Center,
+      ) {
+        val bmp = thumbnailBitmap
+        if (bmp != null) {
+          Image(
+            bitmap = bmp,
+            contentDescription = preview.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
+        } else {
+          Icon(
+            imageVector = Icons.Default.PlayArrow,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(28.dp),
+          )
+        }
+        if (durationLabel != null) {
+          Box(
+            modifier =
+              Modifier
+                .align(Alignment.BottomEnd)
+                .padding(4.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color.Black.copy(alpha = 0.74f))
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+          ) {
+            Text(
+              text = durationLabel,
+              style = MaterialTheme.typography.labelSmall,
+              color = Color.White,
+            )
+          }
+        }
+      }
+
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Text(
+          text = preview.title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Medium,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (metaLine.isNotEmpty()) {
+          Text(
+            text = metaLine,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+
+      IconButton(
+        onClick = onRefresh,
+        modifier = Modifier.size(30.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Default.Refresh,
+          contentDescription = "Refresh preview",
+          modifier = Modifier.size(18.dp),
+        )
+      }
+    }
+  }
+}
+
+private suspend fun loadPreviewThumbnailBitmap(url: String): ImageBitmap? =
+  withContext(Dispatchers.IO) {
+    var conn: HttpURLConnection? = null
+    try {
+      conn =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+          connectTimeout = 8_000
+          readTimeout = 8_000
+          instanceFollowRedirects = true
+          setRequestProperty("User-Agent", "Mozilla/5.0 (Android)")
+        }
+      if (conn.responseCode !in 200..299) return@withContext null
+
+      val maxBytes = 2 * 1024 * 1024
+      val bytes =
+        conn.inputStream.use { input ->
+          val out = ByteArrayOutputStream()
+          val buf = ByteArray(8192)
+          var total = 0
+          while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) return@withContext null
+            out.write(buf, 0, read)
+          }
+          out.toByteArray()
+        }
+
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+
+      var sampleSize = 1
+      val targetMaxDim = 480
+      while (bounds.outWidth / sampleSize > targetMaxDim * 2 ||
+        bounds.outHeight / sampleSize > targetMaxDim * 2
+      ) {
+        sampleSize *= 2
+      }
+      val decodeOpts =
+        BitmapFactory.Options().apply {
+          inSampleSize = sampleSize
+          inPreferredConfig = Bitmap.Config.RGB_565
+        }
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()
+    } catch (_: Exception) {
+      null
+    } finally {
+      conn?.disconnect()
+    }
+  }
+
+@Composable
+private fun TimeRangeSelectorCard(
+  startInput: String,
+  endInput: String,
+  onStartChanged: (String) -> Unit,
+  onEndChanged: (String) -> Unit,
+) {
+  val parseResult = remember(startInput, endInput) { TimeRangeParser.parse(startInput, endInput) }
+  val isError = parseResult is TimeRangeParseResult.Error
+
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Default.ContentCut,
+          contentDescription = null,
+          modifier = Modifier.size(16.dp),
+          tint = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+          text = "Time interval",
+          style = MaterialTheme.typography.titleSmall,
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedTextField(
+          value = startInput,
+          onValueChange = onStartChanged,
+          label = { Text("From") },
+          placeholder = { Text("01:20") },
+          singleLine = true,
+          isError = isError,
+          modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+          value = endInput,
+          onValueChange = onEndChanged,
+          label = { Text("To") },
+          placeholder = { Text("03:45") },
+          singleLine = true,
+          isError = isError,
+          modifier = Modifier.weight(1f),
+        )
+      }
+
+      val helperText =
+        when (parseResult) {
+          TimeRangeParseResult.Empty ->
+            "Formats: MM:SS, HH:MM:SS, or seconds. Leave one side empty for start/end."
+          is TimeRangeParseResult.Error -> parseResult.message
+          is TimeRangeParseResult.Valid ->
+            "Downloads only ${parseResult.range.displayLabel()} (--download-sections)"
+        }
+      Text(
+        text = helperText,
+        style = MaterialTheme.typography.bodySmall,
+        color =
+          when (parseResult) {
+            is TimeRangeParseResult.Error -> MaterialTheme.colorScheme.error
+            is TimeRangeParseResult.Valid -> MaterialTheme.colorScheme.primary
+            TimeRangeParseResult.Empty -> MaterialTheme.colorScheme.onSurfaceVariant
+          },
+      )
+    }
+  }
+}
+
+@Composable
 private fun ActiveQueueSection(
   queuedTasks: List<QueuedDownloadTask>,
   onRemove: (String) -> Unit,
+  onClearAll: () -> Unit,
 ) {
   Card(modifier = Modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text(
-        text = "Queued (${queuedTasks.size})",
-        style = MaterialTheme.typography.titleSmall,
-      )
-      queuedTasks.forEach { task ->
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = task.options.url,
-              style = MaterialTheme.typography.bodySmall,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = task.options.quality.label,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          IconButton(onClick = { onRemove(task.id) }) {
-            Icon(Icons.Default.Close, contentDescription = "Remove from queue")
+      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+          text = "Queued (${queuedTasks.size})",
+          style = MaterialTheme.typography.titleSmall,
+          modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onClearAll) {
+          Text("Clear")
+        }
+      }
+      Column(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        queuedTasks.forEach { task ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = task.options.customTitle ?: task.options.url,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              val rangeTag = task.options.timeRange?.let { " • ${it.displayLabel()}" }.orEmpty()
+              Text(
+                text = "${task.options.quality.label}$rangeTag",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            IconButton(onClick = { onRemove(task.id) }) {
+              Icon(Icons.Default.Close, contentDescription = "Remove from queue")
+            }
           }
         }
       }
     }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaylistPickerSheet(
+  playlist: PlaylistInfo,
+  selectedUrls: Set<String>,
+  qualityLabel: String,
+  onToggleEntry: (String) -> Unit,
+  onSelectAll: () -> Unit,
+  onDeselectAll: () -> Unit,
+  onDownloadSelected: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val selectedCount = playlist.entries.count { it.url in selectedUrls }
+
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Text(
+        text = playlist.title.ifBlank { "Playlist" },
+        style = MaterialTheme.typography.titleLarge,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = "${playlist.entries.size} items • Selected: $selectedCount • $qualityLabel",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onSelectAll) { Text("Select all") }
+        TextButton(onClick = onDeselectAll) { Text("Deselect all") }
+      }
+
+      HorizontalDivider()
+
+      LazyColumn(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        items(playlist.entries.size, key = { idx -> playlist.entries[idx].url }) { idx ->
+          val entry = playlist.entries[idx]
+          val checked = entry.url in selectedUrls
+          PlaylistEntryRow(
+            index = idx + 1,
+            entry = entry,
+            checked = checked,
+            onToggle = { onToggleEntry(entry.url) },
+          )
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+          Text("Cancel")
+        }
+        Button(
+          onClick = onDownloadSelected,
+          enabled = selectedCount > 0,
+          modifier = Modifier.weight(1f),
+        ) {
+          Text("Download ($selectedCount)")
+        }
+      }
+
+      Spacer(modifier = Modifier.height(10.dp))
+    }
+  }
+}
+
+@Composable
+private fun PlaylistEntryRow(
+  index: Int,
+  entry: PlaylistEntry,
+  checked: Boolean,
+  onToggle: () -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Checkbox(checked = checked, onCheckedChange = { onToggle() })
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = "$index. ${entry.title}",
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      val meta =
+        listOfNotNull(
+          entry.durationSeconds?.let(::formatPlaylistDuration),
+          entry.uploader,
+        ).joinToString(" • ")
+      if (meta.isNotEmpty()) {
+        Text(
+          text = meta,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
+private fun formatPlaylistDuration(totalSeconds: Int): String {
+  val hours = totalSeconds / 3600
+  val minutes = (totalSeconds % 3600) / 60
+  val seconds = totalSeconds % 60
+  return if (hours > 0) {
+    String.format("%d:%02d:%02d", hours, minutes, seconds)
+  } else {
+    String.format("%02d:%02d", minutes, seconds)
   }
 }
 
@@ -941,6 +1640,9 @@ private fun EngineSettingsSheet(
   state: MainUiState,
   onDismiss: () -> Unit,
   onAutoDownloadSharedChanged: (Boolean) -> Unit,
+  onAutoCheckAppUpdatesChanged: (Boolean) -> Unit,
+  onCheckAppUpdatesClicked: () -> Unit,
+  onOpenAppUpdateDialog: () -> Unit,
   onUpdateChannelSelected: (EngineUpdateChannel) -> Unit,
   onUpdateEngineClicked: () -> Unit,
   onClearCacheClicked: () -> Unit,
@@ -950,10 +1652,14 @@ private fun EngineSettingsSheet(
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text("Download & yt-dlp settings", style = MaterialTheme.typography.titleLarge)
+      Text("Download & app settings", style = MaterialTheme.typography.titleLarge)
 
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -971,6 +1677,56 @@ private fun EngineSettingsSheet(
           checked = state.autoDownloadShared,
           onCheckedChange = onAutoDownloadSharedChanged,
         )
+      }
+
+      HorizontalDivider()
+
+      Text(
+        text = "App updates (v${state.currentAppVersion})",
+        style = MaterialTheme.typography.titleSmall,
+      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Auto-check app updates", style = MaterialTheme.typography.bodyLarge)
+          Text(
+            "Automatically check GitHub Releases every 7 days",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.autoCheckAppUpdates,
+          onCheckedChange = onAutoCheckAppUpdatesChanged,
+        )
+      }
+      state.appUpdateCheckStatus?.let { status ->
+        Text(
+          text = status,
+          style = MaterialTheme.typography.bodySmall,
+          color =
+            if (status.contains("failed", ignoreCase = true)) {
+              MaterialTheme.colorScheme.error
+            } else {
+              MaterialTheme.colorScheme.primary
+            },
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+          onClick = onCheckAppUpdatesClicked,
+          enabled = !state.isCheckingAppUpdate && !state.isDownloadingAppUpdate,
+          modifier = Modifier.weight(1f),
+        ) {
+          Text(if (state.isCheckingAppUpdate) "Checking..." else "Check for app updates")
+        }
+        state.availableAppUpdate?.let { release ->
+          FilledTonalButton(onClick = onOpenAppUpdateDialog) {
+            Text("Install ${release.tagName}")
+          }
+        }
       }
 
       HorizontalDivider()
@@ -1047,6 +1803,124 @@ private fun EngineSettingsSheet(
 
       Spacer(modifier = Modifier.height(16.dp))
     }
+  }
+}
+
+@Composable
+private fun AppUpdateDialog(
+  release: AppReleaseInfo,
+  currentVersion: String,
+  isDownloading: Boolean,
+  downloadProgressPercent: Float,
+  isReadyToInstall: Boolean,
+  downloadError: String?,
+  onDownloadAndInstall: () -> Unit,
+  onCancelDownload: () -> Unit,
+  onDismiss: (skipThisVersion: Boolean) -> Unit,
+) {
+  val sizeLabel = release.apkSizeBytes.takeIf { it > 0L }?.let { " • ${formatFileSize(it)}" }.orEmpty()
+
+  AlertDialog(
+    onDismissRequest = { if (!isDownloading) onDismiss(false) },
+    title = { Text("Update available: ${release.tagName}") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = "Installed: v$currentVersion • ${release.title}$sizeLabel",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = release.releaseNotes.ifBlank { "Bug fixes and improvements." },
+            style = MaterialTheme.typography.bodySmall,
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .heightIn(max = 200.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+          )
+        }
+
+        if (isDownloading) {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LinearProgressIndicator(
+              progress = { (downloadProgressPercent / 100f).coerceIn(0f, 1f) },
+              modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+              text = "Downloading ${release.apkFileName}... ${downloadProgressPercent.toInt()}%",
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+        } else if (isReadyToInstall) {
+          Text(
+            text = "APK downloaded and ready to install.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+
+        if (!downloadError.isNullOrBlank()) {
+          Text(
+            text = downloadError,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = onDownloadAndInstall,
+        enabled = !isDownloading,
+      ) {
+        Text(
+          when {
+            isDownloading -> "Downloading..."
+            isReadyToInstall -> "Install APK"
+            else -> "Download & Install"
+          },
+        )
+      }
+    },
+    dismissButton = {
+      if (isDownloading) {
+        TextButton(onClick = onCancelDownload) {
+          Text("Cancel")
+        }
+      } else {
+        Row {
+          TextButton(onClick = { onDismiss(true) }) {
+            Text("Skip")
+          }
+          TextButton(onClick = { onDismiss(false) }) {
+            Text("Later")
+          }
+        }
+      }
+    },
+  )
+}
+
+private fun launchApkInstaller(context: Context, apkFile: File) {
+  runCatching {
+    val contentUri =
+      FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        apkFile,
+      )
+    val installIntent =
+      Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(contentUri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+    context.startActivity(installIntent)
   }
 }
 

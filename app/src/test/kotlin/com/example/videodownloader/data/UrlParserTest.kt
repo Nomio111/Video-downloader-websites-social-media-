@@ -1,7 +1,9 @@
 package com.example.videodownloader.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UrlParserTest {
@@ -52,5 +54,16 @@ class UrlParserTest {
       UrlParser.resolveBrowserInput("nature documentary"),
     )
     assertNull(UrlParser.resolveBrowserInput("   "))
+  }
+
+  @Test
+  fun detectsPurePlaylistsAndPlaylistHints() {
+    assertTrue(UrlParser.isPurePlaylistUrl("https://www.youtube.com/playlist?list=PLabc123"))
+    assertTrue(UrlParser.isPurePlaylistUrl("https://rutube.ru/plst/4567"))
+    assertTrue(UrlParser.isPurePlaylistUrl("https://soundcloud.com/artist/sets/album"))
+    assertFalse(UrlParser.isPurePlaylistUrl("https://www.youtube.com/watch?v=abc&list=PLabc123"))
+
+    assertTrue(UrlParser.hasPlaylistHint("https://www.youtube.com/watch?v=abc&list=PLabc123"))
+    assertFalse(UrlParser.hasPlaylistHint("https://www.youtube.com/watch?v=abc"))
   }
 }

@@ -3,13 +3,16 @@ package com.example.videodownloader.service
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.DownloadEvent
 import com.example.videodownloader.data.DownloadPausedException
+import com.example.videodownloader.data.DownloadQueueStore
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.PausedDownloadTask
+import com.example.videodownloader.data.PersistedDownloadQueueState
 import com.example.videodownloader.data.QueuedDownloadTask
 import com.example.videodownloader.data.VideoRepository
 import com.example.videodownloader.data.formatDownloadError
 import java.util.UUID
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -48,7 +51,9 @@ class DownloadQueueManager(
   private val onStartForegroundService: () -> Unit = {},
   private val onTaskCompleted: (DownloadedItem) -> Unit = {},
   private val onPausedStateCleared: () -> Unit = {},
+  private val queueStore: DownloadQueueStore? = null,
 ) {
+  private val stateLock = Any()
   private val _state = MutableStateFlow(DownloadQueueState())
   val state: StateFlow<DownloadQueueState> = _state.asStateFlow()
 
@@ -60,10 +65,15 @@ class DownloadQueueManager(
   @Volatile private var pauseRequestedTaskId: String? = null
   @Volatile private var resumingTaskId: String? = null
 
+  init {
+    restorePersistedQueue()
+  }
+
   fun enqueue(options: DownloadRequestOptions) {
     val task = QueuedDownloadTask(id = UUID.randomUUID().toString(), options = options)
-    val currentlyPaused = _state.value.isPaused
-    _state.update {
+    var currentlyPaused = false
+    updateState(persist = true) {
+      currentlyPaused = it.isPaused
       it.copy(
         queuedTasks = it.queuedTasks + task,
         errorMessage = null,
@@ -82,8 +92,39 @@ class DownloadQueueManager(
     }
   }
 
+  fun enqueueAll(optionsList: List<DownloadRequestOptions>) {
+    if (optionsList.isEmpty()) return
+    val newTasks =
+      optionsList.map { options ->
+        QueuedDownloadTask(id = UUID.randomUUID().toString(), options = options)
+      }
+    var currentlyPaused = false
+    updateState(persist = true) {
+      currentlyPaused = it.isPaused
+      it.copy(
+        queuedTasks = it.queuedTasks + newTasks,
+        errorMessage = null,
+        lastFailedUrl = null,
+        statusMessage =
+          when {
+            currentlyPaused -> "Added ${newTasks.size} items to queue (paused)"
+            it.activeTask == null -> "Preparing ${newTasks.size} downloads..."
+            else -> "Added ${newTasks.size} items to queue"
+          },
+      )
+    }
+    if (!currentlyPaused) {
+      onStartForegroundService()
+      ensureWorkerRunning()
+    }
+  }
+
+  fun clearQueued() {
+    updateState(persist = true) { it.copy(queuedTasks = emptyList()) }
+  }
+
   fun removeFromQueue(taskId: String) {
-    _state.update { state ->
+    updateState(persist = true) { state ->
       state.copy(queuedTasks = state.queuedTasks.filterNot { it.id == taskId })
     }
   }
@@ -100,7 +141,7 @@ class DownloadQueueManager(
     } else {
       workerJob?.cancel()
       workerJob = null
-      _state.update {
+      updateState(persist = true) {
         it.copy(
           activeTask = null,
           pausedTask =
@@ -122,7 +163,7 @@ class DownloadQueueManager(
     pauseRequestedTaskId = null
     resumingTaskId = paused.task.id
     onPausedStateCleared()
-    _state.update {
+    updateState(persist = true) {
       it.copy(
         pausedTask = null,
         queuedTasks = listOf(paused.task) + it.queuedTasks,
@@ -144,7 +185,7 @@ class DownloadQueueManager(
     }
     repository.cancel(paused.task.id)
     onPausedStateCleared()
-    _state.update {
+    updateState(persist = true) {
       it.copy(
         pausedTask = null,
         progressPercent = 0f,
@@ -173,7 +214,7 @@ class DownloadQueueManager(
     val pausedId = _state.value.pausedTask?.task?.id
     pauseRequestedTaskId = null
     resumingTaskId = null
-    _state.update {
+    updateState(persist = true) {
       it.copy(
         queuedTasks = emptyList(),
         pausedTask = null,
@@ -188,11 +229,11 @@ class DownloadQueueManager(
   }
 
   fun dismissCompletedBanner() {
-    _state.update { it.copy(completedBannerItem = null) }
+    updateState { it.copy(completedBannerItem = null) }
   }
 
   fun clearError() {
-    _state.update { it.copy(errorMessage = null, lastFailedUrl = null) }
+    updateState { it.copy(errorMessage = null, lastFailedUrl = null) }
   }
 
   private fun ensureWorkerRunning() {
@@ -201,27 +242,37 @@ class DownloadQueueManager(
       scope.launch {
         while (true) {
           if (_state.value.pausedTask != null) break
-          val nextTask = _state.value.queuedTasks.firstOrNull() ?: break
-          val isResuming = (nextTask.id == resumingTaskId)
-          val resumeFloorPercent = if (isResuming) _state.value.progressPercent else 0f
-          if (isResuming) {
-            resumingTaskId = null
+          var selectedTask: QueuedDownloadTask? = null
+          var isResuming = false
+          var resumeFloorPercent = 0f
+
+          updateState(persist = true) { current ->
+            val nextTask = current.queuedTasks.firstOrNull()
+            if (nextTask == null) {
+              current
+            } else {
+              selectedTask = nextTask
+              isResuming = (nextTask.id == resumingTaskId)
+              resumeFloorPercent = if (isResuming) current.progressPercent else 0f
+              if (isResuming) {
+                resumingTaskId = null
+              }
+              current.copy(
+                activeTask = nextTask,
+                queuedTasks = current.queuedTasks.drop(1),
+                progressPercent = if (isResuming) current.progressPercent else 0f,
+                etaSeconds = -1L,
+                statusMessage = if (isResuming) "Resuming download..." else "Preparing download...",
+                errorMessage = null,
+              )
+            }
           }
 
-          _state.update {
-            it.copy(
-              activeTask = nextTask,
-              queuedTasks = it.queuedTasks.drop(1),
-              progressPercent = if (isResuming) it.progressPercent else 0f,
-              etaSeconds = -1L,
-              statusMessage = if (isResuming) "Resuming download..." else "Preparing download...",
-              errorMessage = null,
-            )
-          }
+          val nextTask = selectedTask ?: break
 
           val init = engineInitState.first { it !is EngineInitState.Initializing }
           if (init is EngineInitState.Error) {
-            _state.update {
+            updateState(persist = true) {
               it.copy(
                 activeTask = null,
                 queuedTasks = emptyList(),
@@ -235,7 +286,7 @@ class DownloadQueueManager(
           runSingleTask(nextTask, resumeFloorPercent)
           if (_state.value.pausedTask != null) break
         }
-        _state.update { it.copy(activeTask = null) }
+        updateState(persist = true) { it.copy(activeTask = null) }
       }
   }
 
@@ -244,32 +295,49 @@ class DownloadQueueManager(
     resumeFloorPercent: Float = 0f,
   ) {
     var awaitingResumeProgress = resumeFloorPercent > 0f
+    var lastPersistedPercent = resumeFloorPercent
+    var lastPersistedAtMs = System.currentTimeMillis()
     val job =
       scope.launch {
         try {
           repository.download(task.options, task.id).collect { event ->
             when (event) {
               is DownloadEvent.Progress -> {
-                _state.update {
+                val now = System.currentTimeMillis()
+                var shouldPersist = false
+                var computedPercent = _state.value.progressPercent
+                updateState { current ->
                   val incoming = event.progress.percent
                   val nextPercent =
                     when {
-                      incoming < 0f -> it.progressPercent
+                      incoming < 0f -> current.progressPercent
                       awaitingResumeProgress && incoming < resumeFloorPercent -> resumeFloorPercent
                       else -> {
                         awaitingResumeProgress = false
                         incoming.coerceIn(0f, 100f)
                       }
                     }
-                  it.copy(
+                  computedPercent = nextPercent
+                  shouldPersist =
+                    abs(nextPercent - lastPersistedPercent) >= 1f ||
+                      (now - lastPersistedAtMs >= PROGRESS_PERSIST_INTERVAL_MS)
+                  current.copy(
                     progressPercent = nextPercent,
                     etaSeconds = event.progress.etaSeconds,
                     statusMessage = event.progress.statusLine.ifBlank { "Downloading..." },
                   )
                 }
+                if (shouldPersist) {
+                  lastPersistedPercent = computedPercent
+                  lastPersistedAtMs = now
+                  persistCurrentState()
+                }
               }
               is DownloadEvent.Completed -> {
-                _state.update {
+                updateState(
+                  persist = true,
+                  persistedOverride = { it.copy(activeTask = null, progressPercent = 0f) },
+                ) {
                   it.copy(
                     progressPercent = 100f,
                     etaSeconds = 0L,
@@ -289,7 +357,10 @@ class DownloadQueueManager(
           if (pauseRequestedTaskId == task.id) {
             markTaskPaused(task)
           } else {
-            _state.update {
+            updateState(
+              persist = true,
+              persistedOverride = { it.copy(activeTask = null, progressPercent = 0f) },
+            ) {
               it.copy(
                 statusMessage = "Download cancelled",
                 errorMessage = null,
@@ -301,7 +372,10 @@ class DownloadQueueManager(
           if (pauseRequestedTaskId == task.id) {
             markTaskPaused(task)
           } else {
-            _state.update {
+            updateState(
+              persist = true,
+              persistedOverride = { it.copy(activeTask = null, progressPercent = 0f) },
+            ) {
               it.copy(
                 statusMessage = null,
                 errorMessage = formatDownloadError(e.message, task.options.url),
@@ -321,7 +395,7 @@ class DownloadQueueManager(
 
   private fun markTaskPaused(task: QueuedDownloadTask) {
     pauseRequestedTaskId = null
-    _state.update {
+    updateState(persist = true) {
       it.copy(
         activeTask = null,
         pausedTask =
@@ -336,5 +410,96 @@ class DownloadQueueManager(
         errorMessage = null,
       )
     }
+  }
+
+  private fun restorePersistedQueue() {
+    val restored = runCatching { queueStore?.load() }.getOrNull() ?: return
+    val initialPaused =
+      when {
+        restored.pausedTask != null ->
+          restored.pausedTask.copy(
+            etaSeconds = -1L,
+            statusMessage = restored.pausedTask.statusMessage ?: "Paused",
+          )
+        restored.activeTask != null ->
+          PausedDownloadTask(
+            task = restored.activeTask,
+            progressPercent = restored.activeProgressPercent.coerceIn(0f, 100f),
+            etaSeconds = -1L,
+            statusMessage = "Paused after restart",
+          )
+        restored.queuedTasks.isNotEmpty() ->
+          PausedDownloadTask(
+            task = restored.queuedTasks.first(),
+            progressPercent = 0f,
+            etaSeconds = -1L,
+            statusMessage = "Paused after restart",
+          )
+        else -> null
+      }
+    val initialQueue =
+      if (restored.pausedTask == null && restored.activeTask == null && restored.queuedTasks.isNotEmpty()) {
+        restored.queuedTasks.drop(1)
+      } else {
+        restored.queuedTasks
+      }
+    if (initialPaused == null && initialQueue.isEmpty()) return
+
+    synchronized(stateLock) {
+      val next =
+        DownloadQueueState(
+          pausedTask = initialPaused,
+          queuedTasks = initialQueue,
+          progressPercent = initialPaused?.progressPercent ?: 0f,
+          etaSeconds = -1L,
+          statusMessage = initialPaused?.statusMessage,
+        )
+      _state.value = next
+      if (restored.activeTask != null || (restored.pausedTask == null && initialPaused != null)) {
+        persistStateLocked(next)
+      }
+    }
+  }
+
+  private fun persistCurrentState() {
+    synchronized(stateLock) {
+      persistStateLocked(_state.value)
+    }
+  }
+
+  private inline fun updateState(
+    persist: Boolean = false,
+    crossinline persistedOverride: (DownloadQueueState) -> DownloadQueueState = { it },
+    crossinline transform: (DownloadQueueState) -> DownloadQueueState,
+  ) {
+    synchronized(stateLock) {
+      val next = transform(_state.value)
+      _state.value = next
+      if (persist) {
+        persistStateLocked(persistedOverride(next))
+      }
+    }
+  }
+
+  private fun persistStateLocked(state: DownloadQueueState) {
+    val store = queueStore ?: return
+    val snapshot =
+      PersistedDownloadQueueState(
+        activeTask = state.activeTask,
+        activeProgressPercent = state.progressPercent.coerceIn(0f, 100f),
+        pausedTask = state.pausedTask,
+        queuedTasks = state.queuedTasks,
+      )
+    runCatching {
+      if (snapshot.isEmpty) {
+        store.clear()
+      } else {
+        store.save(snapshot)
+      }
+    }
+  }
+
+  private companion object {
+    const val PROGRESS_PERSIST_INTERVAL_MS = 3_000L
   }
 }

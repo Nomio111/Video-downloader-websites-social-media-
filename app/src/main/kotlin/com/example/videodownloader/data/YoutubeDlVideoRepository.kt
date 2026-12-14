@@ -12,6 +12,7 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 import java.net.HttpURLConnection
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -35,14 +36,16 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
   )
 
   private val activeJobs = ConcurrentHashMap<String, ActiveJobControl>()
+  @Volatile private var activePlaylistProcessId: String? = null
+  @Volatile private var activePreviewProcessId: String? = null
 
   override fun download(
     options: DownloadRequestOptions,
     processId: String,
   ): Flow<DownloadEvent> =
     channelFlow {
-      val safeJobId = processId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-      val jobDir = File(appContext.cacheDir, "ytdl_jobs/$safeJobId").apply { mkdirs() }
+      val safeJobId = sanitizeJobId(processId)
+      val jobDir = resolveJobDir(safeJobId)
       val jobCookiesFile = File(appContext.cacheDir, "ytdl_cookies/$safeJobId.txt")
       val control = ActiveJobControl()
       activeJobs[processId] = control
@@ -139,7 +142,8 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
       runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
       runCatching { control.directConnRef.get()?.disconnect() }
     } else {
-      val safeJobId = processId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+      val safeJobId = sanitizeJobId(processId)
+      File(appContext.filesDir, "ytdl_jobs/$safeJobId").deleteRecursively()
       File(appContext.cacheDir, "ytdl_jobs/$safeJobId").deleteRecursively()
       runCatching { File(appContext.cacheDir, "ytdl_cookies/$safeJobId.txt").delete() }
     }
@@ -171,6 +175,10 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
           YoutubeDL.getInstance().execute(request)
           true
         }.getOrDefault(false)
+      val persistentJobsDir = File(appContext.filesDir, "ytdl_jobs")
+      if (persistentJobsDir.exists()) {
+        persistentJobsDir.deleteRecursively()
+      }
       val cacheDir = File(appContext.cacheDir, "ytdl_jobs")
       if (cacheDir.exists()) {
         cacheDir.deleteRecursively()
@@ -181,6 +189,43 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
       }
       executed
     }
+
+  override suspend fun pruneOrphanedPartialJobs(retainedProcessIds: Set<String>) {
+    withContext(Dispatchers.IO) {
+      val retainedSafeIds = (retainedProcessIds + activeJobs.keys).map(::sanitizeJobId).toSet()
+      listOf(
+        File(appContext.filesDir, "ytdl_jobs"),
+        File(appContext.cacheDir, "ytdl_jobs"),
+      ).forEach { root ->
+        if (!root.isDirectory) return@forEach
+        root.listFiles()?.forEach { child ->
+          if (child.name !in retainedSafeIds) {
+            runCatching { child.deleteRecursively() }
+          }
+        }
+      }
+    }
+  }
+
+  private fun sanitizeJobId(processId: String): String =
+    processId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+
+  private fun resolveJobDir(safeJobId: String): File {
+    val primary = File(appContext.filesDir, "ytdl_jobs/$safeJobId")
+    if (!primary.exists()) {
+      val legacy = File(appContext.cacheDir, "ytdl_jobs/$safeJobId")
+      if (legacy.exists()) {
+        primary.parentFile?.mkdirs()
+        if (!legacy.renameTo(primary)) {
+          runCatching {
+            legacy.copyRecursively(primary, overwrite = true)
+            legacy.deleteRecursively()
+          }
+        }
+      }
+    }
+    return primary.apply { mkdirs() }
+  }
 
   override suspend fun loadSavedItems(): List<DownloadedItem> =
     withContext(Dispatchers.IO) {
@@ -238,6 +283,71 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
     runCatching { cookiesFile.delete() }
   }
 
+  override suspend fun fetchPlaylist(url: String): PlaylistInfo =
+    withContext(Dispatchers.IO) {
+      val processId = "playlist_${UUID.randomUUID()}"
+      activePlaylistProcessId = processId
+      try {
+        val request =
+          YoutubeDLRequest(url).apply {
+            addOption("--flat-playlist")
+            addOption("--dump-single-json")
+            addOption("--no-update")
+            addOption("--no-warnings")
+            addOption("--ignore-errors")
+            if (hasCookies()) {
+              addOption("--cookies", cookiesFile.absolutePath)
+            }
+          }
+        val response = YoutubeDL.getInstance().execute(request, processId)
+        PlaylistJsonParser.parse(url, response.out)
+      } catch (canceled: YoutubeDL.CanceledException) {
+        throw CancellationException("Playlist fetch cancelled", canceled)
+      } finally {
+        if (activePlaylistProcessId == processId) {
+          activePlaylistProcessId = null
+        }
+      }
+    }
+
+  override fun cancelPlaylistFetch() {
+    val pid = activePlaylistProcessId ?: return
+    activePlaylistProcessId = null
+    runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+  }
+
+  override suspend fun fetchVideoPreview(url: String): VideoPreviewInfo? =
+    withContext(Dispatchers.IO) {
+      val processId = "preview_${UUID.randomUUID()}"
+      activePreviewProcessId = processId
+      try {
+        val request =
+          YoutubeDLRequest(url).apply {
+            addOption("--no-playlist")
+            addOption("--dump-single-json")
+            addOption("--no-update")
+            addOption("--no-warnings")
+            if (hasCookies()) {
+              addOption("--cookies", cookiesFile.absolutePath)
+            }
+          }
+        val response = YoutubeDL.getInstance().execute(request, processId)
+        VideoPreviewJsonParser.parse(url, response.out)
+      } catch (canceled: YoutubeDL.CanceledException) {
+        throw CancellationException("Preview fetch cancelled", canceled)
+      } finally {
+        if (activePreviewProcessId == processId) {
+          activePreviewProcessId = null
+        }
+      }
+    }
+
+  override fun cancelPreviewFetch() {
+    val pid = activePreviewProcessId ?: return
+    activePreviewProcessId = null
+    runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+  }
+
   private fun prepareJobCookiesFile(headers: DownloadHttpHeaders?, jobCookiesFile: File): File? {
     val existingCookies = if (hasCookies()) runCatching { cookiesFile.readText() }.getOrNull() else null
     val webCookies = headers?.cookiesByUrl.orEmpty()
@@ -256,7 +366,7 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
   }
 
   private fun shouldAttemptDirectFallback(options: DownloadRequestOptions): Boolean {
-    if (options.quality.isAudioOnly) return false
+    if (options.quality.isAudioOnly || options.timeRange != null) return false
     if (options.allowDirectFallback) return true
     val lowerPath = options.url.substringBefore('?').substringBefore('#').lowercase()
     return lowerPath.endsWith(".mp4") ||
@@ -277,14 +387,19 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
       addOption("--continue")
       addOption("--restrict-filenames")
 
+      val sectionSuffix = options.timeRange?.let { "_${it.toFileNameTag()}" }.orEmpty()
       val safeCustomTitle = MediaSniffer.sanitizeFileTitle(options.customTitle)?.replace(' ', '_')
       val outputTemplate =
         if (!safeCustomTitle.isNullOrBlank()) {
-          "${safeCustomTitle}_%(id).20s.%(ext)s"
+          "${safeCustomTitle}${sectionSuffix}_%(id).20s.%(ext)s"
         } else {
-          "%(title).80s_%(id)s.%(ext)s"
+          "%(title).70s${sectionSuffix}_%(id)s.%(ext)s"
         }
       addOption("-o", File(outputDir, outputTemplate).absolutePath)
+
+      options.timeRange?.let { range ->
+        addOption("--download-sections", range.toYtDlpSectionSpec())
+      }
 
       if (effectiveCookiesFile != null && effectiveCookiesFile.isFile) {
         addOption("--cookies", effectiveCookiesFile.absolutePath)

@@ -2,14 +2,19 @@ package com.example.videodownloader
 
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.content.ContextCompat
 import com.example.videodownloader.data.AppPreferences
+import com.example.videodownloader.data.FileDownloadQueueStore
+import com.example.videodownloader.data.GitHubAppUpdateRepository
 import com.example.videodownloader.data.YoutubeDlVideoRepository
 import com.example.videodownloader.notifications.DownloadNotifier
 import com.example.videodownloader.service.DownloadQueueManager
 import com.example.videodownloader.service.DownloadService
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,13 +44,20 @@ class VideoDownloaderApp : Application() {
   lateinit var repository: YoutubeDlVideoRepository
     private set
 
+  lateinit var appUpdateRepository: GitHubAppUpdateRepository
+    private set
+
   lateinit var queueManager: DownloadQueueManager
     private set
+
+  val currentVersionName: String by lazy { resolveInstalledVersionName() }
 
   override fun onCreate() {
     super.onCreate()
     preferences = AppPreferences(this)
     repository = YoutubeDlVideoRepository(this)
+    appUpdateRepository = GitHubAppUpdateRepository(this, currentVersionName)
+    val queueStore = FileDownloadQueueStore(File(filesDir, "download_queue_state.json"))
     queueManager =
       DownloadQueueManager(
         repository = repository,
@@ -63,9 +75,21 @@ class VideoDownloaderApp : Application() {
         onPausedStateCleared = {
           DownloadNotifier.cancelPausedNotification(this)
         },
+        queueStore = queueStore,
       )
 
+    val restoredState = queueManager.state.value
+    restoredState.pausedTask?.let { paused ->
+      DownloadNotifier.showPausedNotification(this, paused, restoredState.queuedTasks.size)
+    }
+    val retainedIds =
+      buildSet {
+        restoredState.pausedTask?.let { add(it.task.id) }
+        restoredState.queuedTasks.forEach { add(it.id) }
+      }
+
     appScope.launch {
+      repository.pruneOrphanedPartialJobs(retainedIds)
       try {
         YoutubeDL.getInstance().init(this@VideoDownloaderApp)
         FFmpeg.getInstance().init(this@VideoDownloaderApp)
@@ -85,6 +109,18 @@ class VideoDownloaderApp : Application() {
     preferences.setLastAutoUpdateCheckMs(now)
     runCatching { repository.updateEngine(preferences.getUpdateChannel()) }
   }
+
+  private fun resolveInstalledVersionName(): String =
+    runCatching {
+      val info =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+          @Suppress("DEPRECATION")
+          packageManager.getPackageInfo(packageName, 0)
+        }
+      info.versionName?.takeIf { it.isNotBlank() }
+    }.getOrNull() ?: "1.0"
 
   private companion object {
     const val AUTO_UPDATE_INTERVAL_MS = 3L * 24L * 60L * 60L * 1000L

@@ -12,6 +12,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -28,13 +29,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -48,22 +47,26 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -88,6 +91,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +102,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.videodownloader.data.BrowserHistoryItem
+import com.example.videodownloader.data.DownloadTimeRange
+import com.example.videodownloader.data.TimeRangeParseResult
+import com.example.videodownloader.data.TimeRangeParser
+import java.io.ByteArrayInputStream
+import java.net.URI
+import java.text.DateFormat
+import java.util.Date
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -186,6 +198,8 @@ fun BrowserScreen(
 
   var showDetectedSheet by remember { mutableStateOf(false) }
   var showAddSiteDialog by remember { mutableStateOf(false) }
+  var showHistorySheet by remember { mutableStateOf(false) }
+  var showClearDataDialog by remember { mutableStateOf(false) }
   var addSiteInitialName by remember { mutableStateOf("") }
   var addSiteInitialUrl by remember { mutableStateOf("") }
   var isInFullscreenVideo by remember { mutableStateOf(false) }
@@ -251,6 +265,8 @@ fun BrowserScreen(
         canGoBack = state.canGoBack,
         canGoForward = state.canGoForward,
         isDesktopMode = state.isDesktopMode,
+        isAdBlockEnabled = state.isAdBlockEnabled,
+        blockedAdsCount = state.blockedAdsCount,
         hasDetectedMedia = state.detectedMedia.isNotEmpty() || state.suspectedAds.isNotEmpty(),
         onAddressChanged = viewModel::onAddressInputChanged,
         onSubmit = {
@@ -281,6 +297,22 @@ fun BrowserScreen(
           }
           onShowMessage(if (nextDesktop) "Desktop mode enabled" else "Mobile mode enabled")
         },
+        onToggleAdBlock = {
+          val willEnable = !state.isAdBlockEnabled
+          viewModel.toggleAdBlock()
+          onShowMessage(
+            if (willEnable) {
+              "Ad & redirect blocker enabled"
+            } else {
+              "Ad & redirect blocker disabled"
+            },
+          )
+        },
+        onOpenHistory = {
+          focusManager.clearFocus()
+          showHistorySheet = true
+        },
+        onClearBrowserData = { showClearDataDialog = true },
         onClearDetected = viewModel::clearDetectedMedia,
         onAddCurrentToQuickSites = {
           addSiteInitialName = state.pageTitle.orEmpty()
@@ -308,6 +340,7 @@ fun BrowserScreen(
         if (state.isOnStartPage) {
           BrowserStartPage(
             quickSites = state.quickSites,
+            historyItems = state.historyItems,
             onSiteClick = { site ->
               focusManager.clearFocus()
               viewModel.openUrl(site.url)
@@ -321,6 +354,12 @@ fun BrowserScreen(
               viewModel.removeCustomSite(site.url)
               onShowMessage("Removed ${site.name}")
             },
+            onHistoryItemClick = { item ->
+              focusManager.clearFocus()
+              viewModel.openUrl(item.url)
+            },
+            onRemoveHistoryItem = { item -> viewModel.removeHistoryItem(item.url) },
+            onOpenAllHistory = { showHistorySheet = true },
           )
         } else {
           EmbeddedWebView(
@@ -337,6 +376,11 @@ fun BrowserScreen(
             onTitleChanged = viewModel::onPageTitleChanged,
             onProgressChanged = viewModel::onProgressChanged,
             onNetworkRequest = viewModel::onNetworkRequestCaptured,
+            shouldBlockSubresource = viewModel::shouldBlockSubresource,
+            shouldBlockNavigation = viewModel::shouldBlockNavigation,
+            onAdRedirectBlocked = { blockedUrl ->
+              onShowMessage("Blocked ad redirect to ${formatHistoryHost(blockedUrl)}")
+            },
             onPopupBlocked = viewModel::onPopupBlocked,
             onFullscreenChanged = { isInFullscreenVideo = it },
           )
@@ -408,7 +452,7 @@ fun BrowserScreen(
       onAudioFormatSelected = onAudioFormatSelected,
       onRescan = { runDomScan() },
       onClearDetected = viewModel::clearDetectedMedia,
-      onDownloadDetected = { media ->
+      onDownloadDetected = { media, timeRange ->
         val options =
           buildDetectedDownloadOptions(
             media = media,
@@ -417,11 +461,12 @@ fun BrowserScreen(
             quality = selectedQuality,
             audioFormat = selectedAudioFormat,
             includeSubtitles = includeSubtitles,
+            timeRange = timeRange,
           )
         onEnqueueDownload(options)
         showDetectedSheet = false
       },
-      onDownloadPageWithYtDlp = { pageUrl ->
+      onDownloadPageWithYtDlp = { pageUrl, timeRange ->
         val options =
           buildPageYtDlpOptions(
             pageUrl = pageUrl,
@@ -429,6 +474,7 @@ fun BrowserScreen(
             quality = selectedQuality,
             audioFormat = selectedAudioFormat,
             includeSubtitles = includeSubtitles,
+            timeRange = timeRange,
           )
         onEnqueueDownload(options)
         showDetectedSheet = false
@@ -456,6 +502,48 @@ fun BrowserScreen(
       onDismiss = { showAddSiteDialog = false },
     )
   }
+
+  if (showHistorySheet) {
+    BrowserHistorySheet(
+      historyItems = state.historyItems,
+      onItemClick = { item ->
+        focusManager.clearFocus()
+        showHistorySheet = false
+        viewModel.openUrl(item.url)
+      },
+      onRemoveItem = { item -> viewModel.removeHistoryItem(item.url) },
+      onClearAll = {
+        viewModel.clearHistory()
+        webViewHolder.webView?.clearHistory()
+        onShowMessage("Browsing history cleared")
+      },
+      onDismiss = { showHistorySheet = false },
+    )
+  }
+
+  if (showClearDataDialog) {
+    ClearBrowserDataDialog(
+      onConfirm = { alsoClearHistory ->
+        clearWebViewCookiesAndCache(
+          context = context,
+          webViewHolder = webViewHolder,
+          clearBackForwardHistory = alsoClearHistory,
+        )
+        if (alsoClearHistory) {
+          viewModel.clearHistory()
+        }
+        showClearDataDialog = false
+        onShowMessage(
+          if (alsoClearHistory) {
+            "Cookies, cache & history cleared"
+          } else {
+            "WebView cookies & cache cleared"
+          },
+        )
+      },
+      onDismiss = { showClearDataDialog = false },
+    )
+  }
 }
 
 @Composable
@@ -466,6 +554,8 @@ private fun BrowserToolbar(
   canGoBack: Boolean,
   canGoForward: Boolean,
   isDesktopMode: Boolean,
+  isAdBlockEnabled: Boolean,
+  blockedAdsCount: Int,
   hasDetectedMedia: Boolean,
   onAddressChanged: (String) -> Unit,
   onSubmit: () -> Unit,
@@ -474,6 +564,9 @@ private fun BrowserToolbar(
   onHome: () -> Unit,
   onReloadOrStop: () -> Unit,
   onToggleDesktopMode: () -> Unit,
+  onToggleAdBlock: () -> Unit,
+  onOpenHistory: () -> Unit,
+  onClearBrowserData: () -> Unit,
   onClearDetected: () -> Unit,
   onAddCurrentToQuickSites: () -> Unit,
 ) {
@@ -583,6 +676,41 @@ private fun BrowserToolbar(
             )
           }
           DropdownMenuItem(
+            text = { Text("History") },
+            leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
+            onClick = {
+              showMenu = false
+              onOpenHistory()
+            },
+          )
+          DropdownMenuItem(
+            text = {
+              Column {
+                Text("Ad & redirect blocker")
+                Text(
+                  text =
+                    when {
+                      !isAdBlockEnabled -> "Off"
+                      !isOnStartPage && blockedAdsCount > 0 -> "On • $blockedAdsCount blocked"
+                      else -> "On"
+                    },
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            },
+            leadingIcon = { Icon(Icons.Default.Shield, contentDescription = null) },
+            trailingIcon = {
+              if (isAdBlockEnabled) {
+                Icon(Icons.Default.Check, contentDescription = "Enabled")
+              }
+            },
+            onClick = {
+              showMenu = false
+              onToggleAdBlock()
+            },
+          )
+          DropdownMenuItem(
             text = { Text("Desktop site") },
             leadingIcon = { Icon(Icons.Default.DesktopWindows, contentDescription = null) },
             trailingIcon = {
@@ -605,6 +733,15 @@ private fun BrowserToolbar(
               },
             )
           }
+          HorizontalDivider()
+          DropdownMenuItem(
+            text = { Text("Clear cookies & cache") },
+            leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+            onClick = {
+              showMenu = false
+              onClearBrowserData()
+            },
+          )
         }
       }
     }
@@ -641,90 +778,131 @@ private fun BlockedPopupBanner(
 @Composable
 private fun BrowserStartPage(
   quickSites: List<QuickSiteShortcut>,
+  historyItems: List<BrowserHistoryItem>,
   onSiteClick: (QuickSiteShortcut) -> Unit,
   onAddSiteClick: () -> Unit,
   onRemoveCustomSite: (QuickSiteShortcut) -> Unit,
+  onHistoryItemClick: (BrowserHistoryItem) -> Unit,
+  onRemoveHistoryItem: (BrowserHistoryItem) -> Unit,
+  onOpenAllHistory: () -> Unit,
 ) {
-  Column(
-    modifier = Modifier.fillMaxSize().padding(16.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+  val quickSiteRows = remember(quickSites) { quickSites.chunked(2) }
+  val recentHistory = remember(historyItems) { historyItems.take(5) }
+
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-          text = "Quick sites",
-          style = MaterialTheme.typography.titleSmall,
-        )
-        Text(
-          text = "Open a site, press Play in the player, then tap Download.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      Spacer(modifier = Modifier.width(8.dp))
-      FilledTonalButton(
-        onClick = onAddSiteClick,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    item(key = "quick_sites_header") {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(4.dp))
-        Text("Add site")
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "Quick sites",
+            style = MaterialTheme.typography.titleSmall,
+          )
+          Text(
+            text = "Open a site, press Play in the player, then tap Download.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        FilledTonalButton(
+          onClick = onAddSiteClick,
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+          Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Add site")
+        }
       }
     }
 
-    LazyVerticalGrid(
-      columns = GridCells.Fixed(2),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-      contentPadding = PaddingValues(bottom = 16.dp),
-      modifier = Modifier.fillMaxSize(),
-    ) {
-      items(quickSites, key = { it.url }) { site ->
-        Card(
-          modifier = Modifier.fillMaxWidth().clickable { onSiteClick(site) },
-          colors =
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        ) {
-          Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+    items(quickSiteRows, key = { row -> "qs_${row.first().url}" }) { rowSites ->
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        for (site in rowSites) {
+          Card(
+            modifier = Modifier.weight(1f).clickable { onSiteClick(site) },
+            colors =
+              CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
           ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
+            Column(
+              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              Text(
-                text = site.name,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
-              if (site.isCustom) {
-                IconButton(
-                  onClick = { onRemoveCustomSite(site) },
-                  modifier = Modifier.size(20.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Remove ${site.name}",
-                    modifier = Modifier.size(14.dp),
-                  )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = site.name,
+                  style = MaterialTheme.typography.titleSmall,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                if (site.isCustom) {
+                  IconButton(
+                    onClick = { onRemoveCustomSite(site) },
+                    modifier = Modifier.size(20.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.Close,
+                      contentDescription = "Remove ${site.name}",
+                      modifier = Modifier.size(14.dp),
+                    )
+                  }
                 }
               }
+              Text(
+                text = site.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
-            Text(
-              text = site.subtitle,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
           }
         }
+        if (rowSites.size == 1) {
+          Spacer(modifier = Modifier.weight(1f))
+        }
+      }
+    }
+
+    if (recentHistory.isNotEmpty()) {
+      item(key = "recent_history_header") {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Recent history",
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.weight(1f),
+          )
+          TextButton(
+            onClick = onOpenAllHistory,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+          ) {
+            Text("View all (${historyItems.size})")
+          }
+        }
+      }
+
+      items(recentHistory, key = { item -> "recent_${item.url}" }) { item ->
+        HistoryItemRow(
+          item = item,
+          onClick = { onHistoryItemClick(item) },
+          onRemove = { onRemoveHistoryItem(item) },
+        )
       }
     }
   }
@@ -806,9 +984,24 @@ private fun EmbeddedWebView(
   onTitleChanged: (String?) -> Unit,
   onProgressChanged: (Int) -> Unit,
   onNetworkRequest: (String, String?, Map<String, String>) -> Unit,
+  shouldBlockSubresource: (String) -> Boolean,
+  shouldBlockNavigation: (String) -> Boolean,
+  onAdRedirectBlocked: (String) -> Unit,
   onPopupBlocked: (String?) -> Unit,
   onFullscreenChanged: (Boolean) -> Unit,
 ) {
+  val latestOnPageStarted by rememberUpdatedState(onPageStarted)
+  val latestOnPageFinished by rememberUpdatedState(onPageFinished)
+  val latestOnNavigationHistoryChanged by rememberUpdatedState(onNavigationHistoryChanged)
+  val latestOnTitleChanged by rememberUpdatedState(onTitleChanged)
+  val latestOnProgressChanged by rememberUpdatedState(onProgressChanged)
+  val latestOnNetworkRequest by rememberUpdatedState(onNetworkRequest)
+  val latestShouldBlockSubresource by rememberUpdatedState(shouldBlockSubresource)
+  val latestShouldBlockNavigation by rememberUpdatedState(shouldBlockNavigation)
+  val latestOnAdRedirectBlocked by rememberUpdatedState(onAdRedirectBlocked)
+  val latestOnPopupBlocked by rememberUpdatedState(onPopupBlocked)
+  val latestOnFullscreenChanged by rememberUpdatedState(onFullscreenChanged)
+
   AndroidView(
     modifier = Modifier.fillMaxSize(),
     factory = { context ->
@@ -825,14 +1018,21 @@ private fun EmbeddedWebView(
             holder = webViewHolder,
             rootContainer = rootContainer,
             isDesktopMode = isDesktopMode,
-            onPageStarted = onPageStarted,
-            onPageFinished = onPageFinished,
-            onNavigationHistoryChanged = onNavigationHistoryChanged,
-            onTitleChanged = onTitleChanged,
-            onProgressChanged = onProgressChanged,
-            onNetworkRequest = onNetworkRequest,
-            onPopupBlocked = onPopupBlocked,
-            onFullscreenChanged = onFullscreenChanged,
+            onPageStarted = { latestOnPageStarted(it) },
+            onPageFinished = { url, canBack, canFwd -> latestOnPageFinished(url, canBack, canFwd) },
+            onNavigationHistoryChanged = { url, canBack, canFwd ->
+              latestOnNavigationHistoryChanged(url, canBack, canFwd)
+            },
+            onTitleChanged = { latestOnTitleChanged(it) },
+            onProgressChanged = { latestOnProgressChanged(it) },
+            onNetworkRequest = { url, method, headers ->
+              latestOnNetworkRequest(url, method, headers)
+            },
+            shouldBlockSubresource = { latestShouldBlockSubresource(it) },
+            shouldBlockNavigation = { latestShouldBlockNavigation(it) },
+            onAdRedirectBlocked = { latestOnAdRedirectBlocked(it) },
+            onPopupBlocked = { latestOnPopupBlocked(it) },
+            onFullscreenChanged = { latestOnFullscreenChanged(it) },
           ).also { created ->
             webViewHolder.webView = created
           }
@@ -877,6 +1077,9 @@ private fun createConfiguredWebView(
   onTitleChanged: (String?) -> Unit,
   onProgressChanged: (Int) -> Unit,
   onNetworkRequest: (String, String?, Map<String, String>) -> Unit,
+  shouldBlockSubresource: (String) -> Boolean,
+  shouldBlockNavigation: (String) -> Boolean,
+  onAdRedirectBlocked: (String) -> Unit,
   onPopupBlocked: (String?) -> Unit,
   onFullscreenChanged: (Boolean) -> Unit,
 ): WebView {
@@ -917,6 +1120,10 @@ private fun createConfiguredWebView(
           val url = request?.url?.toString() ?: return false
           val scheme = request.url?.scheme?.lowercase()
           if (scheme == "http" || scheme == "https") {
+            if (request.isForMainFrame && shouldBlockNavigation(url)) {
+              onAdRedirectBlocked(url)
+              return true
+            }
             return false
           }
           if (url.startsWith("intent://", ignoreCase = true)) {
@@ -927,7 +1134,7 @@ private fun createConfiguredWebView(
                 ?.getOrNull(1)
                 ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() }
             val safeFallback = UrlParser.extractUrl(fallback)
-            if (safeFallback != null) {
+            if (safeFallback != null && !shouldBlockNavigation(safeFallback)) {
               view?.loadUrl(safeFallback)
             }
           }
@@ -953,13 +1160,16 @@ private fun createConfiguredWebView(
           view: WebView?,
           request: WebResourceRequest?,
         ): WebResourceResponse? {
-          if (request != null) {
-            onNetworkRequest(
-              request.url.toString(),
-              request.method,
-              request.requestHeaders.orEmpty(),
-            )
+          if (request == null) return null
+          val url = request.url.toString()
+          if (!request.isForMainFrame && shouldBlockSubresource(url)) {
+            return emptyAdBlockResponse()
           }
+          onNetworkRequest(
+            url,
+            request.method,
+            request.requestHeaders.orEmpty(),
+          )
           return null
         }
       }
@@ -1035,13 +1245,35 @@ private fun DetectedVideosSheet(
   onAudioFormatSelected: (AudioFormat) -> Unit,
   onRescan: () -> Unit,
   onClearDetected: () -> Unit,
-  onDownloadDetected: (DetectedMedia) -> Unit,
-  onDownloadPageWithYtDlp: (String) -> Unit,
+  onDownloadDetected: (DetectedMedia, DownloadTimeRange?) -> Unit,
+  onDownloadPageWithYtDlp: (String, DownloadTimeRange?) -> Unit,
   onCopyUrl: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
   var adsExpanded by remember(detectedMedia.isEmpty()) {
     mutableStateOf(detectedMedia.isEmpty())
+  }
+  var cutEnabled by remember { mutableStateOf(false) }
+  var cutStart by remember { mutableStateOf("") }
+  var cutEnd by remember { mutableStateOf("") }
+  var cutError by remember { mutableStateOf<String?>(null) }
+
+  fun resolveTimeRange(): Pair<Boolean, DownloadTimeRange?> {
+    if (!cutEnabled) return true to null
+    return when (val parsed = TimeRangeParser.parse(cutStart, cutEnd)) {
+      TimeRangeParseResult.Empty -> {
+        cutError = "Enter a start or end timecode (or turn off Cut fragment)."
+        false to null
+      }
+      is TimeRangeParseResult.Error -> {
+        cutError = parsed.message
+        false to null
+      }
+      is TimeRangeParseResult.Valid -> {
+        cutError = null
+        true to parsed.range
+      }
+    }
   }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -1081,8 +1313,11 @@ private fun DetectedVideosSheet(
         }
       }
 
-      if (selectedQuality.isAudioOnly) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        if (selectedQuality.isAudioOnly) {
           AudioFormat.entries.forEach { format ->
             FilterChip(
               selected = selectedAudioFormat == format,
@@ -1091,7 +1326,74 @@ private fun DetectedVideosSheet(
             )
           }
         }
-      } else if (QualityAdvisor.hasSingleStreamWarning(detectedMedia, selectedQuality)) {
+        FilterChip(
+          selected = cutEnabled,
+          onClick = {
+            cutEnabled = !cutEnabled
+            cutError = null
+          },
+          leadingIcon = {
+            Icon(
+              Icons.Default.ContentCut,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
+          },
+          label = { Text("Cut fragment") },
+        )
+      }
+
+      if (cutEnabled) {
+        val parseResult = remember(cutStart, cutEnd) { TimeRangeParser.parse(cutStart, cutEnd) }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedTextField(
+            value = cutStart,
+            onValueChange = {
+              cutStart = it
+              cutError = null
+            },
+            label = { Text("From") },
+            placeholder = { Text("01:20") },
+            singleLine = true,
+            isError = cutError != null || parseResult is TimeRangeParseResult.Error,
+            modifier = Modifier.weight(1f),
+          )
+          OutlinedTextField(
+            value = cutEnd,
+            onValueChange = {
+              cutEnd = it
+              cutError = null
+            },
+            label = { Text("To") },
+            placeholder = { Text("03:45") },
+            singleLine = true,
+            isError = cutError != null || parseResult is TimeRangeParseResult.Error,
+            modifier = Modifier.weight(1f),
+          )
+        }
+        val statusText =
+          cutError
+            ?: when (parseResult) {
+              TimeRangeParseResult.Empty -> "MM:SS, HH:MM:SS, or seconds"
+              is TimeRangeParseResult.Error -> parseResult.message
+              is TimeRangeParseResult.Valid -> "Clip: ${parseResult.range.displayLabel()}"
+            }
+        Text(
+          text = statusText,
+          style = MaterialTheme.typography.bodySmall,
+          color =
+            if (cutError != null || parseResult is TimeRangeParseResult.Error) {
+              MaterialTheme.colorScheme.error
+            } else if (parseResult is TimeRangeParseResult.Valid) {
+              MaterialTheme.colorScheme.primary
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+      } else if (!selectedQuality.isAudioOnly && QualityAdvisor.hasSingleStreamWarning(detectedMedia, selectedQuality)) {
         Text(
           text =
             "Some videos below are single-resolution streams: switch quality in the web player or try yt-dlp below.",
@@ -1103,7 +1405,7 @@ private fun DetectedVideosSheet(
       HorizontalDivider()
 
       LazyColumn(
-        modifier = Modifier.fillMaxWidth().height(340.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(max = if (cutEnabled) 250.dp else 340.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         if (detectedMedia.isEmpty() && suspectedAds.isEmpty()) {
@@ -1128,7 +1430,10 @@ private fun DetectedVideosSheet(
               media = media,
               selectedQuality = selectedQuality,
               warningReasons = emptyList(),
-              onDownload = { onDownloadDetected(media) },
+              onDownload = {
+                val (valid, range) = resolveTimeRange()
+                if (valid) onDownloadDetected(media, range)
+              },
               onCopy = { onCopyUrl(media.url) },
             )
           }
@@ -1172,7 +1477,10 @@ private fun DetectedVideosSheet(
                 media = suspected.media,
                 selectedQuality = selectedQuality,
                 warningReasons = suspected.reasons,
-                onDownload = { onDownloadDetected(suspected.media) },
+                onDownload = {
+                  val (valid, range) = resolveTimeRange()
+                  if (valid) onDownloadDetected(suspected.media, range)
+                },
                 onCopy = { onCopyUrl(suspected.media.url) },
               )
             }
@@ -1203,7 +1511,10 @@ private fun DetectedVideosSheet(
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 FilledTonalButton(
-                  onClick = { onDownloadPageWithYtDlp(currentUrl) },
+                  onClick = {
+                    val (valid, range) = resolveTimeRange()
+                    if (valid) onDownloadPageWithYtDlp(currentUrl, range)
+                  },
                   modifier = Modifier.fillMaxWidth(),
                 ) {
                   Icon(
@@ -1361,6 +1672,7 @@ private fun buildDetectedDownloadOptions(
   quality: VideoQuality,
   audioFormat: AudioFormat,
   includeSubtitles: Boolean,
+  timeRange: DownloadTimeRange?,
 ): DownloadRequestOptions {
   val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull()
   val cookiesMap = linkedMapOf<String, String>()
@@ -1388,6 +1700,7 @@ private fun buildDetectedDownloadOptions(
         cookiesByUrl = cookiesMap,
       ),
     allowDirectFallback = media.isDirectVideoFile,
+    timeRange = timeRange,
   )
 }
 
@@ -1397,6 +1710,7 @@ private fun buildPageYtDlpOptions(
   quality: VideoQuality,
   audioFormat: AudioFormat,
   includeSubtitles: Boolean,
+  timeRange: DownloadTimeRange?,
 ): DownloadRequestOptions {
   val cookie = runCatching { CookieManager.getInstance().getCookie(pageUrl) }.getOrNull()
   val cookiesMap =
@@ -1418,6 +1732,7 @@ private fun buildPageYtDlpOptions(
         cookiesByUrl = cookiesMap,
       ),
     allowDirectFallback = false,
+    timeRange = timeRange,
   )
 }
 
@@ -1435,4 +1750,270 @@ private fun formatDurationSeconds(totalSeconds: Int): String {
 private fun copyToClipboard(context: Context, text: String) {
   val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
   clipboard.setPrimaryClip(ClipData.newPlainText("Video link", text))
+}
+
+@Composable
+private fun HistoryItemRow(
+  item: BrowserHistoryItem,
+  onClick: () -> Unit,
+  onRemove: () -> Unit,
+) {
+  val host = remember(item.url) { formatHistoryHost(item.url) }
+  val timestamp = remember(item.visitedAtMs) { formatHistoryTime(item.visitedAtMs) }
+  val subtitle =
+    if (timestamp.isNotEmpty() && host.isNotEmpty()) {
+      "$host • $timestamp"
+    } else {
+      host.ifEmpty { item.url }
+    }
+
+  Card(
+    modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Default.History,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+      )
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = item.title,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Medium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      IconButton(
+        onClick = onRemove,
+        modifier = Modifier.size(28.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Default.Close,
+          contentDescription = "Remove ${item.title}",
+          modifier = Modifier.size(16.dp),
+        )
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrowserHistorySheet(
+  historyItems: List<BrowserHistoryItem>,
+  onItemClick: (BrowserHistoryItem) -> Unit,
+  onRemoveItem: (BrowserHistoryItem) -> Unit,
+  onClearAll: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var query by remember { mutableStateOf("") }
+  val filteredItems =
+    remember(historyItems, query) {
+      val trimmed = query.trim()
+      if (trimmed.isEmpty()) {
+        historyItems
+      } else {
+        historyItems.filter {
+          it.title.contains(trimmed, ignoreCase = true) ||
+            it.url.contains(trimmed, ignoreCase = true)
+        }
+      }
+    }
+
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Browsing history",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text =
+              if (historyItems.isEmpty()) {
+                "Visited pages appear here for quick reopening"
+              } else {
+                "${historyItems.size} saved ${if (historyItems.size == 1) "page" else "pages"}"
+              },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        if (historyItems.isNotEmpty()) {
+          TextButton(onClick = onClearAll) { Text("Clear all") }
+        }
+      }
+
+      if (historyItems.isNotEmpty()) {
+        OutlinedTextField(
+          value = query,
+          onValueChange = { query = it },
+          modifier = Modifier.fillMaxWidth(),
+          singleLine = true,
+          placeholder = { Text("Search history") },
+          leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+          trailingIcon =
+            if (query.isNotEmpty()) {
+              {
+                IconButton(onClick = { query = "" }) {
+                  Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                }
+              }
+            } else {
+              null
+            },
+        )
+      }
+
+      if (filteredItems.isEmpty()) {
+        Text(
+          text =
+            if (historyItems.isEmpty()) {
+              "No browsing history yet."
+            } else {
+              "No history entries match \"$query\"."
+            },
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(vertical = 12.dp),
+        )
+      } else {
+        LazyColumn(
+          modifier = Modifier.fillMaxWidth().height(340.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          items(filteredItems, key = { it.url }) { item ->
+            HistoryItemRow(
+              item = item,
+              onClick = { onItemClick(item) },
+              onRemove = { onRemoveItem(item) },
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ClearBrowserDataDialog(
+  onConfirm: (alsoClearHistory: Boolean) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var alsoClearHistory by remember { mutableStateOf(false) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Clear cookies & cache?") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text =
+            "Clears WebView cookies, active site sessions, local storage, and cached files.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth().clickable { alsoClearHistory = !alsoClearHistory },
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Checkbox(
+            checked = alsoClearHistory,
+            onCheckedChange = { alsoClearHistory = it },
+          )
+          Text(
+            text = "Also clear browsing history",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(onClick = { onConfirm(alsoClearHistory) }) {
+        Text("Clear")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text("Cancel")
+      }
+    },
+  )
+}
+
+private fun emptyAdBlockResponse(): WebResourceResponse =
+  WebResourceResponse(
+    "text/plain",
+    "utf-8",
+    200,
+    "OK",
+    emptyMap(),
+    ByteArrayInputStream(ByteArray(0)),
+  )
+
+private fun clearWebViewCookiesAndCache(
+  context: Context,
+  webViewHolder: BrowserWebViewHolder,
+  clearBackForwardHistory: Boolean,
+) {
+  runCatching {
+    CookieManager.getInstance().apply {
+      removeAllCookies(null)
+      removeSessionCookies(null)
+      flush()
+    }
+  }
+  runCatching { WebStorage.getInstance().deleteAllData() }
+
+  val existing = webViewHolder.webView
+  if (existing != null) {
+    existing.clearCache(true)
+    existing.clearFormData()
+    if (clearBackForwardHistory) {
+      existing.clearHistory()
+    }
+  } else {
+    runCatching {
+      WebView(context).apply {
+        clearCache(true)
+        clearFormData()
+        if (clearBackForwardHistory) {
+          clearHistory()
+        }
+        destroy()
+      }
+    }
+  }
+}
+
+private fun formatHistoryHost(url: String): String =
+  runCatching { URI(url).host?.removePrefix("www.") }.getOrNull().orEmpty()
+
+private fun formatHistoryTime(visitedAtMs: Long): String {
+  if (visitedAtMs <= 0L) return ""
+  return runCatching {
+    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(visitedAtMs))
+  }.getOrDefault("")
 }

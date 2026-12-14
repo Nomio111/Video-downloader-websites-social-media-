@@ -1,6 +1,8 @@
 package com.example.videodownloader.ui.browser
 
 import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.BrowserHistoryCodec
+import com.example.videodownloader.data.BrowserHistoryItem
 import com.example.videodownloader.data.DetectedMedia
 import com.example.videodownloader.data.DetectedMediaType
 import com.example.videodownloader.data.EngineUpdateChannel
@@ -238,10 +240,95 @@ class BrowserViewModelTest {
     assertEquals("https://cdn.ads.example.net/preroll.mp4", vm.uiState.value.suspectedAds.single().media.url)
     assertTrue(vm.uiState.value.suspectedAds.single().reasons.isNotEmpty())
   }
+
+  @Test
+  fun browserHistoryCodecRoundTripsSanitizesAndCapsAtMaxItems() {
+    val entries =
+      (1..(BrowserHistoryCodec.MAX_ITEMS + 10)).map { idx ->
+        BrowserHistoryItem(
+          url = "https://site$idx.example.com/watch",
+          title = "Video\tTitle\n$idx",
+          visitedAtMs = 1_000L + idx,
+        )
+      }
+    val encoded = BrowserHistoryCodec.encode(entries)
+    val decoded = BrowserHistoryCodec.decode("$encoded\ninvalid_line\n\nbad_ts\tTitle\thttps://ok.com")
+
+    assertEquals(BrowserHistoryCodec.MAX_ITEMS, decoded.size)
+    assertEquals("Video Title 1", decoded.first().title)
+    assertEquals("https://site1.example.com/watch", decoded.first().url)
+    assertEquals(1_001L, decoded.first().visitedAtMs)
+  }
+
+  @Test
+  fun historyRecordsDeduplicatesUpdatesTitlePersistsAndClears() {
+    val store = FakeBrowserSettingsStore()
+    val vm1 = BrowserViewModel(settingsStore = store)
+
+    vm1.onPageStarted("https://rutube.ru/video/1/")
+    vm1.onPageFinished("https://rutube.ru/video/1/", canGoBack = false, canGoForward = false)
+    vm1.onPageTitleChanged("First Video - Rutube")
+
+    vm1.onPageStarted("https://ya.ru/video")
+    vm1.onPageFinished("https://ya.ru/video", canGoBack = true, canGoForward = false)
+    vm1.onPageTitleChanged("Yandex Video")
+
+    // Revisiting an older URL moves it to the top and keeps a single entry.
+    vm1.onPageStarted("https://rutube.ru/video/1/")
+    vm1.onPageFinished("https://rutube.ru/video/1/", canGoBack = true, canGoForward = false)
+
+    val history = vm1.uiState.value.historyItems
+    assertEquals(2, history.size)
+    assertEquals("https://rutube.ru/video/1/", history[0].url)
+    assertEquals("Yandex Video", history[1].title)
+
+    // Reopening ViewModel restores saved history.
+    val vm2 = BrowserViewModel(settingsStore = store)
+    assertEquals(history, vm2.uiState.value.historyItems)
+
+    vm2.removeHistoryItem("https://ya.ru/video")
+    assertEquals(1, vm2.uiState.value.historyItems.size)
+    assertEquals("https://rutube.ru/video/1/", vm2.uiState.value.historyItems.single().url)
+
+    vm2.clearHistory()
+    assertTrue(vm2.uiState.value.historyItems.isEmpty())
+    assertTrue(store.getBrowserHistory().isEmpty())
+  }
+
+  @Test
+  fun adBlockerCountsBlockedRequestsTogglesAndResetsOnNewPage() {
+    val store = FakeBrowserSettingsStore()
+    val vm1 = BrowserViewModel(settingsStore = store)
+    assertTrue(vm1.uiState.value.isAdBlockEnabled)
+
+    vm1.onPageStarted("https://vkvideo.ru/video1")
+    assertTrue(vm1.shouldBlockSubresource("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"))
+    assertTrue(vm1.shouldBlockNavigation("https://popads.net/click"))
+    assertFalse(vm1.shouldBlockSubresource("https://cdn.vkvideo.ru/stream/video.mp4"))
+    assertEquals(2, vm1.uiState.value.blockedAdsCount)
+
+    // Navigating to a new page resets the per-page blocked counter.
+    vm1.onPageStarted("https://vkvideo.ru/video2")
+    assertEquals(0, vm1.uiState.value.blockedAdsCount)
+
+    // Disabling ad block stops blocking and persists preference.
+    vm1.shouldBlockSubresource("https://an.yandex.ru/system/context.js")
+    assertEquals(1, vm1.uiState.value.blockedAdsCount)
+    vm1.toggleAdBlock()
+    assertFalse(vm1.uiState.value.isAdBlockEnabled)
+    assertEquals(0, vm1.uiState.value.blockedAdsCount)
+    assertFalse(vm1.shouldBlockSubresource("https://an.yandex.ru/system/context.js"))
+    assertFalse(vm1.shouldBlockNavigation("https://popads.net/click"))
+
+    val vm2 = BrowserViewModel(settingsStore = store)
+    assertFalse(vm2.uiState.value.isAdBlockEnabled)
+  }
 }
 
 private class FakeBrowserSettingsStore : SettingsStore {
   private var customSites: List<QuickSiteShortcut> = emptyList()
+  private var browserHistory: List<BrowserHistoryItem> = emptyList()
+  private var adBlockEnabled: Boolean = true
 
   override fun getSelectedQuality(): VideoQuality = VideoQuality.P720
   override fun setSelectedQuality(quality: VideoQuality) = Unit
@@ -257,4 +344,8 @@ private class FakeBrowserSettingsStore : SettingsStore {
   override fun setLastAutoUpdateCheckMs(timestampMs: Long) = Unit
   override fun getCustomSites(): List<QuickSiteShortcut> = customSites
   override fun setCustomSites(sites: List<QuickSiteShortcut>) { customSites = sites }
+  override fun getBrowserHistory(): List<BrowserHistoryItem> = browserHistory
+  override fun setBrowserHistory(history: List<BrowserHistoryItem>) { browserHistory = history }
+  override fun isBrowserAdBlockEnabled(): Boolean = adBlockEnabled
+  override fun setBrowserAdBlockEnabled(enabled: Boolean) { adBlockEnabled = enabled }
 }

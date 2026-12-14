@@ -1,19 +1,28 @@
 package com.example.videodownloader.ui.main
 
 import com.example.videodownloader.EngineInitState
+import com.example.videodownloader.data.AppReleaseInfo
+import com.example.videodownloader.data.AppUpdateDownloadEvent
+import com.example.videodownloader.data.AppUpdateRepository
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DownloadEvent
 import com.example.videodownloader.data.DownloadHttpHeaders
 import com.example.videodownloader.data.DownloadProgress
 import com.example.videodownloader.data.DownloadRequestOptions
+import com.example.videodownloader.data.DownloadTimeRange
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.EngineUpdateStatus
+import com.example.videodownloader.data.FileDownloadQueueStore
+import com.example.videodownloader.data.PlaylistEntry
+import com.example.videodownloader.data.PlaylistInfo
 import com.example.videodownloader.data.SettingsStore
+import com.example.videodownloader.data.VideoPreviewInfo
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.VideoRepository
 import com.example.videodownloader.data.formatDownloadError
 import com.example.videodownloader.service.DownloadQueueManager
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,10 +45,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainScreenViewModelTest {
+  @get:Rule val tempFolder = TemporaryFolder()
   private val testDispatcher = StandardTestDispatcher()
 
   @Before
@@ -420,6 +432,469 @@ class MainScreenViewModelTest {
     collectorJob.cancel()
     queueScope.cancel()
   }
+
+  @Test
+  fun purePlaylistUrlLoadsEntriesAllowsSelectionAndEnqueuesBatch() = runTest {
+    val gate = CompletableDeferred<Unit>()
+    val repo =
+      FakeVideoRepository(
+        firstDownloadGate = gate,
+        playlistToReturn =
+          PlaylistInfo(
+            title = "My Playlist",
+            sourceUrl = "https://www.youtube.com/playlist?list=PL123",
+            entries =
+              listOf(
+                PlaylistEntry("v1", "Track 1", "https://www.youtube.com/watch?v=v1", 120),
+                PlaylistEntry("v2", "Track 2", "https://www.youtube.com/watch?v=v2", 180),
+                PlaylistEntry("v3", "Track 3", "https://www.youtube.com/watch?v=v3", 200),
+              ),
+          ),
+      )
+    val (viewModel, queueScope) = createHarness(repo)
+    val collectorJob = launch { viewModel.uiState.collect {} }
+
+    viewModel.onUrlChanged("https://www.youtube.com/playlist?list=PL123")
+    viewModel.startDownload()
+    advanceUntilIdle()
+
+    val preview = viewModel.uiState.value.playlistPreview
+    assertNotNull(preview)
+    assertEquals(3, viewModel.uiState.value.selectedPlaylistEntryUrls.size)
+
+    viewModel.togglePlaylistEntry("https://www.youtube.com/watch?v=v2")
+    advanceUntilIdle()
+    assertEquals(2, viewModel.uiState.value.selectedPlaylistEntryUrls.size)
+
+    viewModel.downloadSelectedPlaylistEntries()
+    testDispatcher.scheduler.runCurrent()
+
+    assertNull(viewModel.uiState.value.playlistPreview)
+    assertTrue(viewModel.uiState.value.isDownloading)
+    assertEquals(1, viewModel.uiState.value.queuedTasks.size)
+    assertEquals("Track 3", viewModel.uiState.value.queuedTasks.single().options.customTitle)
+
+    gate.complete(Unit)
+    advanceUntilIdle()
+
+    assertEquals(
+      listOf("https://www.youtube.com/watch?v=v1", "https://www.youtube.com/watch?v=v3"),
+      repo.recordedRequests.map { it.url },
+    )
+    assertEquals(2, viewModel.uiState.value.downloadedItems.size)
+
+    collectorJob.cancel()
+    queueScope.cancel()
+  }
+
+  @Test
+  fun clearQueueRemovesRemainingQueuedItemsWithoutCancellingActive() = runTest {
+    val gate = CompletableDeferred<Unit>()
+    val repo = FakeVideoRepository(firstDownloadGate = gate)
+    val (viewModel, queueScope) = createHarness(repo)
+    val collectorJob = launch { viewModel.uiState.collect {} }
+
+    viewModel.onUrlChanged("https://example.com/1")
+    viewModel.startDownload()
+    testDispatcher.scheduler.runCurrent()
+    viewModel.onUrlChanged("https://example.com/2")
+    viewModel.startDownload()
+    viewModel.onUrlChanged("https://example.com/3")
+    viewModel.startDownload()
+    advanceUntilIdle()
+
+    assertEquals(2, viewModel.uiState.value.queuedTasks.size)
+    viewModel.clearQueue()
+    advanceUntilIdle()
+
+    assertTrue(viewModel.uiState.value.isDownloading)
+    assertEquals(0, viewModel.uiState.value.queuedTasks.size)
+
+    gate.complete(Unit)
+    advanceUntilIdle()
+    assertEquals(1, repo.recordedRequests.size)
+
+    collectorJob.cancel()
+    queueScope.cancel()
+  }
+
+  @Test
+  fun restoresPausedDownloadAndQueueAfterRestartAndResumesWithSameTaskId() = runTest {
+    val storeFile = File(tempFolder.root, "queue_paused.json")
+    val store1 = FileDownloadQueueStore(storeFile)
+    val gate1 = CompletableDeferred<Unit>()
+    val repo1 = FakeVideoRepository(firstDownloadGate = gate1)
+    val queueScope1 = CoroutineScope(SupervisorJob() + testDispatcher)
+    val initState1 = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val queue1 = DownloadQueueManager(repo1, initState1, queueScope1, queueStore = store1)
+    val vm1 = MainScreenViewModel(repo1, queue1, FakeSettingsStore(), initState1)
+
+    vm1.enqueueCustomDownload(
+      DownloadRequestOptions(
+        url = "https://example.com/movie.mp4",
+        quality = VideoQuality.P1080,
+        customTitle = "Movie 1",
+        headers = DownloadHttpHeaders(referer = "https://example.com"),
+        allowDirectFallback = true,
+      ),
+    )
+    testDispatcher.scheduler.runCurrent()
+    vm1.enqueueCustomDownload(
+      DownloadRequestOptions(
+        url = "https://example.com/trailer.mp4",
+        quality = VideoQuality.P720,
+        customTitle = "Trailer 2",
+      ),
+    )
+    testDispatcher.scheduler.runCurrent()
+
+    val originalTaskId = repo1.recordedProcessIds.single()
+    vm1.pauseDownload()
+    advanceUntilIdle()
+    assertTrue(vm1.uiState.value.isPaused)
+    assertEquals(40f, vm1.uiState.value.progressPercent)
+
+    // Simulate closing the app cleanly (process dies).
+    gate1.complete(Unit)
+    queueScope1.cancel()
+
+    // Cold restart with fresh repository, scope, queue manager, and ViewModel.
+    val repo2 = FakeVideoRepository()
+    val queueScope2 = CoroutineScope(SupervisorJob() + testDispatcher)
+    val initState2 = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val store2 = FileDownloadQueueStore(storeFile)
+    val queue2 = DownloadQueueManager(repo2, initState2, queueScope2, queueStore = store2)
+    val vm2 = MainScreenViewModel(repo2, queue2, FakeSettingsStore(), initState2)
+
+    assertTrue(vm2.uiState.value.isPaused)
+    assertFalse(vm2.uiState.value.isDownloading)
+    assertEquals(40f, vm2.uiState.value.progressPercent)
+    assertEquals(originalTaskId, vm2.uiState.value.pausedTask?.task?.id)
+    assertEquals("Movie 1", vm2.uiState.value.pausedTask?.task?.options?.customTitle)
+    assertEquals("https://example.com", vm2.uiState.value.pausedTask?.task?.options?.headers?.referer)
+    assertEquals(1, vm2.uiState.value.queuedTasks.size)
+    assertEquals("https://example.com/trailer.mp4", vm2.uiState.value.queuedTasks.single().options.url)
+    assertTrue(repo2.recordedRequests.isEmpty())
+
+    vm2.resumeDownload()
+    advanceUntilIdle()
+
+    assertFalse(vm2.uiState.value.isPaused)
+    assertFalse(vm2.uiState.value.isDownloading)
+    assertTrue(vm2.uiState.value.queuedTasks.isEmpty())
+    assertEquals(listOf("https://example.com/movie.mp4", "https://example.com/trailer.mp4"), repo2.recordedRequests.map { it.url })
+    assertEquals(originalTaskId, repo2.recordedProcessIds.first())
+    assertNull(store2.load())
+
+    queueScope2.cancel()
+  }
+
+  @Test
+  fun restoresInterruptedActiveDownloadAsPausedAfterAppKillOrReboot() = runTest {
+    val storeFile = File(tempFolder.root, "queue_interrupted.json")
+    val store1 = FileDownloadQueueStore(storeFile)
+    val gate1 = CompletableDeferred<Unit>()
+    val repo1 = FakeVideoRepository(firstDownloadGate = gate1)
+    val queueScope1 = CoroutineScope(SupervisorJob() + testDispatcher)
+    val initState1 = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val queue1 = DownloadQueueManager(repo1, initState1, queueScope1, queueStore = store1)
+
+    queue1.enqueue(DownloadRequestOptions("https://example.com/live_cut.mp4", VideoQuality.P720, customTitle = "Part 1"))
+    testDispatcher.scheduler.runCurrent()
+    queue1.enqueue(DownloadRequestOptions("https://example.com/next.mp4", VideoQuality.P720, customTitle = "Part 2"))
+    testDispatcher.scheduler.runCurrent()
+
+    assertTrue(queue1.state.value.isDownloading)
+    assertEquals(40f, queue1.state.value.progressPercent)
+    val interruptedTaskId = repo1.recordedProcessIds.single()
+
+    // Snapshot persisted JSON as it stood at the moment of SIGKILL / power loss.
+    val crashSnapshotFile = File(tempFolder.root, "queue_interrupted_after_reboot.json")
+    storeFile.copyTo(crashSnapshotFile, overwrite = true)
+    gate1.complete(Unit)
+    queueScope1.cancel()
+
+    val repo2 = FakeVideoRepository()
+    val queueScope2 = CoroutineScope(SupervisorJob() + testDispatcher)
+    val initState2 = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val store2 = FileDownloadQueueStore(crashSnapshotFile)
+    val queue2 = DownloadQueueManager(repo2, initState2, queueScope2, queueStore = store2)
+
+    assertTrue(queue2.state.value.isPaused)
+    assertFalse(queue2.state.value.isDownloading)
+    assertEquals(40f, queue2.state.value.progressPercent)
+    assertEquals(interruptedTaskId, queue2.state.value.pausedTask?.task?.id)
+    assertEquals(1, queue2.state.value.queuedTasks.size)
+
+    queue2.resumePaused()
+    advanceUntilIdle()
+
+    assertEquals(interruptedTaskId, repo2.recordedProcessIds.first())
+    assertEquals(2, repo2.recordedRequests.size)
+    assertNull(store2.load())
+
+    queueScope2.cancel()
+  }
+
+  @Test
+  fun cancellingRestoredQueueClearsPersistedStoreFile() = runTest {
+    val storeFile = File(tempFolder.root, "queue_cancel.json")
+    val store1 = FileDownloadQueueStore(storeFile)
+    val gate1 = CompletableDeferred<Unit>()
+    val queueScope1 = CoroutineScope(SupervisorJob() + testDispatcher)
+    val initState1 = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val queue1 = DownloadQueueManager(FakeVideoRepository(firstDownloadGate = gate1), initState1, queueScope1, queueStore = store1)
+
+    queue1.enqueue(DownloadRequestOptions("https://example.com/a.mp4", VideoQuality.P720))
+    testDispatcher.scheduler.runCurrent()
+    queue1.pauseActive()
+    advanceUntilIdle()
+    assertTrue(storeFile.exists())
+    queueScope1.cancel()
+
+    val repo2 = FakeVideoRepository()
+    val queueScope2 = CoroutineScope(SupervisorJob() + testDispatcher)
+    val queue2 = DownloadQueueManager(repo2, MutableStateFlow<EngineInitState>(EngineInitState.Ready), queueScope2, queueStore = FileDownloadQueueStore(storeFile))
+    val pausedId = queue2.state.value.pausedTask!!.task.id
+
+    queue2.cancelPaused()
+    advanceUntilIdle()
+
+    assertTrue(pausedId in repo2.cancelledProcessIds)
+    assertFalse(storeFile.exists())
+    queueScope2.cancel()
+  }
+
+  @Test
+  fun startDownloadWithCutSectionPassesNormalizedTimeRangeAndRejectsInvalidInterval() = runTest {
+    val repo = FakeVideoRepository()
+    val (viewModel, queueScope) = createHarness(repo)
+    val collectorJob = launch { viewModel.uiState.collect {} }
+
+    viewModel.onUrlChanged("https://youtube.com/watch?v=podcast1")
+    viewModel.onCutSectionEnabledChanged(true)
+
+    // Empty start & end rejected when Cut fragment is active.
+    viewModel.startDownload()
+    advanceUntilIdle()
+    assertTrue(repo.recordedRequests.isEmpty())
+    assertNotNull(viewModel.uiState.value.errorMessage)
+
+    // Reversed interval rejected.
+    viewModel.onCutStartChanged("03:45")
+    viewModel.onCutEndChanged("01:20")
+    viewModel.startDownload()
+    advanceUntilIdle()
+    assertTrue(repo.recordedRequests.isEmpty())
+    assertNotNull(viewModel.uiState.value.errorMessage)
+
+    // Pure playlist URL rejected while Cut fragment is active.
+    viewModel.onUrlChanged("https://www.youtube.com/playlist?list=PL123")
+    viewModel.onCutStartChanged("01:20")
+    viewModel.onCutEndChanged("03:45")
+    viewModel.startDownload()
+    advanceUntilIdle()
+    assertTrue(repo.recordedRequests.isEmpty())
+    assertNotNull(viewModel.uiState.value.errorMessage)
+
+    // Valid video + valid interval enqueues DownloadTimeRange(80, 225).
+    viewModel.onUrlChanged("https://youtube.com/watch?v=podcast1")
+    viewModel.startDownload()
+    advanceUntilIdle()
+
+    assertNull(viewModel.uiState.value.errorMessage)
+    assertEquals(1, repo.recordedRequests.size)
+    assertEquals(DownloadTimeRange(80L, 225L), repo.recordedRequests.single().timeRange)
+
+    collectorJob.cancel()
+    queueScope.cancel()
+  }
+
+  @Test
+  fun autoFetchesVideoPreviewWithDebounceUsesCacheAndPassesTitleToDownload() = runTest {
+    val preview =
+      VideoPreviewInfo(
+        sourceUrl = "https://youtube.com/watch?v=demo1",
+        title = "Kotlin Coroutines Deep Dive",
+        uploader = "Android Dev",
+        durationSeconds = 900,
+        thumbnailUrl = "https://img.example.com/demo1.jpg",
+        estimatedSizesByQuality =
+          mapOf(
+            VideoQuality.P1080 to 150_000_000L,
+            VideoQuality.P720 to 80_000_000L,
+            VideoQuality.AUDIO to 6_000_000L,
+          ),
+      )
+    val repo = FakeVideoRepository(previewToReturn = preview)
+    val (viewModel, queueScope) = createHarness(repo)
+    val collectorJob = launch { viewModel.uiState.collect {} }
+
+    viewModel.onUrlChanged("https://youtube.com/watch?v=demo1")
+    advanceUntilIdle()
+
+    assertEquals(1, repo.previewFetchCount)
+    assertEquals(preview, viewModel.uiState.value.videoPreview)
+    assertFalse(viewModel.uiState.value.previewError)
+
+    // Clearing and re-entering same URL reuses cached preview without extra fetch.
+    viewModel.onUrlChanged("")
+    advanceUntilIdle()
+    assertNull(viewModel.uiState.value.videoPreview)
+    viewModel.onUrlChanged("https://youtube.com/watch?v=demo1")
+    advanceUntilIdle()
+    assertEquals(1, repo.previewFetchCount)
+    assertEquals(preview, viewModel.uiState.value.videoPreview)
+
+    // Explicit refresh bypasses cache.
+    viewModel.refreshVideoPreview()
+    advanceUntilIdle()
+    assertEquals(2, repo.previewFetchCount)
+
+    // Starting download reuses fetched preview title.
+    viewModel.startDownload()
+    advanceUntilIdle()
+    assertEquals("Kotlin Coroutines Deep Dive", repo.recordedRequests.single().customTitle)
+
+    collectorJob.cancel()
+    queueScope.cancel()
+  }
+
+  @Test
+  fun previewFailureMarksPreviewErrorQuietlyWithoutBlockingDownload() = runTest {
+    val repo = FakeVideoRepository(shouldFailPreview = true)
+    val (viewModel, queueScope) = createHarness(repo)
+    val collectorJob = launch { viewModel.uiState.collect {} }
+
+    viewModel.onUrlChanged("https://example.com/stream/page", immediatePreview = true)
+    advanceUntilIdle()
+
+    assertNull(viewModel.uiState.value.videoPreview)
+    assertTrue(viewModel.uiState.value.previewError)
+    // Quiet preview failure must not show an error banner on the main form.
+    assertNull(viewModel.uiState.value.errorMessage)
+
+    viewModel.startDownload()
+    advanceUntilIdle()
+    assertEquals(1, repo.recordedRequests.size)
+
+    collectorJob.cancel()
+    queueScope.cancel()
+  }
+
+  @Test
+  fun autoCheckAppUpdatesRespectsSevenDayIntervalSkipAndDisableToggle() = runTest {
+    val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
+    var nowMs = 10_000_000_000L
+    val releaseV11 =
+      AppReleaseInfo(
+        tagName = "v1.1",
+        normalizedVersion = "1.1",
+        title = "Release 1.1",
+        releaseNotes = "- Fixed bug",
+        apkDownloadUrl = "https://example.com/v1.1.apk",
+        apkFileName = "app-v1.1.apk",
+        apkSizeBytes = 74_000_000L,
+        releasePageUrl = "https://github.com/example/releases/v1.1",
+      )
+    val updateRepo = FakeAppUpdateRepository(releaseToReturn = releaseV11, tempDir = tempFolder.root)
+    val settings = FakeSettingsStore()
+    val repo = FakeVideoRepository()
+    val initState = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val queueScope = CoroutineScope(SupervisorJob() + testDispatcher)
+    val queue = DownloadQueueManager(repo, initState, queueScope)
+
+    // 1. Initial launch checks automatically and shows dialog for newer release.
+    val vm1 = MainScreenViewModel(repo, queue, settings, initState, updateRepo, "1.0") { nowMs }
+    advanceUntilIdle()
+    assertEquals(1, updateRepo.fetchCount)
+    assertTrue(vm1.uiState.value.showAppUpdateDialog)
+    assertEquals("v1.1", vm1.uiState.value.availableAppUpdate?.tagName)
+    assertEquals(nowMs, settings.getLastAppUpdateCheckMs())
+
+    // Skip v1.1.
+    vm1.dismissAppUpdateDialog(skipThisVersion = true)
+    advanceUntilIdle()
+    assertFalse(vm1.uiState.value.showAppUpdateDialog)
+
+    // 2. Relaunch 3 days later (< 7 days): must not query GitHub.
+    nowMs += 3L * 24L * 60L * 60L * 1000L
+    MainScreenViewModel(repo, queue, settings, initState, updateRepo, "1.0") { nowMs }
+    advanceUntilIdle()
+    assertEquals(1, updateRepo.fetchCount)
+
+    // 3. Relaunch after 7 days: checks GitHub, sees skipped v1.1, stays hidden.
+    nowMs += sevenDaysMs
+    val vm3 = MainScreenViewModel(repo, queue, settings, initState, updateRepo, "1.0") { nowMs }
+    advanceUntilIdle()
+    assertEquals(2, updateRepo.fetchCount)
+    assertFalse(vm3.uiState.value.showAppUpdateDialog)
+
+    // 4. Newer release v1.2 after another 7 days DOES show dialog.
+    nowMs += sevenDaysMs
+    updateRepo.releaseToReturn = releaseV11.copy(tagName = "v1.2", normalizedVersion = "1.2")
+    val vm4 = MainScreenViewModel(repo, queue, settings, initState, updateRepo, "1.0") { nowMs }
+    advanceUntilIdle()
+    assertEquals(3, updateRepo.fetchCount)
+    assertTrue(vm4.uiState.value.showAppUpdateDialog)
+    assertEquals("v1.2", vm4.uiState.value.availableAppUpdate?.tagName)
+
+    // 5. Turning off auto-check hides dialog and skips automatic checks on future launches.
+    vm4.onAutoCheckAppUpdatesChanged(false)
+    advanceUntilIdle()
+    assertFalse(vm4.uiState.value.autoCheckAppUpdates)
+    assertFalse(vm4.uiState.value.showAppUpdateDialog)
+
+    nowMs += sevenDaysMs
+    MainScreenViewModel(repo, queue, settings, initState, updateRepo, "1.0") { nowMs }
+    advanceUntilIdle()
+    assertEquals(3, updateRepo.fetchCount)
+
+    queueScope.cancel()
+  }
+
+  @Test
+  fun manualUpdateCheckAndApkDownloadEmitInstallEvent() = runTest {
+    val releaseV11 =
+      AppReleaseInfo(
+        tagName = "v1.1",
+        normalizedVersion = "1.1",
+        title = "Update 1.1",
+        releaseNotes = "Changelog notes",
+        apkDownloadUrl = "https://example.com/v1.1.apk",
+        apkFileName = "video-downloader-1.1.apk",
+        apkSizeBytes = 1024L,
+        releasePageUrl = "https://github.com/example/releases/v1.1",
+      )
+    val settings = FakeSettingsStore().apply { setAutoCheckAppUpdatesEnabled(false) }
+    val updateRepo = FakeAppUpdateRepository(releaseToReturn = releaseV11, tempDir = tempFolder.root)
+    val repo = FakeVideoRepository()
+    val initState = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val queueScope = CoroutineScope(SupervisorJob() + testDispatcher)
+    val queue = DownloadQueueManager(repo, initState, queueScope)
+    val vm = MainScreenViewModel(repo, queue, settings, initState, updateRepo, "1.0") { 1_000L }
+
+    val emittedFiles = mutableListOf<File>()
+    val installCollector = launch { vm.apkInstallEvents.collect { emittedFiles += it } }
+
+    // Manual check still works even when auto-check toggle is disabled.
+    vm.checkForAppUpdatesManually()
+    advanceUntilIdle()
+    assertEquals(1, updateRepo.fetchCount)
+    assertTrue(vm.uiState.value.showAppUpdateDialog)
+
+    // Download & trigger install event.
+    vm.downloadAndInstallAppUpdate()
+    advanceUntilIdle()
+    assertFalse(vm.uiState.value.isDownloadingAppUpdate)
+    assertEquals(100f, vm.uiState.value.appUpdateDownloadProgress)
+    assertNotNull(vm.uiState.value.appUpdateDownloadedApkPath)
+    assertEquals(1, emittedFiles.size)
+    assertTrue(emittedFiles.single().isFile)
+
+    installCollector.cancel()
+    queueScope.cancel()
+  }
 }
 
 private class FakeSettingsStore : SettingsStore {
@@ -429,6 +904,9 @@ private class FakeSettingsStore : SettingsStore {
   private var autoShared = false
   private var channel = EngineUpdateChannel.STABLE
   private var lastCheck = 0L
+  private var autoCheckAppUpdates = true
+  private var lastAppUpdateCheckMs = 0L
+  private var skippedAppUpdateTag: String? = null
 
   override fun getSelectedQuality(): VideoQuality = selectedQuality
   override fun setSelectedQuality(quality: VideoQuality) { selectedQuality = quality }
@@ -443,17 +921,46 @@ private class FakeSettingsStore : SettingsStore {
   override fun setUpdateChannel(channel: EngineUpdateChannel) { this.channel = channel }
   override fun getLastAutoUpdateCheckMs(): Long = lastCheck
   override fun setLastAutoUpdateCheckMs(timestampMs: Long) { lastCheck = timestampMs }
+  override fun isAutoCheckAppUpdatesEnabled(): Boolean = autoCheckAppUpdates
+  override fun setAutoCheckAppUpdatesEnabled(enabled: Boolean) { autoCheckAppUpdates = enabled }
+  override fun getLastAppUpdateCheckMs(): Long = lastAppUpdateCheckMs
+  override fun setLastAppUpdateCheckMs(timestampMs: Long) { lastAppUpdateCheckMs = timestampMs }
+  override fun getSkippedAppUpdateTag(): String? = skippedAppUpdateTag
+  override fun setSkippedAppUpdateTag(tag: String?) { skippedAppUpdateTag = tag }
+}
+
+private class FakeAppUpdateRepository(
+  var releaseToReturn: AppReleaseInfo?,
+  private val tempDir: File,
+) : AppUpdateRepository {
+  var fetchCount = 0
+
+  override suspend fun fetchLatestRelease(): AppReleaseInfo? {
+    fetchCount++
+    return releaseToReturn
+  }
+
+  override fun downloadUpdateApk(release: AppReleaseInfo): Flow<AppUpdateDownloadEvent> = flow {
+    emit(AppUpdateDownloadEvent.Progress(50f, 512L, 1024L))
+    val outFile = File(tempDir, release.apkFileName).apply { writeText("fake-apk-bytes") }
+    emit(AppUpdateDownloadEvent.Progress(100f, 1024L, 1024L))
+    emit(AppUpdateDownloadEvent.Completed(outFile))
+  }
 }
 
 private class FakeVideoRepository(
   private val firstDownloadGate: CompletableDeferred<Unit>? = null,
   private val shouldFail: Boolean = false,
+  private val playlistToReturn: PlaylistInfo? = null,
+  private val previewToReturn: VideoPreviewInfo? = null,
+  private val shouldFailPreview: Boolean = false,
 ) : VideoRepository {
   val recordedRequests = mutableListOf<DownloadRequestOptions>()
   val recordedProcessIds = mutableListOf<String>()
   val pausedProcessIds = mutableListOf<String>()
   val cancelledProcessIds = mutableListOf<String>()
   val savedItems = mutableListOf<DownloadedItem>()
+  var previewFetchCount = 0
   var lastUpdateChannel: EngineUpdateChannel? = null
   var cacheCleared = false
   var resumeMetadataGate: CompletableDeferred<Unit>? = null
@@ -526,5 +1033,16 @@ private class FakeVideoRepository(
 
   override fun clearCookies() {
     cookiesPresent = false
+  }
+
+  override suspend fun fetchPlaylist(url: String): PlaylistInfo =
+    playlistToReturn ?: PlaylistInfo(title = "", sourceUrl = url, entries = emptyList())
+
+  override suspend fun fetchVideoPreview(url: String): VideoPreviewInfo? {
+    previewFetchCount++
+    if (shouldFailPreview) {
+      throw IllegalStateException("Unsupported preview URL")
+    }
+    return previewToReturn?.copy(sourceUrl = url)
   }
 }

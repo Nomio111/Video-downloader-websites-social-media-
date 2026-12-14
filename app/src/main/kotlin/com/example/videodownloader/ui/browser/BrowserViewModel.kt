@@ -3,6 +3,9 @@ package com.example.videodownloader.ui.browser
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.videodownloader.data.AdClassifier
+import com.example.videodownloader.data.BrowserAdBlocker
+import com.example.videodownloader.data.BrowserHistoryCodec
+import com.example.videodownloader.data.BrowserHistoryItem
 import com.example.videodownloader.data.DetectedMedia
 import com.example.videodownloader.data.HttpMediaProbeClient
 import com.example.videodownloader.data.MediaProbeClient
@@ -30,10 +33,13 @@ data class BrowserUiState(
   val canGoBack: Boolean = false,
   val canGoForward: Boolean = false,
   val isDesktopMode: Boolean = false,
+  val isAdBlockEnabled: Boolean = true,
+  val blockedAdsCount: Int = 0,
   val isProbingMedia: Boolean = false,
   val detectedMedia: List<DetectedMedia> = emptyList(),
   val suspectedAds: List<SuspectedAdMedia> = emptyList(),
   val quickSites: List<QuickSiteShortcut> = emptyList(),
+  val historyItems: List<BrowserHistoryItem> = emptyList(),
   val pendingNavigationUrl: String? = null,
   val blockedPopupUrl: String? = null,
 ) {
@@ -64,7 +70,9 @@ class BrowserViewModel(
   private val _uiState =
     MutableStateFlow(
       BrowserUiState(
+        isAdBlockEnabled = settingsStore?.isBrowserAdBlockEnabled() ?: true,
         quickSites = customSites + builtInQuickSites,
+        historyItems = settingsStore?.getBrowserHistory().orEmpty(),
       ),
     )
   val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
@@ -134,6 +142,7 @@ class BrowserViewModel(
         pageTitle = null,
         isLoading = true,
         loadProgress = 5,
+        blockedAdsCount = 0,
         isProbingMedia = false,
         detectedMedia = emptyList(),
         suspectedAds = emptyList(),
@@ -156,6 +165,7 @@ class BrowserViewModel(
         pageTitle = null,
         isLoading = false,
         loadProgress = 0,
+        blockedAdsCount = 0,
         isProbingMedia = false,
         detectedMedia = emptyList(),
         suspectedAds = emptyList(),
@@ -177,6 +187,7 @@ class BrowserViewModel(
         currentUrl = url,
         isLoading = true,
         loadProgress = 10,
+        blockedAdsCount = if (urlChanged) 0 else current.blockedAdsCount,
         isProbingMedia = if (urlChanged) false else current.isProbingMedia,
         detectedMedia = if (urlChanged) emptyList() else current.detectedMedia,
         suspectedAds = if (urlChanged) emptyList() else current.suspectedAds,
@@ -190,16 +201,18 @@ class BrowserViewModel(
     canGoBack: Boolean,
     canGoForward: Boolean,
   ) {
+    val cleanUrl = url?.takeIf { it != "about:blank" }
     _uiState.update { current ->
       current.copy(
-        addressBarInput = url?.takeIf { it != "about:blank" } ?: current.addressBarInput,
-        currentUrl = url?.takeIf { it != "about:blank" } ?: current.currentUrl,
+        addressBarInput = cleanUrl ?: current.addressBarInput,
+        currentUrl = cleanUrl ?: current.currentUrl,
         isLoading = false,
         loadProgress = 100,
         canGoBack = canGoBack,
         canGoForward = canGoForward,
       )
     }
+    recordHistoryVisit(cleanUrl ?: _uiState.value.currentUrl, _uiState.value.pageTitle)
   }
 
   fun onNavigationHistoryChanged(
@@ -219,7 +232,24 @@ class BrowserViewModel(
 
   fun onPageTitleChanged(title: String?) {
     val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() && it != "about:blank" } ?: return
-    _uiState.update { it.copy(pageTitle = cleanTitle) }
+    _uiState.update { current ->
+      val activeUrl = current.currentUrl
+      val updatedHistory =
+        if (activeUrl != null) {
+          val idx = current.historyItems.indexOfFirst { it.url == activeUrl }
+          if (idx >= 0 && current.historyItems[idx].title != cleanTitle) {
+            val copy = current.historyItems.toMutableList()
+            copy[idx] = copy[idx].copy(title = cleanTitle)
+            settingsStore?.setBrowserHistory(copy)
+            copy
+          } else {
+            current.historyItems
+          }
+        } else {
+          current.historyItems
+        }
+      current.copy(pageTitle = cleanTitle, historyItems = updatedHistory)
+    }
   }
 
   fun onProgressChanged(progress: Int) {
@@ -305,6 +335,73 @@ class BrowserViewModel(
 
   fun toggleDesktopMode() {
     _uiState.update { it.copy(isDesktopMode = !it.isDesktopMode) }
+  }
+
+  fun toggleAdBlock() {
+    val next = !_uiState.value.isAdBlockEnabled
+    settingsStore?.setBrowserAdBlockEnabled(next)
+    _uiState.update {
+      it.copy(
+        isAdBlockEnabled = next,
+        blockedAdsCount = if (next) it.blockedAdsCount else 0,
+      )
+    }
+  }
+
+  fun shouldBlockSubresource(requestUrl: String): Boolean {
+    val snapshot = _uiState.value
+    if (!snapshot.isAdBlockEnabled) return false
+    val blocked = BrowserAdBlocker.shouldBlockSubresource(requestUrl, snapshot.currentUrl)
+    if (blocked) {
+      _uiState.update { it.copy(blockedAdsCount = it.blockedAdsCount + 1) }
+    }
+    return blocked
+  }
+
+  fun shouldBlockNavigation(targetUrl: String): Boolean {
+    if (!_uiState.value.isAdBlockEnabled) return false
+    val blocked = BrowserAdBlocker.shouldBlockNavigationRedirect(targetUrl)
+    if (blocked) {
+      _uiState.update { it.copy(blockedAdsCount = it.blockedAdsCount + 1) }
+    }
+    return blocked
+  }
+
+  fun removeHistoryItem(url: String) {
+    _uiState.update { current ->
+      val updated = current.historyItems.filterNot { it.url == url }
+      settingsStore?.setBrowserHistory(updated)
+      current.copy(historyItems = updated)
+    }
+  }
+
+  fun clearHistory() {
+    settingsStore?.setBrowserHistory(emptyList())
+    _uiState.update { it.copy(historyItems = emptyList()) }
+  }
+
+  internal fun recordHistoryVisit(
+    rawUrl: String?,
+    rawTitle: String?,
+    visitedAtMs: Long = System.currentTimeMillis(),
+  ) {
+    val validUrl = UrlParser.normalizeUserUrl(rawUrl) ?: return
+    val fallbackHost =
+      runCatching { URI(validUrl).host?.removePrefix("www.") }.getOrNull().orEmpty()
+    val resolvedTitle =
+      rawTitle
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() && it != "about:blank" }
+        ?: fallbackHost.ifEmpty { validUrl }
+
+    _uiState.update { current ->
+      val updated =
+        (listOf(BrowserHistoryItem(url = validUrl, title = resolvedTitle, visitedAtMs = visitedAtMs)) +
+          current.historyItems.filterNot { it.url == validUrl })
+          .take(BrowserHistoryCodec.MAX_ITEMS)
+      settingsStore?.setBrowserHistory(updated)
+      current.copy(historyItems = updated)
+    }
   }
 
   fun onPopupBlocked(url: String?) {

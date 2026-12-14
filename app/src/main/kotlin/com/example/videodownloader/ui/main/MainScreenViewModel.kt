@@ -3,23 +3,39 @@ package com.example.videodownloader.ui.main
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.videodownloader.EngineInitState
+import com.example.videodownloader.data.AppReleaseInfo
+import com.example.videodownloader.data.AppUpdateDownloadEvent
+import com.example.videodownloader.data.AppUpdateRepository
+import com.example.videodownloader.data.AppVersionComparator
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.EngineUpdateStatus
 import com.example.videodownloader.data.PausedDownloadTask
+import com.example.videodownloader.data.PlaylistInfo
 import com.example.videodownloader.data.QueuedDownloadTask
 import com.example.videodownloader.data.SettingsStore
+import com.example.videodownloader.data.TimeRangeParseResult
+import com.example.videodownloader.data.TimeRangeParser
 import com.example.videodownloader.data.UrlParser
+import com.example.videodownloader.data.VideoPreviewInfo
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.VideoRepository
+import com.example.videodownloader.data.formatDownloadError
 import com.example.videodownloader.service.DownloadQueueManager
 import com.example.videodownloader.service.DownloadQueueState
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -31,6 +47,9 @@ data class MainUiState(
   val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
   val includeSubtitles: Boolean = false,
   val autoDownloadShared: Boolean = false,
+  val isCutSectionEnabled: Boolean = false,
+  val cutStartInput: String = "",
+  val cutEndInput: String = "",
   val updateChannel: EngineUpdateChannel = EngineUpdateChannel.STABLE,
   val engineVersion: String? = null,
   val engineInitState: EngineInitState = EngineInitState.Initializing,
@@ -47,6 +66,22 @@ data class MainUiState(
   val isUpdatingEngine: Boolean = false,
   val isClearingCache: Boolean = false,
   val hasCookies: Boolean = false,
+  val isLoadingPlaylist: Boolean = false,
+  val playlistPreview: PlaylistInfo? = null,
+  val selectedPlaylistEntryUrls: Set<String> = emptySet(),
+  val isLoadingPreview: Boolean = false,
+  val videoPreview: VideoPreviewInfo? = null,
+  val previewError: Boolean = false,
+  val currentAppVersion: String = "1.0",
+  val autoCheckAppUpdates: Boolean = true,
+  val isCheckingAppUpdate: Boolean = false,
+  val availableAppUpdate: AppReleaseInfo? = null,
+  val showAppUpdateDialog: Boolean = false,
+  val appUpdateCheckStatus: String? = null,
+  val isDownloadingAppUpdate: Boolean = false,
+  val appUpdateDownloadProgress: Float = 0f,
+  val appUpdateDownloadedApkPath: String? = null,
+  val appUpdateDownloadError: String? = null,
   val completedBannerItem: DownloadedItem? = null,
   val downloadedItems: List<DownloadedItem> = emptyList(),
 )
@@ -58,11 +93,29 @@ private data class LocalScreenState(
   val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
   val includeSubtitles: Boolean = false,
   val autoDownloadShared: Boolean = false,
+  val isCutSectionEnabled: Boolean = false,
+  val cutStartInput: String = "",
+  val cutEndInput: String = "",
   val updateChannel: EngineUpdateChannel = EngineUpdateChannel.STABLE,
   val engineVersion: String? = null,
   val isUpdatingEngine: Boolean = false,
   val isClearingCache: Boolean = false,
   val hasCookies: Boolean = false,
+  val isLoadingPlaylist: Boolean = false,
+  val playlistPreview: PlaylistInfo? = null,
+  val selectedPlaylistEntryUrls: Set<String> = emptySet(),
+  val isLoadingPreview: Boolean = false,
+  val videoPreview: VideoPreviewInfo? = null,
+  val previewError: Boolean = false,
+  val autoCheckAppUpdates: Boolean = true,
+  val isCheckingAppUpdate: Boolean = false,
+  val availableAppUpdate: AppReleaseInfo? = null,
+  val showAppUpdateDialog: Boolean = false,
+  val appUpdateCheckStatus: String? = null,
+  val isDownloadingAppUpdate: Boolean = false,
+  val appUpdateDownloadProgress: Float = 0f,
+  val appUpdateDownloadedApkPath: String? = null,
+  val appUpdateDownloadError: String? = null,
   val localStatusMessage: String? = null,
   val localErrorMessage: String? = null,
   val downloadedItems: List<DownloadedItem> = emptyList(),
@@ -73,6 +126,9 @@ class MainScreenViewModel(
   private val queueManager: DownloadQueueManager,
   private val settings: SettingsStore,
   initialEngineState: StateFlow<EngineInitState>,
+  private val appUpdateRepository: AppUpdateRepository? = null,
+  private val currentAppVersion: String = "1.0",
+  private val timeProvider: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
 
   private val localState =
@@ -85,11 +141,24 @@ class MainScreenViewModel(
         updateChannel = settings.getUpdateChannel(),
         engineVersion = repository.getEngineVersion(),
         hasCookies = repository.hasCookies(),
+        autoCheckAppUpdates = settings.isAutoCheckAppUpdatesEnabled(),
       ),
     )
 
   private var dismissedClipboardUrl: String? = null
   private val engineState: StateFlow<EngineInitState> = initialEngineState
+  private var playlistFetchJob: Job? = null
+  private var previewFetchJob: Job? = null
+  private var appUpdateCheckJob: Job? = null
+  private var appUpdateDownloadJob: Job? = null
+  private val _apkInstallEvents = Channel<File>(Channel.BUFFERED)
+  val apkInstallEvents = _apkInstallEvents.receiveAsFlow()
+  private val previewCache =
+    object : LinkedHashMap<String, VideoPreviewInfo>(16, 0.75f, true) {
+      override fun removeEldestEntry(
+        eldest: MutableMap.MutableEntry<String, VideoPreviewInfo>?,
+      ): Boolean = size > 15
+    }
 
   val completedEvents = queueManager.completedEvents
 
@@ -105,10 +174,15 @@ class MainScreenViewModel(
 
   init {
     refreshSavedItems()
+    autoCheckForAppUpdateIfDue()
     viewModelScope.launch {
       initialEngineState.collect { initState ->
         if (initState is EngineInitState.Ready) {
           localState.update { it.copy(engineVersion = repository.getEngineVersion()) }
+          val pendingInput = localState.value.urlInput
+          if (pendingInput.isNotBlank() && localState.value.videoPreview == null) {
+            schedulePreviewFetch(pendingInput, immediate = true)
+          }
         }
       }
     }
@@ -131,6 +205,9 @@ class MainScreenViewModel(
       selectedAudioFormat = local.selectedAudioFormat,
       includeSubtitles = local.includeSubtitles,
       autoDownloadShared = local.autoDownloadShared,
+      isCutSectionEnabled = local.isCutSectionEnabled,
+      cutStartInput = local.cutStartInput,
+      cutEndInput = local.cutEndInput,
       updateChannel = local.updateChannel,
       engineVersion = local.engineVersion,
       engineInitState = initState,
@@ -147,6 +224,22 @@ class MainScreenViewModel(
       isUpdatingEngine = local.isUpdatingEngine,
       isClearingCache = local.isClearingCache,
       hasCookies = local.hasCookies,
+      isLoadingPlaylist = local.isLoadingPlaylist,
+      playlistPreview = local.playlistPreview,
+      selectedPlaylistEntryUrls = local.selectedPlaylistEntryUrls,
+      isLoadingPreview = local.isLoadingPreview,
+      videoPreview = local.videoPreview,
+      previewError = local.previewError,
+      currentAppVersion = currentAppVersion,
+      autoCheckAppUpdates = local.autoCheckAppUpdates,
+      isCheckingAppUpdate = local.isCheckingAppUpdate,
+      availableAppUpdate = local.availableAppUpdate,
+      showAppUpdateDialog = local.showAppUpdateDialog,
+      appUpdateCheckStatus = local.appUpdateCheckStatus,
+      isDownloadingAppUpdate = local.isDownloadingAppUpdate,
+      appUpdateDownloadProgress = local.appUpdateDownloadProgress,
+      appUpdateDownloadedApkPath = local.appUpdateDownloadedApkPath,
+      appUpdateDownloadError = local.appUpdateDownloadError,
       completedBannerItem = queue.completedBannerItem,
       downloadedItems = local.downloadedItems,
     )
@@ -172,7 +265,10 @@ class MainScreenViewModel(
     }
   }
 
-  fun onUrlChanged(newValue: String) {
+  fun onUrlChanged(
+    newValue: String,
+    immediatePreview: Boolean = false,
+  ) {
     localState.update {
       it.copy(
         urlInput = newValue,
@@ -182,6 +278,7 @@ class MainScreenViewModel(
       )
     }
     queueManager.clearError()
+    schedulePreviewFetch(newValue, immediate = immediatePreview)
   }
 
   fun onClipboardTextChecked(clipboardText: String?) {
@@ -204,6 +301,8 @@ class MainScreenViewModel(
     }
     if (startImmediately) {
       startDownload()
+    } else {
+      schedulePreviewFetch(suggested, immediate = true)
     }
   }
 
@@ -224,7 +323,91 @@ class MainScreenViewModel(
     }
     if (localState.value.autoDownloadShared) {
       startDownload()
+    } else {
+      schedulePreviewFetch(extracted, immediate = true)
     }
+  }
+
+  fun refreshVideoPreview() {
+    schedulePreviewFetch(localState.value.urlInput, immediate = true, forceRefresh = true)
+  }
+
+  fun cancelVideoPreview() {
+    cancelPreviewFetchJob()
+    localState.update { it.copy(isLoadingPreview = false) }
+  }
+
+  private fun cancelPreviewFetchJob() {
+    previewFetchJob?.cancel()
+    previewFetchJob = null
+    repository.cancelPreviewFetch()
+  }
+
+  private fun schedulePreviewFetch(
+    rawInput: String,
+    immediate: Boolean = false,
+    forceRefresh: Boolean = false,
+  ) {
+    cancelPreviewFetchJob()
+    val normalized = UrlParser.normalizeUserUrl(rawInput)
+    if (normalized == null || UrlParser.isPurePlaylistUrl(normalized)) {
+      localState.update {
+        it.copy(isLoadingPreview = false, videoPreview = null, previewError = false)
+      }
+      return
+    }
+
+    if (!forceRefresh) {
+      val cached = previewCache[normalized]
+      if (cached != null) {
+        localState.update {
+          it.copy(isLoadingPreview = false, videoPreview = cached, previewError = false)
+        }
+        return
+      }
+    }
+
+    localState.update { current ->
+      current.copy(
+        isLoadingPreview = false,
+        videoPreview = current.videoPreview?.takeIf { it.sourceUrl == normalized },
+        previewError = false,
+      )
+    }
+
+    previewFetchJob =
+      viewModelScope.launch {
+        val init = engineState.first { it !is EngineInitState.Initializing }
+        if (init !is EngineInitState.Ready) return@launch
+        if (!immediate) {
+          delay(PREVIEW_DEBOUNCE_MS)
+        }
+        if (UrlParser.normalizeUserUrl(localState.value.urlInput) != normalized) return@launch
+
+        localState.update { it.copy(isLoadingPreview = true, previewError = false) }
+        try {
+          val info = repository.fetchVideoPreview(normalized)
+          if (UrlParser.normalizeUserUrl(localState.value.urlInput) != normalized) return@launch
+          if (info != null) {
+            previewCache[normalized] = info
+            localState.update {
+              it.copy(isLoadingPreview = false, videoPreview = info, previewError = false)
+            }
+          } else {
+            localState.update {
+              it.copy(isLoadingPreview = false, videoPreview = null, previewError = true)
+            }
+          }
+        } catch (_: CancellationException) {
+          localState.update { it.copy(isLoadingPreview = false) }
+        } catch (_: Exception) {
+          if (UrlParser.normalizeUserUrl(localState.value.urlInput) == normalized) {
+            localState.update {
+              it.copy(isLoadingPreview = false, videoPreview = null, previewError = true)
+            }
+          }
+        }
+      }
   }
 
   fun onQualitySelected(quality: VideoQuality) {
@@ -240,6 +423,18 @@ class MainScreenViewModel(
   fun onIncludeSubtitlesChanged(enabled: Boolean) {
     settings.setIncludeSubtitles(enabled)
     localState.update { it.copy(includeSubtitles = enabled) }
+  }
+
+  fun onCutSectionEnabledChanged(enabled: Boolean) {
+    localState.update { it.copy(isCutSectionEnabled = enabled, localErrorMessage = null) }
+  }
+
+  fun onCutStartChanged(newValue: String) {
+    localState.update { it.copy(cutStartInput = newValue, localErrorMessage = null) }
+  }
+
+  fun onCutEndChanged(newValue: String) {
+    localState.update { it.copy(cutEndInput = newValue, localErrorMessage = null) }
   }
 
   fun onAutoDownloadSharedChanged(enabled: Boolean) {
@@ -274,16 +469,217 @@ class MainScreenViewModel(
       return
     }
 
+    if (UrlParser.isPurePlaylistUrl(url)) {
+      if (local.isCutSectionEnabled) {
+        localState.update {
+          it.copy(localErrorMessage = "Disable \"Cut fragment\" before loading an entire playlist.")
+        }
+        return
+      }
+      loadPlaylist(url)
+      return
+    }
+
+    val timeRange =
+      if (local.isCutSectionEnabled) {
+        when (val parsed = TimeRangeParser.parse(local.cutStartInput, local.cutEndInput)) {
+          TimeRangeParseResult.Empty -> {
+            localState.update {
+              it.copy(localErrorMessage = "Enter a start or end timecode, or turn off Cut fragment.")
+            }
+            return
+          }
+          is TimeRangeParseResult.Error -> {
+            localState.update { it.copy(localErrorMessage = parsed.message) }
+            return
+          }
+          is TimeRangeParseResult.Valid -> parsed.range
+        }
+      } else {
+        null
+      }
+
+    cancelPreviewFetchJob()
+    val resolvedTitle =
+      localState.value.videoPreview
+        ?.takeIf { it.sourceUrl == url }
+        ?.title
+        ?.takeIf { it.isNotBlank() }
+
     enqueueDownloadRequest(
       DownloadRequestOptions(
         url = url,
         quality = local.selectedQuality,
         audioFormat = local.selectedAudioFormat,
         includeSubtitles = local.includeSubtitles,
+        customTitle = resolvedTitle,
+        timeRange = timeRange,
       ),
       clearInputIfIdle = false,
       normalizedInputUrl = url,
     )
+  }
+
+  fun loadPlaylist(urlOverride: String? = null) {
+    val initState = engineState.value
+    if (initState is EngineInitState.Initializing) {
+      localState.update {
+        it.copy(localErrorMessage = "Downloader engine is still starting, please wait a moment.")
+      }
+      return
+    }
+    if (initState is EngineInitState.Error) {
+      localState.update { it.copy(localErrorMessage = initState.message) }
+      return
+    }
+
+    val rawInput = urlOverride ?: localState.value.urlInput
+    val url = UrlParser.normalizeUserUrl(rawInput)
+    if (url == null) {
+      localState.update {
+        it.copy(localErrorMessage = "Please enter a valid playlist URL (http:// or https://).")
+      }
+      return
+    }
+
+    playlistFetchJob?.cancel()
+    repository.cancelPlaylistFetch()
+    playlistFetchJob =
+      viewModelScope.launch {
+        localState.update {
+          it.copy(
+            isLoadingPlaylist = true,
+            playlistPreview = null,
+            selectedPlaylistEntryUrls = emptySet(),
+            localStatusMessage = "Loading playlist...",
+            localErrorMessage = null,
+          )
+        }
+        try {
+          val info = repository.fetchPlaylist(url)
+          if (info.entries.isEmpty()) {
+            localState.update {
+              it.copy(
+                isLoadingPlaylist = false,
+                localStatusMessage = null,
+                localErrorMessage = "No downloadable videos found in this playlist.",
+              )
+            }
+          } else if (info.entries.size == 1 && !UrlParser.isPurePlaylistUrl(url)) {
+            val single = info.entries.first()
+            localState.update {
+              it.copy(isLoadingPlaylist = false, localStatusMessage = null)
+            }
+            enqueueDownloadRequest(
+              DownloadRequestOptions(
+                url = single.url,
+                quality = localState.value.selectedQuality,
+                audioFormat = localState.value.selectedAudioFormat,
+                includeSubtitles = localState.value.includeSubtitles,
+                customTitle = single.title,
+              ),
+              clearInputIfIdle = false,
+              normalizedInputUrl = single.url,
+            )
+          } else {
+            localState.update {
+              it.copy(
+                isLoadingPlaylist = false,
+                localStatusMessage = null,
+                playlistPreview = info,
+                selectedPlaylistEntryUrls = info.entries.map { entry -> entry.url }.toSet(),
+              )
+            }
+          }
+        } catch (_: CancellationException) {
+          localState.update {
+            it.copy(
+              isLoadingPlaylist = false,
+              localStatusMessage = "Playlist loading cancelled",
+            )
+          }
+        } catch (e: Exception) {
+          localState.update {
+            it.copy(
+              isLoadingPlaylist = false,
+              localStatusMessage = null,
+              localErrorMessage = formatDownloadError(e.message, url),
+            )
+          }
+        }
+      }
+  }
+
+  fun cancelPlaylistLoad() {
+    repository.cancelPlaylistFetch()
+    playlistFetchJob?.cancel()
+    playlistFetchJob = null
+    localState.update {
+      it.copy(isLoadingPlaylist = false, localStatusMessage = "Playlist loading cancelled")
+    }
+  }
+
+  fun togglePlaylistEntry(entryUrl: String) {
+    localState.update { current ->
+      val next =
+        if (entryUrl in current.selectedPlaylistEntryUrls) {
+          current.selectedPlaylistEntryUrls - entryUrl
+        } else {
+          current.selectedPlaylistEntryUrls + entryUrl
+        }
+      current.copy(selectedPlaylistEntryUrls = next)
+    }
+  }
+
+  fun selectAllPlaylistEntries() {
+    localState.update { current ->
+      val allUrls = current.playlistPreview?.entries?.map { it.url }?.toSet().orEmpty()
+      current.copy(selectedPlaylistEntryUrls = allUrls)
+    }
+  }
+
+  fun deselectAllPlaylistEntries() {
+    localState.update { it.copy(selectedPlaylistEntryUrls = emptySet()) }
+  }
+
+  fun dismissPlaylistPreview() {
+    localState.update {
+      it.copy(playlistPreview = null, selectedPlaylistEntryUrls = emptySet())
+    }
+  }
+
+  fun downloadSelectedPlaylistEntries() {
+    val current = localState.value
+    val playlist = current.playlistPreview ?: return
+    val selectedUrls = current.selectedPlaylistEntryUrls
+    val chosenEntries = playlist.entries.filter { it.url in selectedUrls }
+    if (chosenEntries.isEmpty()) return
+
+    val optionsList =
+      chosenEntries.map { entry ->
+        DownloadRequestOptions(
+          url = entry.url,
+          quality = current.selectedQuality,
+          audioFormat = current.selectedAudioFormat,
+          includeSubtitles = current.includeSubtitles,
+          customTitle = entry.title,
+        )
+      }
+
+    localState.update {
+      it.copy(
+        urlInput = "",
+        playlistPreview = null,
+        selectedPlaylistEntryUrls = emptySet(),
+        localErrorMessage = null,
+        localStatusMessage = null,
+      )
+    }
+    queueManager.enqueueAll(optionsList)
+  }
+
+  fun clearQueue() {
+    queueManager.clearQueued()
   }
 
   fun enqueueCustomDownload(options: DownloadRequestOptions) {
@@ -307,6 +703,7 @@ class MainScreenViewModel(
     normalizedInputUrl: String?,
   ) {
     val busyOrPaused = queueManager.state.value.isDownloading || queueManager.state.value.isPaused
+    val clearedInput = !clearInputIfIdle && busyOrPaused
     localState.update {
       it.copy(
         urlInput =
@@ -316,6 +713,9 @@ class MainScreenViewModel(
             normalizedInputUrl != null -> normalizedInputUrl
             else -> it.urlInput
           },
+        isLoadingPreview = false,
+        videoPreview = if (clearedInput) null else it.videoPreview,
+        previewError = if (clearedInput) false else it.previewError,
         localErrorMessage = null,
         localStatusMessage = null,
       )
@@ -425,5 +825,196 @@ class MainScreenViewModel(
         )
       }
     }
+  }
+
+  fun onAutoCheckAppUpdatesChanged(enabled: Boolean) {
+    settings.setAutoCheckAppUpdatesEnabled(enabled)
+    if (!enabled) {
+      appUpdateCheckJob?.cancel()
+      appUpdateCheckJob = null
+    }
+    localState.update {
+      it.copy(
+        autoCheckAppUpdates = enabled,
+        isCheckingAppUpdate = if (enabled) it.isCheckingAppUpdate else false,
+        showAppUpdateDialog = if (enabled) it.showAppUpdateDialog else false,
+        appUpdateCheckStatus = if (!enabled) null else it.appUpdateCheckStatus,
+      )
+    }
+  }
+
+  fun checkForAppUpdatesManually() {
+    val repo = appUpdateRepository ?: return
+    if (localState.value.isCheckingAppUpdate || localState.value.isDownloadingAppUpdate) return
+    appUpdateCheckJob?.cancel()
+    appUpdateCheckJob =
+      viewModelScope.launch {
+        localState.update {
+          it.copy(
+            isCheckingAppUpdate = true,
+            appUpdateCheckStatus = "Checking for app updates...",
+          )
+        }
+        try {
+          val latest = repo.fetchLatestRelease()
+          settings.setLastAppUpdateCheckMs(timeProvider())
+          if (latest != null && AppVersionComparator.isNewerVersion(latest.tagName, currentAppVersion)) {
+            localState.update {
+              it.copy(
+                isCheckingAppUpdate = false,
+                availableAppUpdate = latest,
+                showAppUpdateDialog = true,
+                appUpdateCheckStatus = "Update available: ${latest.tagName}",
+                appUpdateDownloadError = null,
+                appUpdateDownloadedApkPath = null,
+                appUpdateDownloadProgress = 0f,
+              )
+            }
+          } else {
+            localState.update {
+              it.copy(
+                isCheckingAppUpdate = false,
+                availableAppUpdate = null,
+                showAppUpdateDialog = false,
+                appUpdateCheckStatus = "You are using the latest version (v$currentAppVersion)",
+              )
+            }
+          }
+        } catch (_: CancellationException) {
+          localState.update { it.copy(isCheckingAppUpdate = false) }
+        } catch (e: Exception) {
+          localState.update {
+            it.copy(
+              isCheckingAppUpdate = false,
+              appUpdateCheckStatus = "Update check failed: ${e.message ?: "network error"}",
+            )
+          }
+        }
+      }
+  }
+
+  fun openAppUpdateDialog() {
+    if (localState.value.availableAppUpdate == null) return
+    localState.update { it.copy(showAppUpdateDialog = true, appUpdateDownloadError = null) }
+  }
+
+  fun dismissAppUpdateDialog(skipThisVersion: Boolean = false) {
+    val tag = localState.value.availableAppUpdate?.tagName
+    if (skipThisVersion && tag != null) {
+      settings.setSkippedAppUpdateTag(tag)
+    }
+    localState.update { it.copy(showAppUpdateDialog = false) }
+  }
+
+  fun downloadAndInstallAppUpdate() {
+    val existingPath = localState.value.appUpdateDownloadedApkPath
+    if (existingPath != null) {
+      val existingFile = File(existingPath)
+      if (existingFile.isFile && existingFile.length() > 0L) {
+        _apkInstallEvents.trySend(existingFile)
+        return
+      }
+    }
+
+    val repo = appUpdateRepository ?: return
+    val release = localState.value.availableAppUpdate ?: return
+    if (localState.value.isDownloadingAppUpdate) return
+
+    appUpdateDownloadJob =
+      viewModelScope.launch {
+        localState.update {
+          it.copy(
+            isDownloadingAppUpdate = true,
+            appUpdateDownloadProgress = 0f,
+            appUpdateDownloadError = null,
+            appUpdateDownloadedApkPath = null,
+          )
+        }
+        try {
+          repo.downloadUpdateApk(release).collect { event ->
+            when (event) {
+              is AppUpdateDownloadEvent.Progress -> {
+                localState.update { it.copy(appUpdateDownloadProgress = event.percent) }
+              }
+              is AppUpdateDownloadEvent.Completed -> {
+                localState.update {
+                  it.copy(
+                    isDownloadingAppUpdate = false,
+                    appUpdateDownloadProgress = 100f,
+                    appUpdateDownloadedApkPath = event.apkFile.absolutePath,
+                    appUpdateDownloadError = null,
+                  )
+                }
+                _apkInstallEvents.trySend(event.apkFile)
+              }
+            }
+          }
+        } catch (_: CancellationException) {
+          localState.update {
+            it.copy(isDownloadingAppUpdate = false, appUpdateDownloadProgress = 0f)
+          }
+        } catch (e: Exception) {
+          localState.update {
+            it.copy(
+              isDownloadingAppUpdate = false,
+              appUpdateDownloadError = e.message ?: "Failed to download APK",
+            )
+          }
+        }
+      }
+  }
+
+  fun cancelAppUpdateDownload() {
+    appUpdateDownloadJob?.cancel()
+    appUpdateDownloadJob = null
+    appUpdateRepository?.cancelApkDownload()
+    localState.update {
+      it.copy(
+        isDownloadingAppUpdate = false,
+        appUpdateDownloadProgress = 0f,
+        showAppUpdateDialog = false,
+      )
+    }
+  }
+
+  private fun autoCheckForAppUpdateIfDue() {
+    val repo = appUpdateRepository ?: return
+    if (!settings.isAutoCheckAppUpdatesEnabled()) return
+    val now = timeProvider()
+    val lastCheck = settings.getLastAppUpdateCheckMs()
+    if (lastCheck > 0L && now - lastCheck < APP_UPDATE_CHECK_INTERVAL_MS) return
+
+    appUpdateCheckJob =
+      viewModelScope.launch {
+        try {
+          val latest = repo.fetchLatestRelease() ?: return@launch
+          settings.setLastAppUpdateCheckMs(timeProvider())
+          if (!AppVersionComparator.isNewerVersion(latest.tagName, currentAppVersion)) {
+            return@launch
+          }
+          if (latest.tagName == settings.getSkippedAppUpdateTag()) {
+            return@launch
+          }
+          if (!localState.value.autoCheckAppUpdates) return@launch
+          localState.update {
+            it.copy(
+              availableAppUpdate = latest,
+              showAppUpdateDialog = true,
+              appUpdateDownloadError = null,
+              appUpdateDownloadedApkPath = null,
+              appUpdateCheckStatus = "Update available: ${latest.tagName}",
+            )
+          }
+        } catch (_: CancellationException) {
+          // Ignore cleanly.
+        } catch (_: Exception) {
+          // Silent failure during background startup check.
+        }
+      }
+  }
+
+  private companion object {
+    const val PREVIEW_DEBOUNCE_MS = 650L
+    const val APP_UPDATE_CHECK_INTERVAL_MS = 7L * 24L * 60L * 60L * 1000L
   }
 }

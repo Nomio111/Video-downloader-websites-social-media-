@@ -323,6 +323,37 @@ class BrowserViewModelTest {
     val vm2 = BrowserViewModel(settingsStore = store)
     assertFalse(vm2.uiState.value.isAdBlockEnabled)
   }
+
+  @Test
+  fun domScanExtractsDeduplicatesEmbedPlayersAndClearsOnNavigation() {
+    val vm = BrowserViewModel()
+    vm.onPageStarted("https://blog.example.com/post/42")
+
+    val rawJson =
+      """"[{\"kind\":\"iframe\",\"url\":\"https://rutube.ru/play/embed/999\",\"width\":640,\"height\":360},{\"kind\":\"iframe\",\"url\":\"https://vkvideo.ru/video_ext.php?oid=-1&id=2\",\"width\":853,\"height\":480}]""""
+    vm.onDomScanResult(
+      rawJsResult = rawJson,
+      pageUrl = "https://blog.example.com/post/42",
+      pageTitle = "Blog Post",
+      userAgent = null,
+    )
+    // Repeating scan should deduplicate existing iframe embeds.
+    vm.onDomScanResult(
+      rawJsResult = rawJson,
+      pageUrl = "https://blog.example.com/post/42",
+      pageTitle = "Blog Post",
+      userAgent = null,
+    )
+
+    val embeds = vm.uiState.value.detectedEmbeds
+    assertEquals(2, embeds.size)
+    assertEquals("rutube.ru", embeds[0].hostLabel)
+    assertEquals("640x360", embeds[0].dimensionsLabel)
+    assertEquals("vkvideo.ru", embeds[1].hostLabel)
+
+    vm.onPageStarted("https://blog.example.com/post/43")
+    assertTrue(vm.uiState.value.detectedEmbeds.isEmpty())
+  }
 }
 
 private class FakeBrowserSettingsStore : SettingsStore {

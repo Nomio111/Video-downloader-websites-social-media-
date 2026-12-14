@@ -113,11 +113,13 @@ object DownloadQueueCodec {
     val progress = ((map["progressPercent"] as? Number)?.toFloat() ?: 0f).coerceIn(0f, 100f)
     val eta = (map["etaSeconds"] as? Number)?.toLong() ?: -1L
     val status = map["statusMessage"] as? String
+    val waitingForWifi = (map["waitingForWifi"] as? Boolean) ?: false
     return PausedDownloadTask(
       task = task,
       progressPercent = progress,
       etaSeconds = eta,
       statusMessage = status,
+      waitingForWifi = waitingForWifi,
     )
   }
 
@@ -133,6 +135,8 @@ object DownloadQueueCodec {
     val headers = (map["headers"] as? Map<*, *>)?.let(::decodeHeaders)
     val allowDirectFallback = (map["allowDirectFallback"] as? Boolean) ?: false
     val timeRange = (map["timeRange"] as? Map<*, *>)?.let(::decodeTimeRange)
+    val removeSponsors = (map["removeSponsors"] as? Boolean) ?: false
+    val embedAudioMetadata = (map["embedAudioMetadata"] as? Boolean) ?: true
 
     return DownloadRequestOptions(
       url = url,
@@ -144,6 +148,8 @@ object DownloadQueueCodec {
       headers = headers,
       allowDirectFallback = allowDirectFallback,
       timeRange = timeRange,
+      removeSponsors = removeSponsors,
+      embedAudioMetadata = embedAudioMetadata,
     )
   }
 
@@ -200,6 +206,7 @@ object DownloadQueueCodec {
     appendNumberField("progressPercent", paused.progressPercent)
     appendNumberField("etaSeconds", paused.etaSeconds)
     appendNullableStringField("statusMessage", paused.statusMessage)
+    appendBooleanField("waitingForWifi", paused.waitingForWifi)
     append('}')
   }
 
@@ -222,6 +229,8 @@ object DownloadQueueCodec {
     appendNullableObjectField("headers", options.headers) { appendHeaders(it) }
     appendBooleanField("allowDirectFallback", options.allowDirectFallback)
     appendNullableObjectField("timeRange", options.timeRange) { appendTimeRange(it) }
+    appendBooleanField("removeSponsors", options.removeSponsors)
+    appendBooleanField("embedAudioMetadata", options.embedAudioMetadata)
     append('}')
   }
 

@@ -1,7 +1,9 @@
 package com.example.videodownloader.ui.browser
 
+import com.example.videodownloader.data.BrowserAdBlocker
 import com.example.videodownloader.data.DetectedMedia
 import com.example.videodownloader.data.MediaSniffer
+import java.net.URI
 
 data class DomMediaCandidate(
   val url: String,
@@ -13,19 +15,35 @@ data class DomMediaCandidate(
   val hasAdHint: Boolean = false,
 )
 
-/** JavaScript snippet and pure-Kotlin parser for extracting HTML5 video/meta sources from a page. */
+data class DomEmbedCandidate(
+  val url: String,
+  val width: Int? = null,
+  val height: Int? = null,
+)
+
+data class DomScanOutput(
+  val media: List<DomMediaCandidate> = emptyList(),
+  val embeds: List<DomEmbedCandidate> = emptyList(),
+)
+
+/**
+ * JavaScript snippet and pure-Kotlin parser for extracting HTML5 video/meta sources from a page,
+ * including nested same-origin iframes, open Shadow DOM roots, and cross-origin iframe players.
+ */
 object BrowserDomScanner {
   val extractionScript: String =
     """
     (function() {
       var results = [];
-      var seen = {};
+      var seenMedia = {};
+      var seenFrames = {};
+      var visitedRoots = [];
       function hasAdMarker(el) {
         var cur = el;
         var depth = 0;
         while (cur && depth < 4) {
           var cls = ((cur.id || '') + ' ' + (typeof cur.className === 'string' ? cur.className : '')).toLowerCase();
-          if (/(^|[\s_-])(preroll|midroll|ad-player|ad-video|ad_container|sponsored|reklama)([\s_-]|$)/.test(cls)) {
+          if (/(^|[\s_-])(preroll|midroll|ad-player|ad-video|ad_container|sponsored|reklama|adv|banner)([\s_-]|$)/.test(cls)) {
             return true;
           }
           cur = cur.parentElement;
@@ -33,14 +51,27 @@ object BrowserDomScanner {
         }
         return false;
       }
-      function add(url, mime, w, h, d, autoLoopMuted, adHint) {
-        if (!url || typeof url !== 'string') return;
-        url = url.trim();
-        if (!url || url.indexOf('blob:') === 0 || url.indexOf('data:') === 0) return;
-        if (seen[url]) return;
-        seen[url] = true;
+      function resolveHttpUrl(rawUrl, baseUri) {
+        if (!rawUrl || typeof rawUrl !== 'string') return '';
+        var trimmed = rawUrl.trim();
+        if (!trimmed || trimmed.indexOf('blob:') === 0 || trimmed.indexOf('data:') === 0 || trimmed.indexOf('javascript:') === 0 || trimmed === 'about:blank') {
+          return '';
+        }
+        try {
+          var resolved = new URL(trimmed, baseUri || window.location.href).href;
+          if (resolved.indexOf('http://') === 0 || resolved.indexOf('https://') === 0) {
+            return resolved;
+          }
+        } catch (e) {}
+        return (trimmed.indexOf('http://') === 0 || trimmed.indexOf('https://') === 0) ? trimmed : '';
+      }
+      function addMedia(url, mime, w, h, d, autoLoopMuted, adHint, baseUri) {
+        var resolved = resolveHttpUrl(url, baseUri);
+        if (!resolved || seenMedia[resolved]) return;
+        seenMedia[resolved] = true;
         results.push({
-          url: url,
+          kind: 'media',
+          url: resolved,
           mime: mime || '',
           width: Math.round(w || 0),
           height: Math.round(h || 0),
@@ -49,23 +80,44 @@ object BrowserDomScanner {
           adHint: adHint ? 1 : 0
         });
       }
+      function addEmbed(url, w, h, baseUri) {
+        var resolved = resolveHttpUrl(url, baseUri);
+        if (!resolved || seenFrames[resolved]) return;
+        seenFrames[resolved] = true;
+        results.push({
+          kind: 'iframe',
+          url: resolved,
+          width: Math.round(w || 0),
+          height: Math.round(h || 0)
+        });
+      }
       function parseHeightHint(raw) {
         if (!raw) return 0;
         var m = String(raw).match(/(2160|1440|1080|720|540|480|360|240)/);
         return m ? parseInt(m[1], 10) : 0;
       }
-      function scanDoc(doc) {
-        if (!doc) return;
-        var videos = doc.querySelectorAll('video');
-        for (var i = 0; i < videos.length && results.length < 40; i++) {
+      function looksLikeVideoFrameUrl(url) {
+        var lower = url.toLowerCase();
+        return /(embed|player|video_ext|videoembed|kodik|alloha|hdvb|bazon|rutube|vk\.com|vkvideo|vimeo|dailymotion|youtube|twitch|ok\.ru)/.test(lower);
+      }
+      function walkRoot(root, baseUri, depth) {
+        if (!root || depth > 5 || results.length >= 60) return;
+        for (var vIdx = 0; vIdx < visitedRoots.length; vIdx++) {
+          if (visitedRoots[vIdx] === root) return;
+        }
+        visitedRoots.push(root);
+
+        var videos = root.querySelectorAll('video');
+        for (var i = 0; i < videos.length && results.length < 60; i++) {
           var v = videos[i];
           var w = v.videoWidth || 0;
           var h = v.videoHeight || 0;
           var d = v.duration || 0;
           var alm = !!(v.loop && v.muted);
           var ah = hasAdMarker(v);
-          if (v.currentSrc) add(v.currentSrc, '', w, h, d, alm, ah);
-          if (v.src) add(v.src, '', w, h, d, alm, ah);
+          addMedia(v.currentSrc, '', w, h, d, alm, ah, baseUri);
+          addMedia(v.src, '', w, h, d, alm, ah, baseUri);
+          addMedia(v.getAttribute('data-src') || v.getAttribute('data-video') || v.getAttribute('data-hls'), '', w, h, d, alm, ah, baseUri);
           var sources = v.querySelectorAll('source');
           for (var j = 0; j < sources.length; j++) {
             var s = sources[j];
@@ -76,39 +128,77 @@ object BrowserDomScanner {
                 s.getAttribute('data-quality') ||
                 s.getAttribute('title')
             );
-            var isCurrent = s.src && v.currentSrc && s.src === v.currentSrc;
+            var sSrc = s.src || s.getAttribute('data-src') || '';
+            var isCurrent = sSrc && v.currentSrc && sSrc === v.currentSrc;
             var sh = qHint > 0 ? qHint : ((isCurrent || sources.length === 1) ? h : 0);
             var sw = (isCurrent || sources.length === 1) ? w : 0;
-            add(s.src, s.type || '', sw, sh, d, alm, ah);
+            addMedia(sSrc, s.type || '', sw, sh, d, alm, ah, baseUri);
           }
         }
-        var metas = doc.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]');
-        for (var m = 0; m < metas.length && results.length < 40; m++) {
-          add(metas[m].getAttribute('content'), '', 0, 0, 0, false, false);
+
+        if (typeof root.querySelectorAll === 'function') {
+          var metas = root.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]');
+          for (var m = 0; m < metas.length && results.length < 60; m++) {
+            addMedia(metas[m].getAttribute('content'), '', 0, 0, 0, false, false, baseUri);
+          }
+
+          var allEls = root.querySelectorAll('*');
+          var elLimit = Math.min(allEls.length, 3500);
+          for (var k = 0; k < elLimit && results.length < 60; k++) {
+            if (allEls[k].shadowRoot) {
+              walkRoot(allEls[k].shadowRoot, baseUri, depth);
+            }
+          }
+
+          var frames = root.querySelectorAll('iframe, frame');
+          for (var f = 0; f < frames.length && results.length < 60; f++) {
+            var frame = frames[f];
+            var enteredSameOrigin = false;
+            try {
+              var childDoc = frame.contentDocument || (frame.contentWindow && frame.contentWindow.document);
+              if (childDoc && childDoc.location) {
+                enteredSameOrigin = true;
+                walkRoot(childDoc, childDoc.baseURI || frame.src || baseUri, depth + 1);
+              }
+            } catch (e) {}
+
+            var rawFrameUrl = frame.src || frame.getAttribute('data-src') || frame.getAttribute('data-lazy-src') || frame.getAttribute('data-frame') || '';
+            if (rawFrameUrl && !hasAdMarker(frame)) {
+              var rect = frame.getBoundingClientRect ? frame.getBoundingClientRect() : null;
+              var fw = Math.round((rect && rect.width) || parseInt(frame.getAttribute('width') || '0', 10) || 0);
+              var fh = Math.round((rect && rect.height) || parseInt(frame.getAttribute('height') || '0', 10) || 0);
+              var largeEnough = (fw >= 160 && fh >= 90);
+              var zeroSizeKnownPlayer = (fw === 0 && fh === 0 && looksLikeVideoFrameUrl(rawFrameUrl));
+              if ((!enteredSameOrigin || looksLikeVideoFrameUrl(rawFrameUrl)) && (largeEnough || zeroSizeKnownPlayer)) {
+                addEmbed(rawFrameUrl, fw, fh, baseUri);
+              }
+            }
+          }
         }
       }
       try {
-        scanDoc(document);
-        var frames = document.querySelectorAll('iframe');
-        for (var f = 0; f < frames.length && results.length < 40; f++) {
-          try {
-            if (frames[f].contentDocument) scanDoc(frames[f].contentDocument);
-          } catch (e) {}
-        }
+        walkRoot(document, document.baseURI || window.location.href, 0);
       } catch (e) {}
       return JSON.stringify(results);
     })();
     """.trimIndent()
 
-  /**
-   * Parses the JSON string returned by `WebView.evaluateJavascript` (which may be a JSON-encoded
-   * string literal wrapping the JSON array) without relying on Android `org.json` stubs.
-   */
-  fun parseScriptResult(rawJsResult: String?): List<DomMediaCandidate> {
-    val unwrapped = unwrapEvaluateJavascriptString(rawJsResult) ?: return emptyList()
-    if (!unwrapped.startsWith("[")) return emptyList()
+  fun parseScriptResult(rawJsResult: String?): List<DomMediaCandidate> =
+    parseScanOutput(rawJsResult).media
 
-    val candidates = mutableListOf<DomMediaCandidate>()
+  /**
+   * Parses the JSON string returned by `WebView.evaluateJavascript` into both discovered direct
+   * `<video>` sources and nested/cross-origin `<iframe>` player candidates without Android `org.json`.
+   */
+  fun parseScanOutput(
+    rawJsResult: String?,
+    pageUrl: String? = null,
+  ): DomScanOutput {
+    val unwrapped = unwrapEvaluateJavascriptString(rawJsResult) ?: return DomScanOutput()
+    if (!unwrapped.startsWith("[")) return DomScanOutput()
+
+    val media = mutableListOf<DomMediaCandidate>()
+    val embeds = mutableListOf<DomEmbedCandidate>()
     var idx = 1
     while (idx < unwrapped.length) {
       val objStart = unwrapped.indexOf('{', idx)
@@ -116,10 +206,24 @@ object BrowserDomScanner {
       val objEnd = findObjectEnd(unwrapped, objStart)
       if (objEnd < 0) break
       val objBody = unwrapped.substring(objStart + 1, objEnd)
-      parseObjectFields(objBody)?.let { candidates += it }
+      val fields = parseRawFields(objBody)
+      if (fields != null) {
+        val kind = fields["kind"] ?: "media"
+        if (kind == "iframe") {
+          toEmbedCandidate(fields, pageUrl)?.let { embeds += it }
+        } else {
+          toMediaCandidate(fields)?.let { media += it }
+        }
+      }
       idx = objEnd + 1
     }
-    return candidates
+
+    val sortedEmbeds =
+      embeds
+        .distinctBy { it.url }
+        .sortedByDescending { videoFrameScore(it.url) }
+
+    return DomScanOutput(media = media, embeds = sortedEmbeds)
   }
 
   fun toDetectedMedia(
@@ -144,6 +248,50 @@ object BrowserDomScanner {
         nowMs = nowMs,
       )
     }
+
+  private fun toMediaCandidate(fields: Map<String, String>): DomMediaCandidate? {
+    val url = fields["url"]?.takeIf { it.isNotBlank() } ?: return null
+    return DomMediaCandidate(
+      url = url,
+      mime = fields["mime"]?.takeIf { it.isNotBlank() },
+      width = fields["width"]?.toIntOrNull(),
+      height = fields["height"]?.toIntOrNull(),
+      durationSeconds = fields["duration"]?.toIntOrNull(),
+      isAutoLoopMuted = fields["autoLoopMuted"] == "1",
+      hasAdHint = fields["adHint"] == "1",
+    )
+  }
+
+  private fun toEmbedCandidate(
+    fields: Map<String, String>,
+    pageUrl: String?,
+  ): DomEmbedCandidate? {
+    val url = fields["url"]?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    val uri =
+      runCatching { URI(url) }.getOrNull()
+        ?.takeIf { it.scheme.equals("http", true) || it.scheme.equals("https", true) }
+        ?: return null
+    if (pageUrl != null && url == pageUrl) return null
+    if (BrowserAdBlocker.shouldBlockSubresource(url, pageUrl)) return null
+
+    val host = uri.host?.lowercase().orEmpty()
+    val path = uri.path?.lowercase().orEmpty()
+    val lower = "$host$path"
+    if (
+      IGNORED_FRAME_MARKERS.any { marker -> lower.contains(marker) }
+    ) {
+      return null
+    }
+
+    val width = fields["width"]?.toIntOrNull()?.takeIf { it > 0 }
+    val height = fields["height"]?.toIntOrNull()?.takeIf { it > 0 }
+    return DomEmbedCandidate(url = url, width = width, height = height)
+  }
+
+  private fun videoFrameScore(url: String): Int {
+    val lower = url.lowercase()
+    return VIDEO_FRAME_HINTS.count { hint -> lower.contains(hint) }
+  }
 
   private fun unwrapEvaluateJavascriptString(raw: String?): String? {
     val trimmed = raw?.trim().orEmpty()
@@ -176,7 +324,7 @@ object BrowserDomScanner {
     return -1
   }
 
-  private fun parseObjectFields(body: String): DomMediaCandidate? {
+  private fun parseRawFields(body: String): Map<String, String>? {
     val fields = mutableMapOf<String, String>()
     var i = 0
     while (i < body.length) {
@@ -199,17 +347,7 @@ object BrowserDomScanner {
         fields[key] = body.substring(valStart, i).trim()
       }
     }
-
-    val url = fields["url"]?.takeIf { it.isNotBlank() } ?: return null
-    return DomMediaCandidate(
-      url = url,
-      mime = fields["mime"]?.takeIf { it.isNotBlank() },
-      width = fields["width"]?.toIntOrNull(),
-      height = fields["height"]?.toIntOrNull(),
-      durationSeconds = fields["duration"]?.toIntOrNull(),
-      isAutoLoopMuted = fields["autoLoopMuted"] == "1",
-      hasAdHint = fields["adHint"] == "1",
-    )
+    return fields.takeIf { !it["url"].isNullOrBlank() }
   }
 
   private fun findStringEnd(text: String, start: Int): Int {
@@ -266,4 +404,37 @@ object BrowserDomScanner {
     }
     return sb.toString()
   }
+
+  private val VIDEO_FRAME_HINTS =
+    listOf(
+      "embed",
+      "player",
+      "video_ext",
+      "videoembed",
+      "youtube",
+      "youtu.be",
+      "vk.com",
+      "vkvideo",
+      "rutube",
+      "vimeo",
+      "dailymotion",
+      "ok.ru",
+      "twitch",
+      "kodik",
+      "alloha",
+      "hdvb",
+    )
+
+  private val IGNORED_FRAME_MARKERS =
+    listOf(
+      "recaptcha",
+      "hcaptcha",
+      "challenges.cloudflare.com",
+      "turnstile",
+      "accounts.google.com",
+      "disqus.com",
+      "facebook.com/plugins/like",
+      "facebook.com/plugins/comments",
+      "platform.twitter.com/widgets",
+    )
 }

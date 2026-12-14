@@ -91,7 +91,12 @@ object DownloadNotifier {
 
     val progressInt = pausedTask.progressPercent.toInt().coerceIn(0, 100)
     val queueSuffix = if (queuedCount > 0) " • queued: $queuedCount" else ""
-    val title = "Download paused ($progressInt%)$queueSuffix"
+    val title =
+      if (pausedTask.waitingForWifi) {
+        "Waiting for Wi-Fi ($progressInt%)$queueSuffix"
+      } else {
+        "Download paused ($progressInt%)$queueSuffix"
+      }
     val body = pausedTask.task.options.customTitle ?: pausedTask.task.options.url
 
     val notification =

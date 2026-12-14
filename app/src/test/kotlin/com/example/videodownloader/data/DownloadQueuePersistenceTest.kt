@@ -39,6 +39,7 @@ class DownloadQueuePersistenceTest {
               ),
             allowDirectFallback = true,
             timeRange = DownloadTimeRange(startSeconds = 80L, endSeconds = 225L),
+            removeSponsors = true,
           ),
       )
     val task2 =
@@ -51,6 +52,7 @@ class DownloadQueuePersistenceTest {
             audioFormat = AudioFormat.MP3,
             customTitle = "Track \\ 02",
             timeRange = DownloadTimeRange(startSeconds = 90L, endSeconds = null),
+            embedAudioMetadata = false,
           ),
       )
     val input =
@@ -62,7 +64,8 @@ class DownloadQueuePersistenceTest {
             task = task1,
             progressPercent = 41.25f,
             etaSeconds = -1L,
-            statusMessage = "Paused",
+            statusMessage = "Waiting for Wi-Fi",
+            waitingForWifi = true,
           ),
         queuedTasks = listOf(task2),
       )

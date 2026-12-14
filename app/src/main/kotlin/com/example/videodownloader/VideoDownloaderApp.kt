@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import com.example.videodownloader.data.AndroidNetworkConnectivityMonitor
 import com.example.videodownloader.data.AppPreferences
 import com.example.videodownloader.data.FileDownloadQueueStore
 import com.example.videodownloader.data.GitHubAppUpdateRepository
@@ -58,6 +59,7 @@ class VideoDownloaderApp : Application() {
     repository = YoutubeDlVideoRepository(this)
     appUpdateRepository = GitHubAppUpdateRepository(this, currentVersionName)
     val queueStore = FileDownloadQueueStore(File(filesDir, "download_queue_state.json"))
+    val networkMonitor = AndroidNetworkConnectivityMonitor(this)
     queueManager =
       DownloadQueueManager(
         repository = repository,
@@ -76,6 +78,8 @@ class VideoDownloaderApp : Application() {
           DownloadNotifier.cancelPausedNotification(this)
         },
         queueStore = queueStore,
+        networkMonitor = networkMonitor,
+        initialWifiOnly = preferences.isWifiOnlyDownloadsEnabled(),
       )
 
     val restoredState = queueManager.state.value

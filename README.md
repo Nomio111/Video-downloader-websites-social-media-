@@ -11,16 +11,16 @@ Download videos, playlists, and audio from social networks and almost any websit
 
 - **APK Download**: [Download latest `video.downloader.apk`](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases/latest/download/video.downloader.apk) ([all releases](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases))
 - **Requirements**: Android 7.0+ (`arm64-v8a`)
-- Tap the downloaded `.apk` file and allow installation when prompted. *(Upgrading from `v1.0`? Uninstall `v1.0` once before installing `v1.1` — future updates from `v1.1+` update directly inside the app.)*
+- Tap the downloaded `.apk` file and allow installation when prompted. *(Upgrading from `v1.0`? Uninstall `v1.0` once before installing `v1.2` — updates from `v1.1+` install directly inside the app.)*
 
 ## Features
 
 - **Preview & File Size Before Download**: Paste a link to see the thumbnail, title, duration, and estimated size for each quality (**Best MP4**, **1080p**, **720p**, **480p**, **360p**, or **Audio only**) before you start.
 - **Cut by Timecode**: Grab only the fragment you need (e.g. `01:20 – 03:45`) instead of downloading an entire multi-hour podcast or livestream.
-- **Built-in Browser for Any Website**: Search with DuckDuckGo or Yandex, save custom **Quick sites**, press Play on a video, and download captured streams. Includes an ad & redirect blocker, ad-clip filtering, browsing history, and one-tap cookie/cache cleanup.
+- **Built-in Browser for Any Website**: Search with DuckDuckGo or Yandex, save custom **Quick sites**, press Play on a video, and download captured streams (including nested `<iframe>` players). Includes an ad & redirect blocker, ad-clip filtering, browsing history, and one-tap cookie/cache cleanup.
 - **Playlists & Background Queue**: Load a playlist link, pick individual items, and download them in the background with live progress controls in the app and notifications.
-- **Pause, Resume & Restart Recovery**: Pause anytime and continue later — your queue and unfinished downloads are preserved even if you close the app or restart your phone.
-- **Audio, Subtitles & Easy Sharing**: Extract audio as **M4A** or **MP3**, include **EN/RU** subtitles when available, or share links directly from other apps.
+- **Pause, Resume & Auto-Retry**: Pause anytime and continue even after closing the app or rebooting your phone. Automatic retry picks up interrupted downloads right where they dropped, plus an optional **Wi-Fi only** toggle in Settings.
+- **Audio Tags, Subtitles & SponsorBlock**: Extract audio as **M4A** or **MP3** with embedded cover art and track tags, optionally skip YouTube sponsor segments, include **EN/RU** subtitles, or share links from other apps.
 - **In-App Updates & Media Library**: Built-in update checks (every 7 days or manually in Settings) and quick **Open / Share / Delete** management for saved files in `Movies/VideoDownloader` and `Music/VideoDownloader`.
 
 <details>

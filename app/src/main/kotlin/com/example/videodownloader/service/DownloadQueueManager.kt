@@ -6,20 +6,25 @@ import com.example.videodownloader.data.DownloadPausedException
 import com.example.videodownloader.data.DownloadQueueStore
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.DownloadedItem
+import com.example.videodownloader.data.NetworkConnectivityMonitor
+import com.example.videodownloader.data.NetworkTransportStatus
 import com.example.videodownloader.data.PausedDownloadTask
 import com.example.videodownloader.data.PersistedDownloadQueueState
 import com.example.videodownloader.data.QueuedDownloadTask
 import com.example.videodownloader.data.VideoRepository
 import com.example.videodownloader.data.formatDownloadError
+import com.example.videodownloader.data.isTransientDownloadError
 import java.util.UUID
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -52,6 +57,9 @@ class DownloadQueueManager(
   private val onTaskCompleted: (DownloadedItem) -> Unit = {},
   private val onPausedStateCleared: () -> Unit = {},
   private val queueStore: DownloadQueueStore? = null,
+  private val networkMonitor: NetworkConnectivityMonitor? = null,
+  initialWifiOnly: Boolean = false,
+  private val retryDelayMsProvider: (attempt: Int) -> Long = { attempt -> attempt * 2_000L },
 ) {
   private val stateLock = Any()
   private val _state = MutableStateFlow(DownloadQueueState())
@@ -63,33 +71,28 @@ class DownloadQueueManager(
   private var workerJob: Job? = null
   private var activeExecutionJob: Job? = null
   @Volatile private var pauseRequestedTaskId: String? = null
+  @Volatile private var pauseForWifiTaskId: String? = null
   @Volatile private var resumingTaskId: String? = null
+  @Volatile private var wifiOnlyEnabled: Boolean = initialWifiOnly
 
   init {
     restorePersistedQueue()
+    observeNetworkChanges()
+  }
+
+  fun setWifiOnlyEnabled(enabled: Boolean) {
+    wifiOnlyEnabled = enabled
+    if (enabled) {
+      if (_state.value.activeTask != null && isBlockedByWifiOnly()) {
+        pauseActiveForWifi()
+      }
+    } else if (_state.value.pausedTask?.waitingForWifi == true) {
+      resumePaused()
+    }
   }
 
   fun enqueue(options: DownloadRequestOptions) {
-    val task = QueuedDownloadTask(id = UUID.randomUUID().toString(), options = options)
-    var currentlyPaused = false
-    updateState(persist = true) {
-      currentlyPaused = it.isPaused
-      it.copy(
-        queuedTasks = it.queuedTasks + task,
-        errorMessage = null,
-        lastFailedUrl = null,
-        statusMessage =
-          when {
-            currentlyPaused -> "Added to queue (paused)"
-            it.activeTask == null -> "Preparing download..."
-            else -> "Added to queue"
-          },
-      )
-    }
-    if (!currentlyPaused) {
-      onStartForegroundService()
-      ensureWorkerRunning()
-    }
+    enqueueAll(listOf(options))
   }
 
   fun enqueueAll(optionsList: List<DownloadRequestOptions>) {
@@ -98,22 +101,65 @@ class DownloadQueueManager(
       optionsList.map { options ->
         QueuedDownloadTask(id = UUID.randomUUID().toString(), options = options)
       }
-    var currentlyPaused = false
-    updateState(persist = true) {
-      currentlyPaused = it.isPaused
-      it.copy(
-        queuedTasks = it.queuedTasks + newTasks,
-        errorMessage = null,
-        lastFailedUrl = null,
-        statusMessage =
-          when {
-            currentlyPaused -> "Added ${newTasks.size} items to queue (paused)"
-            it.activeTask == null -> "Preparing ${newTasks.size} downloads..."
-            else -> "Added ${newTasks.size} items to queue"
-          },
-      )
+    val wifiBlocked = isBlockedByWifiOnly()
+    var shouldStartWorker = false
+
+    updateState(persist = true) { current ->
+      when {
+        current.isPaused -> {
+          current.copy(
+            queuedTasks = current.queuedTasks + newTasks,
+            errorMessage = null,
+            lastFailedUrl = null,
+            statusMessage =
+              when {
+                current.pausedTask?.waitingForWifi == true ->
+                  if (newTasks.size == 1) "Added to queue (waiting for Wi-Fi)"
+                  else "Added ${newTasks.size} items (waiting for Wi-Fi)"
+                newTasks.size == 1 -> "Added to queue (paused)"
+                else -> "Added ${newTasks.size} items to queue (paused)"
+              },
+          )
+        }
+        wifiBlocked && current.activeTask == null -> {
+          val head = newTasks.first()
+          val tail = newTasks.drop(1)
+          current.copy(
+            pausedTask =
+              PausedDownloadTask(
+                task = head,
+                progressPercent = 0f,
+                etaSeconds = -1L,
+                statusMessage = "Waiting for Wi-Fi",
+                waitingForWifi = true,
+              ),
+            queuedTasks = current.queuedTasks + tail,
+            progressPercent = 0f,
+            etaSeconds = -1L,
+            statusMessage = "Waiting for Wi-Fi",
+            errorMessage = null,
+            lastFailedUrl = null,
+          )
+        }
+        else -> {
+          shouldStartWorker = true
+          current.copy(
+            queuedTasks = current.queuedTasks + newTasks,
+            errorMessage = null,
+            lastFailedUrl = null,
+            statusMessage =
+              when {
+                current.activeTask == null && newTasks.size == 1 -> "Preparing download..."
+                current.activeTask == null -> "Preparing ${newTasks.size} downloads..."
+                newTasks.size == 1 -> "Added to queue"
+                else -> "Added ${newTasks.size} items to queue"
+              },
+          )
+        }
+      }
     }
-    if (!currentlyPaused) {
+
+    if (shouldStartWorker) {
       onStartForegroundService()
       ensureWorkerRunning()
     }
@@ -130,9 +176,18 @@ class DownloadQueueManager(
   }
 
   fun pauseActive() {
+    pauseActiveInternal(waitingForWifi = false)
+  }
+
+  private fun pauseActiveForWifi() {
+    pauseActiveInternal(waitingForWifi = true)
+  }
+
+  private fun pauseActiveInternal(waitingForWifi: Boolean) {
     val current = _state.value
     val active = current.activeTask ?: return
     pauseRequestedTaskId = active.id
+    pauseForWifiTaskId = if (waitingForWifi) active.id else null
     repository.pause(active.id)
 
     val execJob = activeExecutionJob
@@ -141,26 +196,29 @@ class DownloadQueueManager(
     } else {
       workerJob?.cancel()
       workerJob = null
-      updateState(persist = true) {
-        it.copy(
-          activeTask = null,
-          pausedTask =
-            PausedDownloadTask(
-              task = active,
-              progressPercent = current.progressPercent,
-              etaSeconds = -1L,
-              statusMessage = "Paused",
-            ),
-          etaSeconds = -1L,
-          statusMessage = "Paused",
-        )
-      }
+      markTaskPaused(active, waitingForWifi = waitingForWifi)
     }
   }
 
   fun resumePaused() {
     val paused = _state.value.pausedTask ?: return
+    if (isBlockedByWifiOnly()) {
+      updateState(persist = true) { current ->
+        val updatedPaused =
+          paused.copy(
+            statusMessage = "Waiting for Wi-Fi (disable Wi-Fi only in Settings to resume on cellular)",
+            waitingForWifi = true,
+          )
+        current.copy(
+          pausedTask = updatedPaused,
+          statusMessage = updatedPaused.statusMessage,
+          errorMessage = null,
+        )
+      }
+      return
+    }
     pauseRequestedTaskId = null
+    pauseForWifiTaskId = null
     resumingTaskId = paused.task.id
     onPausedStateCleared()
     updateState(persist = true) {
@@ -183,6 +241,9 @@ class DownloadQueueManager(
     if (pauseRequestedTaskId == paused.task.id) {
       pauseRequestedTaskId = null
     }
+    if (pauseForWifiTaskId == paused.task.id) {
+      pauseForWifiTaskId = null
+    }
     repository.cancel(paused.task.id)
     onPausedStateCleared()
     updateState(persist = true) {
@@ -195,9 +256,25 @@ class DownloadQueueManager(
         lastFailedUrl = null,
       )
     }
-    if (_state.value.queuedTasks.isNotEmpty()) {
+    if (_state.value.queuedTasks.isNotEmpty() && !isBlockedByWifiOnly()) {
       onStartForegroundService()
       ensureWorkerRunning()
+    } else if (_state.value.queuedTasks.isNotEmpty()) {
+      val nextHead = _state.value.queuedTasks.first()
+      updateState(persist = true) { current ->
+        current.copy(
+          pausedTask =
+            PausedDownloadTask(
+              task = nextHead,
+              progressPercent = 0f,
+              etaSeconds = -1L,
+              statusMessage = "Waiting for Wi-Fi",
+              waitingForWifi = true,
+            ),
+          queuedTasks = current.queuedTasks.drop(1),
+          statusMessage = "Waiting for Wi-Fi",
+        )
+      }
     }
   }
 
@@ -206,6 +283,9 @@ class DownloadQueueManager(
     if (pauseRequestedTaskId == activeId) {
       pauseRequestedTaskId = null
     }
+    if (pauseForWifiTaskId == activeId) {
+      pauseForWifiTaskId = null
+    }
     repository.cancel(activeId)
     activeExecutionJob?.cancel()
   }
@@ -213,6 +293,7 @@ class DownloadQueueManager(
   fun cancelAll() {
     val pausedId = _state.value.pausedTask?.task?.id
     pauseRequestedTaskId = null
+    pauseForWifiTaskId = null
     resumingTaskId = null
     updateState(persist = true) {
       it.copy(
@@ -236,20 +317,65 @@ class DownloadQueueManager(
     updateState { it.copy(errorMessage = null, lastFailedUrl = null) }
   }
 
+  private fun observeNetworkChanges() {
+    val monitor = networkMonitor ?: return
+    scope.launch {
+      monitor.status.drop(1).collect { status ->
+        when (status) {
+          NetworkTransportStatus.METERED_OR_MOBILE -> {
+            if (wifiOnlyEnabled && _state.value.activeTask != null) {
+              pauseActiveForWifi()
+            }
+          }
+          NetworkTransportStatus.UNMETERED_WIFI -> {
+            if (_state.value.pausedTask?.waitingForWifi == true) {
+              resumePaused()
+            }
+          }
+          NetworkTransportStatus.OFFLINE -> Unit
+        }
+      }
+    }
+  }
+
+  private fun isBlockedByWifiOnly(): Boolean {
+    val monitor = networkMonitor ?: return false
+    return wifiOnlyEnabled && monitor.status.value != NetworkTransportStatus.UNMETERED_WIFI
+  }
+
   private fun ensureWorkerRunning() {
     if (workerJob?.isActive == true) return
     workerJob =
       scope.launch {
         while (true) {
           if (_state.value.pausedTask != null) break
+
           var selectedTask: QueuedDownloadTask? = null
           var isResuming = false
           var resumeFloorPercent = 0f
+          var blockedHeadForWifi = false
 
           updateState(persist = true) { current ->
             val nextTask = current.queuedTasks.firstOrNull()
             if (nextTask == null) {
               current
+            } else if (isBlockedByWifiOnly()) {
+              blockedHeadForWifi = true
+              current.copy(
+                activeTask = null,
+                pausedTask =
+                  PausedDownloadTask(
+                    task = nextTask,
+                    progressPercent = 0f,
+                    etaSeconds = -1L,
+                    statusMessage = "Waiting for Wi-Fi",
+                    waitingForWifi = true,
+                  ),
+                queuedTasks = current.queuedTasks.drop(1),
+                progressPercent = 0f,
+                etaSeconds = -1L,
+                statusMessage = "Waiting for Wi-Fi",
+              )
             } else {
               selectedTask = nextTask
               isResuming = (nextTask.id == resumingTaskId)
@@ -268,6 +394,7 @@ class DownloadQueueManager(
             }
           }
 
+          if (blockedHeadForWifi) break
           val nextTask = selectedTask ?: break
 
           val init = engineInitState.first { it !is EngineInitState.Initializing }
@@ -292,109 +419,180 @@ class DownloadQueueManager(
 
   private suspend fun runSingleTask(
     task: QueuedDownloadTask,
-    resumeFloorPercent: Float = 0f,
+    initialFloorPercent: Float = 0f,
   ) {
-    var awaitingResumeProgress = resumeFloorPercent > 0f
-    var lastPersistedPercent = resumeFloorPercent
-    var lastPersistedAtMs = System.currentTimeMillis()
-    val job =
-      scope.launch {
-        try {
-          repository.download(task.options, task.id).collect { event ->
-            when (event) {
-              is DownloadEvent.Progress -> {
-                val now = System.currentTimeMillis()
-                var shouldPersist = false
-                var computedPercent = _state.value.progressPercent
-                updateState { current ->
-                  val incoming = event.progress.percent
-                  val nextPercent =
-                    when {
-                      incoming < 0f -> current.progressPercent
-                      awaitingResumeProgress && incoming < resumeFloorPercent -> resumeFloorPercent
-                      else -> {
-                        awaitingResumeProgress = false
-                        incoming.coerceIn(0f, 100f)
+    var currentFloorPercent = initialFloorPercent
+    var retryAttempt = 0
+
+    while (true) {
+      var awaitingResumeProgress = currentFloorPercent > 0f
+      var lastPersistedPercent = currentFloorPercent
+      var lastPersistedAtMs = System.currentTimeMillis()
+      var completed = false
+      var transientFailure: Exception? = null
+
+      val job =
+        scope.launch {
+          try {
+            repository.download(task.options, task.id).collect { event ->
+              when (event) {
+                is DownloadEvent.Progress -> {
+                  val now = System.currentTimeMillis()
+                  var shouldPersist = false
+                  var computedPercent = _state.value.progressPercent
+                  updateState { current ->
+                    val incoming = event.progress.percent
+                    val nextPercent =
+                      when {
+                        incoming < 0f -> current.progressPercent
+                        awaitingResumeProgress && incoming < currentFloorPercent -> currentFloorPercent
+                        else -> {
+                          awaitingResumeProgress = false
+                          incoming.coerceIn(0f, 100f)
+                        }
                       }
-                    }
-                  computedPercent = nextPercent
-                  shouldPersist =
-                    abs(nextPercent - lastPersistedPercent) >= 1f ||
-                      (now - lastPersistedAtMs >= PROGRESS_PERSIST_INTERVAL_MS)
-                  current.copy(
-                    progressPercent = nextPercent,
-                    etaSeconds = event.progress.etaSeconds,
-                    statusMessage = event.progress.statusLine.ifBlank { "Downloading..." },
-                  )
+                    computedPercent = nextPercent
+                    shouldPersist =
+                      abs(nextPercent - lastPersistedPercent) >= 1f ||
+                        (now - lastPersistedAtMs >= PROGRESS_PERSIST_INTERVAL_MS)
+                    current.copy(
+                      progressPercent = nextPercent,
+                      etaSeconds = event.progress.etaSeconds,
+                      statusMessage = event.progress.statusLine.ifBlank { "Downloading..." },
+                    )
+                  }
+                  if (shouldPersist) {
+                    lastPersistedPercent = computedPercent
+                    lastPersistedAtMs = now
+                    persistCurrentState()
+                  }
                 }
-                if (shouldPersist) {
-                  lastPersistedPercent = computedPercent
-                  lastPersistedAtMs = now
-                  persistCurrentState()
+                is DownloadEvent.Completed -> {
+                  completed = true
+                  updateState(
+                    persist = true,
+                    persistedOverride = { it.copy(activeTask = null, progressPercent = 0f) },
+                  ) {
+                    it.copy(
+                      progressPercent = 100f,
+                      etaSeconds = 0L,
+                      statusMessage = null,
+                      lastFailedUrl = null,
+                      completedBannerItem = event.item,
+                    )
+                  }
+                  onTaskCompleted(event.item)
+                  _completedEvents.trySend(event.item)
                 }
               }
-              is DownloadEvent.Completed -> {
-                updateState(
-                  persist = true,
-                  persistedOverride = { it.copy(activeTask = null, progressPercent = 0f) },
-                ) {
-                  it.copy(
-                    progressPercent = 100f,
-                    etaSeconds = 0L,
-                    statusMessage = null,
-                    lastFailedUrl = null,
-                    completedBannerItem = event.item,
-                  )
-                }
-                onTaskCompleted(event.item)
-                _completedEvents.trySend(event.item)
+            }
+          } catch (_: DownloadPausedException) {
+            markTaskPaused(task, waitingForWifi = (pauseForWifiTaskId == task.id))
+          } catch (_: CancellationException) {
+            if (pauseRequestedTaskId == task.id) {
+              markTaskPaused(task, waitingForWifi = (pauseForWifiTaskId == task.id))
+            } else {
+              updateState(
+                persist = true,
+                persistedOverride = { it.copy(activeTask = null, progressPercent = 0f) },
+              ) {
+                it.copy(
+                  statusMessage = "Download cancelled",
+                  errorMessage = null,
+                  lastFailedUrl = null,
+                )
               }
             }
-          }
-        } catch (_: DownloadPausedException) {
-          markTaskPaused(task)
-        } catch (_: CancellationException) {
-          if (pauseRequestedTaskId == task.id) {
-            markTaskPaused(task)
-          } else {
-            updateState(
-              persist = true,
-              persistedOverride = { it.copy(activeTask = null, progressPercent = 0f) },
-            ) {
-              it.copy(
-                statusMessage = "Download cancelled",
-                errorMessage = null,
-                lastFailedUrl = null,
-              )
-            }
-          }
-        } catch (e: Exception) {
-          if (pauseRequestedTaskId == task.id) {
-            markTaskPaused(task)
-          } else {
-            updateState(
-              persist = true,
-              persistedOverride = { it.copy(activeTask = null, progressPercent = 0f) },
-            ) {
-              it.copy(
-                statusMessage = null,
-                errorMessage = formatDownloadError(e.message, task.options.url),
-                lastFailedUrl = task.options.pageUrl ?: task.options.url,
-              )
+          } catch (e: Exception) {
+            if (pauseRequestedTaskId == task.id) {
+              markTaskPaused(task, waitingForWifi = (pauseForWifiTaskId == task.id))
+            } else if (isTransientDownloadError(e) && retryAttempt < MAX_TRANSIENT_RETRIES) {
+              transientFailure = e
+            } else {
+              repository.cancel(task.id)
+              updateState(
+                persist = true,
+                persistedOverride = { it.copy(activeTask = null, progressPercent = 0f) },
+              ) {
+                it.copy(
+                  statusMessage = null,
+                  errorMessage = formatDownloadError(e.message, task.options.url),
+                  lastFailedUrl = task.options.pageUrl ?: task.options.url,
+                )
+              }
             }
           }
         }
+      activeExecutionJob = job
+      job.join()
+      activeExecutionJob = null
+
+      if (completed || _state.value.pausedTask != null || pauseRequestedTaskId == task.id) {
+        if (pauseRequestedTaskId == task.id) pauseRequestedTaskId = null
+        if (pauseForWifiTaskId == task.id) pauseForWifiTaskId = null
+        break
       }
-    activeExecutionJob = job
-    job.join()
-    activeExecutionJob = null
-    if (pauseRequestedTaskId == task.id) {
-      pauseRequestedTaskId = null
+
+      if (transientFailure != null) {
+        if (isBlockedByWifiOnly() && networkMonitor?.status?.value == NetworkTransportStatus.METERED_OR_MOBILE) {
+          markTaskPaused(task, waitingForWifi = true)
+          break
+        }
+        retryAttempt++
+        currentFloorPercent = _state.value.progressPercent
+        val delayMs = retryDelayMsProvider(retryAttempt).coerceAtLeast(0L)
+        updateState(persist = true) {
+          it.copy(
+            progressPercent = currentFloorPercent,
+            etaSeconds = -1L,
+            statusMessage = "Connection interrupted. Retrying ($retryAttempt/$MAX_TRANSIENT_RETRIES)...",
+            errorMessage = null,
+          )
+        }
+        val waitJob = scope.launch { delay(delayMs) }
+        activeExecutionJob = waitJob
+        try {
+          waitJob.join()
+        } finally {
+          activeExecutionJob = null
+        }
+
+        if (pauseRequestedTaskId == task.id) {
+          markTaskPaused(task, waitingForWifi = (pauseForWifiTaskId == task.id))
+          break
+        }
+        if (waitJob.isCancelled) {
+          updateState(
+            persist = true,
+            persistedOverride = { it.copy(activeTask = null, progressPercent = 0f) },
+          ) {
+            it.copy(
+              statusMessage = "Download cancelled",
+              errorMessage = null,
+              lastFailedUrl = null,
+            )
+          }
+          break
+        }
+        if (isBlockedByWifiOnly() && networkMonitor?.status?.value == NetworkTransportStatus.METERED_OR_MOBILE) {
+          markTaskPaused(task, waitingForWifi = true)
+          break
+        }
+        continue
+      }
+
+      break
     }
   }
 
-  private fun markTaskPaused(task: QueuedDownloadTask) {
+  private fun markTaskPaused(
+    task: QueuedDownloadTask,
+    waitingForWifi: Boolean = false,
+  ) {
     pauseRequestedTaskId = null
+    pauseForWifiTaskId = null
+    val statusText =
+      if (waitingForWifi) "Paused — waiting for Wi-Fi" else "Paused"
     updateState(persist = true) {
       it.copy(
         activeTask = null,
@@ -403,10 +601,11 @@ class DownloadQueueManager(
             task = task,
             progressPercent = it.progressPercent,
             etaSeconds = -1L,
-            statusMessage = "Paused",
+            statusMessage = statusText,
+            waitingForWifi = waitingForWifi,
           ),
         etaSeconds = -1L,
-        statusMessage = "Paused",
+        statusMessage = statusText,
         errorMessage = null,
       )
     }
@@ -501,5 +700,6 @@ class DownloadQueueManager(
 
   private companion object {
     const val PROGRESS_PERSIST_INTERVAL_MS = 3_000L
+    const val MAX_TRANSIENT_RETRIES = 3
   }
 }

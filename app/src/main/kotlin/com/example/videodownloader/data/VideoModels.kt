@@ -79,6 +79,8 @@ data class DownloadRequestOptions(
   val headers: DownloadHttpHeaders? = null,
   val allowDirectFallback: Boolean = false,
   val timeRange: DownloadTimeRange? = null,
+  val removeSponsors: Boolean = false,
+  val embedAudioMetadata: Boolean = true,
 )
 
 data class QueuedDownloadTask(
@@ -91,6 +93,7 @@ data class PausedDownloadTask(
   val progressPercent: Float,
   val etaSeconds: Long,
   val statusMessage: String?,
+  val waitingForWifi: Boolean = false,
 )
 
 class DownloadPausedException : Exception("Download paused")
@@ -263,7 +266,7 @@ fun formatDownloadError(rawMessage: String?, sourceUrl: String? = null): String 
   return if (concise.length > 350) concise.take(347) + "..." else concise
 }
 
-private fun isYouTubeUrl(url: String?): Boolean {
+internal fun isYouTubeUrl(url: String?): Boolean {
   val host = runCatching { URI(url ?: return false).host?.lowercase() }.getOrNull() ?: return false
   return host == "youtu.be" || host.endsWith(".youtu.be") || host == "youtube.com" || host.endsWith(".youtube.com")
 }

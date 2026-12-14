@@ -87,6 +87,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -124,6 +125,7 @@ import com.example.videodownloader.data.SuspectedAdMedia
 import com.example.videodownloader.data.UrlParser
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.formatFileSize
+import kotlinx.coroutines.delay
 
 private const val DESKTOP_USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -184,6 +186,8 @@ fun BrowserScreen(
   selectedQuality: VideoQuality,
   selectedAudioFormat: AudioFormat,
   includeSubtitles: Boolean,
+  removeSponsors: Boolean = false,
+  embedAudioMetadata: Boolean = true,
   onQualitySelected: (VideoQuality) -> Unit,
   onAudioFormatSelected: (AudioFormat) -> Unit,
   onEnqueueDownload: (DownloadRequestOptions) -> Unit,
@@ -253,6 +257,14 @@ fun BrowserScreen(
         pageTitle = state.pageTitle,
         userAgent = ua,
       )
+    }
+  }
+
+  // Run a delayed follow-up DOM scan to catch lazy-mounted iframes or players added after load.
+  LaunchedEffect(state.currentUrl, state.isLoading) {
+    if (!state.isOnStartPage && !state.isLoading && state.currentUrl != null) {
+      delay(1400L)
+      runDomScan()
     }
   }
 
@@ -391,29 +403,35 @@ fun BrowserScreen(
     if (!state.isOnStartPage && !isInFullscreenVideo) {
       val count = state.detectedMedia.size
       val adsCount = state.suspectedAds.size
+      val embedsCount = state.detectedEmbeds.size
       ExtendedFloatingActionButton(
         onClick = {
           runDomScan()
           showDetectedSheet = true
         },
         containerColor =
-          if (count > 0) {
+          if (count > 0 || embedsCount > 0) {
             MaterialTheme.colorScheme.primary
           } else {
             MaterialTheme.colorScheme.secondaryContainer
           },
         contentColor =
-          if (count > 0) {
+          if (count > 0 || embedsCount > 0) {
             MaterialTheme.colorScheme.onPrimary
           } else {
             MaterialTheme.colorScheme.onSecondaryContainer
           },
         modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         icon = {
-          if (count == 0 && adsCount == 0 && state.isProbingMedia) {
+          if (count == 0 && adsCount == 0 && embedsCount == 0 && state.isProbingMedia) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
           } else {
-            val badgeCount = if (count > 0) count else adsCount
+            val badgeCount =
+              when {
+                count > 0 -> count
+                embedsCount > 0 -> embedsCount
+                else -> adsCount
+              }
             BadgedBox(
               badge = {
                 if (badgeCount > 0) {
@@ -429,6 +447,7 @@ fun BrowserScreen(
           Text(
             when {
               count > 0 -> "Videos ($count)"
+              embedsCount > 0 -> "Players ($embedsCount)"
               adsCount > 0 -> "Short / Ads ($adsCount)"
               state.isProbingMedia -> "Checking..."
               else -> "Download"
@@ -446,12 +465,17 @@ fun BrowserScreen(
       isProbingMedia = state.isProbingMedia,
       detectedMedia = state.detectedMedia,
       suspectedAds = state.suspectedAds,
+      detectedEmbeds = state.detectedEmbeds,
       selectedQuality = selectedQuality,
       selectedAudioFormat = selectedAudioFormat,
       onQualitySelected = onQualitySelected,
       onAudioFormatSelected = onAudioFormatSelected,
       onRescan = { runDomScan() },
       onClearDetected = viewModel::clearDetectedMedia,
+      onOpenEmbedFrame = { embedUrl ->
+        showDetectedSheet = false
+        viewModel.openUrl(embedUrl)
+      },
       onDownloadDetected = { media, timeRange ->
         val options =
           buildDetectedDownloadOptions(
@@ -462,6 +486,7 @@ fun BrowserScreen(
             audioFormat = selectedAudioFormat,
             includeSubtitles = includeSubtitles,
             timeRange = timeRange,
+            embedAudioMetadata = embedAudioMetadata,
           )
         onEnqueueDownload(options)
         showDetectedSheet = false
@@ -475,6 +500,8 @@ fun BrowserScreen(
             audioFormat = selectedAudioFormat,
             includeSubtitles = includeSubtitles,
             timeRange = timeRange,
+            removeSponsors = removeSponsors,
+            embedAudioMetadata = embedAudioMetadata,
           )
         onEnqueueDownload(options)
         showDetectedSheet = false
@@ -1239,12 +1266,14 @@ private fun DetectedVideosSheet(
   isProbingMedia: Boolean,
   detectedMedia: List<DetectedMedia>,
   suspectedAds: List<SuspectedAdMedia>,
+  detectedEmbeds: List<DetectedEmbedFrame>,
   selectedQuality: VideoQuality,
   selectedAudioFormat: AudioFormat,
   onQualitySelected: (VideoQuality) -> Unit,
   onAudioFormatSelected: (AudioFormat) -> Unit,
   onRescan: () -> Unit,
   onClearDetected: () -> Unit,
+  onOpenEmbedFrame: (String) -> Unit,
   onDownloadDetected: (DetectedMedia, DownloadTimeRange?) -> Unit,
   onDownloadPageWithYtDlp: (String, DownloadTimeRange?) -> Unit,
   onCopyUrl: (String) -> Unit,
@@ -1487,6 +1516,54 @@ private fun DetectedVideosSheet(
           }
         }
 
+        if (detectedEmbeds.isNotEmpty()) {
+          items(detectedEmbeds, key = { "embed_${it.url}" }) { embed ->
+            Card(
+              colors =
+                CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Text(
+                  text =
+                    listOfNotNull("Embedded player (iframe)", embed.hostLabel, embed.dimensionsLabel)
+                      .joinToString(" • "),
+                  style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                  text = embed.url,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Button(
+                    onClick = {
+                      val (valid, range) = resolveTimeRange()
+                      if (valid) onDownloadPageWithYtDlp(embed.url, range)
+                    },
+                    modifier = Modifier.weight(1f),
+                  ) {
+                    Text("Download (yt-dlp)")
+                  }
+                  OutlinedButton(
+                    onClick = { onOpenEmbedFrame(embed.url) },
+                  ) {
+                    Text("Open frame")
+                  }
+                }
+              }
+            }
+          }
+        }
+
         if (!currentUrl.isNullOrBlank()) {
           item {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -1673,6 +1750,7 @@ private fun buildDetectedDownloadOptions(
   audioFormat: AudioFormat,
   includeSubtitles: Boolean,
   timeRange: DownloadTimeRange?,
+  embedAudioMetadata: Boolean = true,
 ): DownloadRequestOptions {
   val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull()
   val cookiesMap = linkedMapOf<String, String>()
@@ -1701,6 +1779,7 @@ private fun buildDetectedDownloadOptions(
       ),
     allowDirectFallback = media.isDirectVideoFile,
     timeRange = timeRange,
+    embedAudioMetadata = embedAudioMetadata,
   )
 }
 
@@ -1711,6 +1790,8 @@ private fun buildPageYtDlpOptions(
   audioFormat: AudioFormat,
   includeSubtitles: Boolean,
   timeRange: DownloadTimeRange?,
+  removeSponsors: Boolean = false,
+  embedAudioMetadata: Boolean = true,
 ): DownloadRequestOptions {
   val cookie = runCatching { CookieManager.getInstance().getCookie(pageUrl) }.getOrNull()
   val cookiesMap =
@@ -1733,6 +1814,8 @@ private fun buildPageYtDlpOptions(
       ),
     allowDirectFallback = false,
     timeRange = timeRange,
+    removeSponsors = removeSponsors,
+    embedAudioMetadata = embedAudioMetadata,
   )
 }
 

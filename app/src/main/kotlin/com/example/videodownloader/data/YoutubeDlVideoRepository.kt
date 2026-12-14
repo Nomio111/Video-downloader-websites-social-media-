@@ -51,6 +51,7 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
       activeJobs[processId] = control
 
       var keepJobDirOnPause = false
+      var keepJobDirOnRetry = false
       try {
         val mergedCookiesFile = prepareJobCookiesFile(options.headers, jobCookiesFile)
         val outputFile =
@@ -94,6 +95,9 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
               throw CancellationException("Download cancelled", e)
             }
             if (!shouldAttemptDirectFallback(options)) {
+              if (isTransientDownloadError(e)) {
+                keepJobDirOnRetry = true
+              }
               throw e
             }
             trySend(
@@ -113,6 +117,11 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
             } catch (paused: DownloadPausedException) {
               keepJobDirOnPause = true
               throw paused
+            } catch (directError: Exception) {
+              if (isTransientDownloadError(directError)) {
+                keepJobDirOnRetry = true
+              }
+              throw directError
             }
           }
 
@@ -121,7 +130,7 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
       } finally {
         activeJobs.remove(processId)
         runCatching { jobCookiesFile.delete() }
-        if (!keepJobDirOnPause || control.cancelledFlag.get()) {
+        if ((!keepJobDirOnPause && !keepJobDirOnRetry) || control.cancelledFlag.get()) {
           jobDir.deleteRecursively()
         }
       }
@@ -367,6 +376,7 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
 
   private fun shouldAttemptDirectFallback(options: DownloadRequestOptions): Boolean {
     if (options.quality.isAudioOnly || options.timeRange != null) return false
+    if (options.removeSponsors && isYouTubeUrl(options.url)) return false
     if (options.allowDirectFallback) return true
     val lowerPath = options.url.substringBefore('?').substringBefore('#').lowercase()
     return lowerPath.endsWith(".mp4") ||
@@ -400,6 +410,9 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
       options.timeRange?.let { range ->
         addOption("--download-sections", range.toYtDlpSectionSpec())
       }
+      if (options.removeSponsors && isYouTubeUrl(options.url)) {
+        addOption("--sponsorblock-remove", "sponsor")
+      }
 
       if (effectiveCookiesFile != null && effectiveCookiesFile.isFile) {
         addOption("--cookies", effectiveCookiesFile.absolutePath)
@@ -418,6 +431,11 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
       if (options.quality.isAudioOnly) {
         addOption("-x")
         addOption("--audio-format", options.audioFormat.ytDlpValue)
+        if (options.embedAudioMetadata) {
+          addOption("--convert-thumbnails", "jpg")
+          addOption("--embed-thumbnail")
+          addOption("--add-metadata")
+        }
       } else {
         val heightFilter = options.quality.maxHeight?.let { "[height<=$it]" } ?: ""
         addOption(

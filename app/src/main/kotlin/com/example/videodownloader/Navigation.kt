@@ -293,6 +293,8 @@ private fun VideoDownloaderShell(
           selectedQuality = mainState.selectedQuality,
           selectedAudioFormat = mainState.selectedAudioFormat,
           includeSubtitles = mainState.includeSubtitles,
+          removeSponsors = mainState.removeSponsors,
+          embedAudioMetadata = mainState.embedAudioMetadata,
           onQualitySelected = mainViewModel::onQualitySelected,
           onAudioFormatSelected = mainViewModel::onAudioFormatSelected,
           onEnqueueDownload = { options ->

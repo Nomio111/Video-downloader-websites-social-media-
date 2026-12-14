@@ -24,6 +24,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
+data class DetectedEmbedFrame(
+  val url: String,
+  val hostLabel: String,
+  val dimensionsLabel: String? = null,
+)
+
 data class BrowserUiState(
   val addressBarInput: String = "",
   val currentUrl: String? = null,
@@ -38,6 +44,7 @@ data class BrowserUiState(
   val isProbingMedia: Boolean = false,
   val detectedMedia: List<DetectedMedia> = emptyList(),
   val suspectedAds: List<SuspectedAdMedia> = emptyList(),
+  val detectedEmbeds: List<DetectedEmbedFrame> = emptyList(),
   val quickSites: List<QuickSiteShortcut> = emptyList(),
   val historyItems: List<BrowserHistoryItem> = emptyList(),
   val pendingNavigationUrl: String? = null,
@@ -169,6 +176,7 @@ class BrowserViewModel(
         isProbingMedia = false,
         detectedMedia = emptyList(),
         suspectedAds = emptyList(),
+        detectedEmbeds = emptyList(),
         pendingNavigationUrl = null,
         blockedPopupUrl = null,
       )
@@ -191,6 +199,7 @@ class BrowserViewModel(
         isProbingMedia = if (urlChanged) false else current.isProbingMedia,
         detectedMedia = if (urlChanged) emptyList() else current.detectedMedia,
         suspectedAds = if (urlChanged) emptyList() else current.suspectedAds,
+        detectedEmbeds = if (urlChanged) emptyList() else current.detectedEmbeds,
         blockedPopupUrl = if (urlChanged) null else current.blockedPopupUrl,
       )
     }
@@ -285,12 +294,38 @@ class BrowserViewModel(
     pageTitle: String?,
     userAgent: String?,
   ) {
-    val parsed = BrowserDomScanner.parseScriptResult(rawJsResult)
+    val activePageUrl = pageUrl ?: _uiState.value.currentUrl
+    val scanOutput = BrowserDomScanner.parseScanOutput(rawJsResult, activePageUrl)
+    val discoveredEmbeds =
+      scanOutput.embeds.map { embed ->
+        val host =
+          runCatching { URI(embed.url).host?.removePrefix("www.") }
+            .getOrNull()
+            .orEmpty()
+            .ifEmpty { embed.url }
+        val dim =
+          if (embed.width != null && embed.height != null && embed.width > 0 && embed.height > 0) {
+            "${embed.width}x${embed.height}"
+          } else {
+            null
+          }
+        DetectedEmbedFrame(url = embed.url, hostLabel = host, dimensionsLabel = dim)
+      }
+
+    if (discoveredEmbeds.isNotEmpty()) {
+      _uiState.update { current ->
+        val existingUrls = current.detectedEmbeds.mapTo(HashSet()) { it.url }
+        val appended = discoveredEmbeds.filter { it.url !in existingUrls }
+        if (appended.isEmpty()) current else current.copy(detectedEmbeds = current.detectedEmbeds + appended)
+      }
+    }
+
+    val parsed = scanOutput.media
     if (parsed.isEmpty()) return
     val detected =
       BrowserDomScanner.toDetectedMedia(
         candidates = parsed,
-        pageUrl = pageUrl ?: _uiState.value.currentUrl,
+        pageUrl = activePageUrl,
         pageTitle = pageTitle ?: _uiState.value.pageTitle,
         userAgent = userAgent,
       )
@@ -328,6 +363,7 @@ class BrowserViewModel(
       it.copy(
         detectedMedia = emptyList(),
         suspectedAds = emptyList(),
+        detectedEmbeds = emptyList(),
         isProbingMedia = false,
       )
     }

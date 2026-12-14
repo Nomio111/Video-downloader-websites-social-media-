@@ -46,6 +46,9 @@ data class MainUiState(
   val selectedQuality: VideoQuality = VideoQuality.P720,
   val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
   val includeSubtitles: Boolean = false,
+  val removeSponsors: Boolean = false,
+  val embedAudioMetadata: Boolean = true,
+  val wifiOnlyDownloads: Boolean = false,
   val autoDownloadShared: Boolean = false,
   val isCutSectionEnabled: Boolean = false,
   val cutStartInput: String = "",
@@ -92,6 +95,9 @@ private data class LocalScreenState(
   val selectedQuality: VideoQuality = VideoQuality.P720,
   val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
   val includeSubtitles: Boolean = false,
+  val removeSponsors: Boolean = false,
+  val embedAudioMetadata: Boolean = true,
+  val wifiOnlyDownloads: Boolean = false,
   val autoDownloadShared: Boolean = false,
   val isCutSectionEnabled: Boolean = false,
   val cutStartInput: String = "",
@@ -137,6 +143,9 @@ class MainScreenViewModel(
         selectedQuality = settings.getSelectedQuality(),
         selectedAudioFormat = settings.getAudioFormat(),
         includeSubtitles = settings.getIncludeSubtitles(),
+        removeSponsors = settings.getRemoveSponsors(),
+        embedAudioMetadata = settings.getEmbedAudioMetadata(),
+        wifiOnlyDownloads = settings.isWifiOnlyDownloadsEnabled(),
         autoDownloadShared = settings.getAutoDownloadShared(),
         updateChannel = settings.getUpdateChannel(),
         engineVersion = repository.getEngineVersion(),
@@ -204,6 +213,9 @@ class MainScreenViewModel(
       selectedQuality = local.selectedQuality,
       selectedAudioFormat = local.selectedAudioFormat,
       includeSubtitles = local.includeSubtitles,
+      removeSponsors = local.removeSponsors,
+      embedAudioMetadata = local.embedAudioMetadata,
+      wifiOnlyDownloads = local.wifiOnlyDownloads,
       autoDownloadShared = local.autoDownloadShared,
       isCutSectionEnabled = local.isCutSectionEnabled,
       cutStartInput = local.cutStartInput,
@@ -425,6 +437,22 @@ class MainScreenViewModel(
     localState.update { it.copy(includeSubtitles = enabled) }
   }
 
+  fun onRemoveSponsorsChanged(enabled: Boolean) {
+    settings.setRemoveSponsors(enabled)
+    localState.update { it.copy(removeSponsors = enabled) }
+  }
+
+  fun onEmbedAudioMetadataChanged(enabled: Boolean) {
+    settings.setEmbedAudioMetadata(enabled)
+    localState.update { it.copy(embedAudioMetadata = enabled) }
+  }
+
+  fun onWifiOnlyDownloadsChanged(enabled: Boolean) {
+    settings.setWifiOnlyDownloadsEnabled(enabled)
+    queueManager.setWifiOnlyEnabled(enabled)
+    localState.update { it.copy(wifiOnlyDownloads = enabled) }
+  }
+
   fun onCutSectionEnabledChanged(enabled: Boolean) {
     localState.update { it.copy(isCutSectionEnabled = enabled, localErrorMessage = null) }
   }
@@ -514,6 +542,8 @@ class MainScreenViewModel(
         includeSubtitles = local.includeSubtitles,
         customTitle = resolvedTitle,
         timeRange = timeRange,
+        removeSponsors = local.removeSponsors,
+        embedAudioMetadata = local.embedAudioMetadata,
       ),
       clearInputIfIdle = false,
       normalizedInputUrl = url,
@@ -577,6 +607,8 @@ class MainScreenViewModel(
                 audioFormat = localState.value.selectedAudioFormat,
                 includeSubtitles = localState.value.includeSubtitles,
                 customTitle = single.title,
+                removeSponsors = localState.value.removeSponsors,
+                embedAudioMetadata = localState.value.embedAudioMetadata,
               ),
               clearInputIfIdle = false,
               normalizedInputUrl = single.url,
@@ -663,6 +695,8 @@ class MainScreenViewModel(
           audioFormat = current.selectedAudioFormat,
           includeSubtitles = current.includeSubtitles,
           customTitle = entry.title,
+          removeSponsors = current.removeSponsors,
+          embedAudioMetadata = current.embedAudioMetadata,
         )
       }
 

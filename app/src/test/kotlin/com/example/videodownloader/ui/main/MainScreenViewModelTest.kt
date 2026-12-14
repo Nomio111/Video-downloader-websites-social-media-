@@ -14,6 +14,8 @@ import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.EngineUpdateStatus
 import com.example.videodownloader.data.FileDownloadQueueStore
+import com.example.videodownloader.data.NetworkConnectivityMonitor
+import com.example.videodownloader.data.NetworkTransportStatus
 import com.example.videodownloader.data.PlaylistEntry
 import com.example.videodownloader.data.PlaylistInfo
 import com.example.videodownloader.data.SettingsStore
@@ -23,6 +25,7 @@ import com.example.videodownloader.data.VideoRepository
 import com.example.videodownloader.data.formatDownloadError
 import com.example.videodownloader.service.DownloadQueueManager
 import java.io.File
+import java.net.SocketTimeoutException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,9 +34,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -895,12 +901,260 @@ class MainScreenViewModelTest {
     installCollector.cancel()
     queueScope.cancel()
   }
+
+  @Test
+  fun removeSponsorsTogglePersistsAndPassesFlagToDownloads() = runTest {
+    val settings = FakeSettingsStore()
+    val repo = FakeVideoRepository()
+    val queueScope = CoroutineScope(SupervisorJob() + testDispatcher)
+    val initState = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val queue = DownloadQueueManager(repo, initState, queueScope)
+    val vm1 = MainScreenViewModel(repo, queue, settings, initState)
+    val collectorJob = launch { vm1.uiState.collect {} }
+
+    assertFalse(vm1.uiState.value.removeSponsors)
+    vm1.onRemoveSponsorsChanged(true)
+    advanceUntilIdle()
+    assertTrue(vm1.uiState.value.removeSponsors)
+    assertTrue(settings.getRemoveSponsors())
+
+    vm1.onUrlChanged("https://www.youtube.com/watch?v=sponsor123")
+    vm1.startDownload()
+    advanceUntilIdle()
+
+    assertEquals(1, repo.recordedRequests.size)
+    assertTrue(repo.recordedRequests.single().removeSponsors)
+
+    // Restores persisted toggle cleanly in a new ViewModel instance.
+    val vm2 = MainScreenViewModel(repo, queue, settings, initState)
+    assertTrue(vm2.uiState.value.removeSponsors)
+
+    collectorJob.cancel()
+    queueScope.cancel()
+  }
+
+  @Test
+  fun embedAudioMetadataDefaultsEnabledCanBeDisabledAndPersists() = runTest {
+    val settings = FakeSettingsStore()
+    val repo = FakeVideoRepository()
+    val queueScope = CoroutineScope(SupervisorJob() + testDispatcher)
+    val initState = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val queue = DownloadQueueManager(repo, initState, queueScope)
+    val vm1 = MainScreenViewModel(repo, queue, settings, initState)
+    val collectorJob = launch { vm1.uiState.collect {} }
+
+    assertTrue(vm1.uiState.value.embedAudioMetadata)
+    vm1.onQualitySelected(VideoQuality.AUDIO)
+    vm1.onAudioFormatSelected(AudioFormat.MP3)
+    vm1.onUrlChanged("https://youtube.com/watch?v=song1")
+    vm1.startDownload()
+    advanceUntilIdle()
+
+    assertTrue(repo.recordedRequests.last().embedAudioMetadata)
+
+    vm1.onEmbedAudioMetadataChanged(false)
+    advanceUntilIdle()
+    assertFalse(vm1.uiState.value.embedAudioMetadata)
+    assertFalse(settings.getEmbedAudioMetadata())
+
+    vm1.onUrlChanged("https://youtube.com/watch?v=song2")
+    vm1.startDownload()
+    advanceUntilIdle()
+    assertFalse(repo.recordedRequests.last().embedAudioMetadata)
+
+    val vm2 = MainScreenViewModel(repo, queue, settings, initState)
+    assertFalse(vm2.uiState.value.embedAudioMetadata)
+
+    collectorJob.cancel()
+    queueScope.cancel()
+  }
+  @Test
+  fun autoRetryRecoversFromTransientNetworkDropsPreservingProgress() = runTest {
+    val repo =
+      FakeVideoRepository(
+        transientFailuresBeforeSuccess = 2,
+        transientFailureProgressPercent = 40f,
+      )
+    val settings = FakeSettingsStore()
+    val queueScope = CoroutineScope(SupervisorJob() + testDispatcher)
+    val initState = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val queueManager =
+      DownloadQueueManager(
+        repository = repo,
+        engineInitState = initState,
+        scope = queueScope,
+        retryDelayMsProvider = { 1_000L },
+      )
+    val viewModel = MainScreenViewModel(repo, queueManager, settings, initState)
+    val observedProgresses = mutableListOf<Float>()
+    val collectorJob =
+      launch {
+        queueManager.state.collect { state ->
+          if (state.isDownloading) {
+            observedProgresses += state.progressPercent
+          }
+        }
+      }
+
+    viewModel.onUrlChanged("https://example.com/flaky-video")
+    viewModel.startDownload()
+    advanceTimeBy(5_000L)
+    advanceUntilIdle()
+
+    assertEquals(3, repo.recordedRequests.size)
+    assertEquals(1, repo.recordedProcessIds.distinct().size)
+    assertTrue(repo.cancelledProcessIds.isEmpty())
+    assertNull(viewModel.uiState.value.errorMessage)
+    assertEquals(1, viewModel.uiState.value.downloadedItems.size)
+    val reachedForty = observedProgresses.indexOfFirst { it >= 40f }
+    assertTrue(reachedForty >= 0)
+    assertTrue(observedProgresses.drop(reachedForty).none { it < 40f })
+
+    collectorJob.cancel()
+    queueScope.cancel()
+  }
+
+  @Test
+  fun autoRetryStopsAndCancelsAfterExceedingRetryLimit() = runTest {
+    val repo = FakeVideoRepository(transientFailuresBeforeSuccess = 5)
+    val settings = FakeSettingsStore()
+    val queueScope = CoroutineScope(SupervisorJob() + testDispatcher)
+    val initState = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val queueManager =
+      DownloadQueueManager(
+        repository = repo,
+        engineInitState = initState,
+        scope = queueScope,
+        retryDelayMsProvider = { 500L },
+      )
+    val viewModel = MainScreenViewModel(repo, queueManager, settings, initState)
+    val collectorJob = launch { viewModel.uiState.collect {} }
+
+    viewModel.onUrlChanged("https://example.com/always-offline")
+    viewModel.startDownload()
+    advanceUntilIdle()
+
+    assertEquals(4, repo.recordedRequests.size)
+    assertEquals(1, repo.cancelledProcessIds.size)
+    assertTrue(viewModel.uiState.value.downloadedItems.isEmpty())
+    assertNotNull(viewModel.uiState.value.errorMessage)
+
+    collectorJob.cancel()
+    queueScope.cancel()
+  }
+
+  @Test
+  fun wifiOnlyBlocksCellularAutoPausesOnSwitchAndAutoResumesOnWifiOrToggleOff() = runTest {
+    val gate = CompletableDeferred<Unit>()
+    val repo = FakeVideoRepository(firstDownloadGate = gate)
+    val settings = FakeSettingsStore()
+    val networkMonitor = FakeNetworkConnectivityMonitor(NetworkTransportStatus.METERED_OR_MOBILE)
+    val queueScope = CoroutineScope(SupervisorJob() + testDispatcher)
+    val initState = MutableStateFlow<EngineInitState>(EngineInitState.Ready)
+    val queueManager =
+      DownloadQueueManager(
+        repository = repo,
+        engineInitState = initState,
+        scope = queueScope,
+        networkMonitor = networkMonitor,
+        initialWifiOnly = settings.isWifiOnlyDownloadsEnabled(),
+      )
+    val viewModel = MainScreenViewModel(repo, queueManager, settings, initState)
+    val collectorJob = launch { viewModel.uiState.collect {} }
+
+    assertFalse(viewModel.uiState.value.wifiOnlyDownloads)
+    viewModel.onWifiOnlyDownloadsChanged(true)
+    advanceUntilIdle()
+    assertTrue(settings.isWifiOnlyDownloadsEnabled())
+    assertTrue(viewModel.uiState.value.wifiOnlyDownloads)
+
+    // Starting on cellular queues into Waiting for Wi-Fi without launching repo.
+    viewModel.onUrlChanged("https://example.com/wifi-only-video")
+    viewModel.startDownload()
+    advanceUntilIdle()
+    assertTrue(repo.recordedRequests.isEmpty())
+    assertTrue(viewModel.uiState.value.isPaused)
+    assertEquals(true, queueManager.state.value.pausedTask?.waitingForWifi)
+
+    // Switching to unmetered Wi-Fi automatically starts the download (reaches 40% gate).
+    networkMonitor.setStatus(NetworkTransportStatus.UNMETERED_WIFI)
+    advanceUntilIdle()
+    assertEquals(1, repo.recordedRequests.size)
+    assertTrue(viewModel.uiState.value.isDownloading)
+    assertEquals(40f, viewModel.uiState.value.progressPercent, 0.1f)
+
+    // Switching back to cellular mid-download pauses automatically and marks waitingForWifi.
+    networkMonitor.setStatus(NetworkTransportStatus.METERED_OR_MOBILE)
+    advanceUntilIdle()
+    assertEquals(1, repo.pausedProcessIds.size)
+    assertTrue(viewModel.uiState.value.isPaused)
+    assertEquals(true, queueManager.state.value.pausedTask?.waitingForWifi)
+    assertEquals(40f, viewModel.uiState.value.progressPercent, 0.1f)
+
+    // Turning off Wi-Fi only allows immediate auto-resume even while still on cellular.
+    viewModel.onWifiOnlyDownloadsChanged(false)
+    advanceUntilIdle()
+    assertFalse(settings.isWifiOnlyDownloadsEnabled())
+    assertEquals(2, repo.recordedRequests.size)
+    assertEquals(1, viewModel.uiState.value.downloadedItems.size)
+    assertFalse(viewModel.uiState.value.isPaused)
+
+    // Manual pause must stay paused when switching away from and back to Wi-Fi.
+    val gate2 = CompletableDeferred<Unit>()
+    val manualRepo = FakeVideoRepository(firstDownloadGate = gate2)
+    val manualMonitor = FakeNetworkConnectivityMonitor(NetworkTransportStatus.UNMETERED_WIFI)
+    val manualManager =
+      DownloadQueueManager(
+        repository = manualRepo,
+        engineInitState = initState,
+        scope = queueScope,
+        networkMonitor = manualMonitor,
+        initialWifiOnly = true,
+      )
+    val manualSettings = FakeSettingsStore().apply { setWifiOnlyDownloadsEnabled(true) }
+    val manualViewModel = MainScreenViewModel(manualRepo, manualManager, manualSettings, initState)
+    val manualCollector = launch { manualViewModel.uiState.collect {} }
+    advanceUntilIdle()
+
+    manualViewModel.onUrlChanged("https://example.com/manual-pause")
+    manualViewModel.startDownload()
+    advanceUntilIdle()
+    manualViewModel.pauseDownload()
+    advanceUntilIdle()
+    assertTrue(manualViewModel.uiState.value.isPaused)
+    assertEquals(false, manualManager.state.value.pausedTask?.waitingForWifi)
+
+    manualMonitor.setStatus(NetworkTransportStatus.METERED_OR_MOBILE)
+    advanceUntilIdle()
+    manualMonitor.setStatus(NetworkTransportStatus.UNMETERED_WIFI)
+    advanceUntilIdle()
+    assertEquals(1, manualRepo.recordedRequests.size)
+    assertTrue(manualViewModel.uiState.value.isPaused)
+
+    manualCollector.cancel()
+    collectorJob.cancel()
+    queueScope.cancel()
+  }
+}
+
+private class FakeNetworkConnectivityMonitor(
+  initialStatus: NetworkTransportStatus = NetworkTransportStatus.UNMETERED_WIFI,
+) : NetworkConnectivityMonitor {
+  private val _status = MutableStateFlow(initialStatus)
+  override val status: StateFlow<NetworkTransportStatus> = _status.asStateFlow()
+
+  fun setStatus(newStatus: NetworkTransportStatus) {
+    _status.value = newStatus
+  }
 }
 
 private class FakeSettingsStore : SettingsStore {
   private var selectedQuality = VideoQuality.P720
   private var audioFormat = AudioFormat.M4A
   private var subtitles = false
+  private var removeSponsors = false
+  private var embedAudioMetadata = true
+  private var wifiOnlyDownloads = false
   private var autoShared = false
   private var channel = EngineUpdateChannel.STABLE
   private var lastCheck = 0L
@@ -927,6 +1181,12 @@ private class FakeSettingsStore : SettingsStore {
   override fun setLastAppUpdateCheckMs(timestampMs: Long) { lastAppUpdateCheckMs = timestampMs }
   override fun getSkippedAppUpdateTag(): String? = skippedAppUpdateTag
   override fun setSkippedAppUpdateTag(tag: String?) { skippedAppUpdateTag = tag }
+  override fun getRemoveSponsors(): Boolean = removeSponsors
+  override fun setRemoveSponsors(enabled: Boolean) { removeSponsors = enabled }
+  override fun getEmbedAudioMetadata(): Boolean = embedAudioMetadata
+  override fun setEmbedAudioMetadata(enabled: Boolean) { embedAudioMetadata = enabled }
+  override fun isWifiOnlyDownloadsEnabled(): Boolean = wifiOnlyDownloads
+  override fun setWifiOnlyDownloadsEnabled(enabled: Boolean) { wifiOnlyDownloads = enabled }
 }
 
 private class FakeAppUpdateRepository(
@@ -954,6 +1214,8 @@ private class FakeVideoRepository(
   private val playlistToReturn: PlaylistInfo? = null,
   private val previewToReturn: VideoPreviewInfo? = null,
   private val shouldFailPreview: Boolean = false,
+  private val transientFailuresBeforeSuccess: Int = 0,
+  private val transientFailureProgressPercent: Float = 40f,
 ) : VideoRepository {
   val recordedRequests = mutableListOf<DownloadRequestOptions>()
   val recordedProcessIds = mutableListOf<String>()
@@ -966,13 +1228,31 @@ private class FakeVideoRepository(
   var resumeMetadataGate: CompletableDeferred<Unit>? = null
   private var cookiesPresent = false
   private var gatedOnce = false
+  private var attemptCount = 0
 
   override fun download(
     options: DownloadRequestOptions,
     processId: String,
   ): Flow<DownloadEvent> = flow {
+    val attempt = ++attemptCount
     recordedRequests += options
     recordedProcessIds += processId
+    if (attempt <= transientFailuresBeforeSuccess) {
+      if (attempt == 1) {
+        emit(
+          DownloadEvent.Progress(
+            DownloadProgress(
+              transientFailureProgressPercent,
+              4L,
+              "Downloading ${transientFailureProgressPercent.toInt()}%",
+            )
+          )
+        )
+      } else {
+        emit(DownloadEvent.Progress(DownloadProgress(0f, -1L, "Resuming...")))
+      }
+      throw SocketTimeoutException("read timed out on attempt $attempt")
+    }
     if (!gatedOnce && firstDownloadGate != null) {
       gatedOnce = true
       emit(DownloadEvent.Progress(DownloadProgress(40f, 5L, "Downloading 40%")))

@@ -368,6 +368,9 @@ fun MainScreen(
     onQualitySelected = viewModel::onQualitySelected,
     onAudioFormatSelected = viewModel::onAudioFormatSelected,
     onIncludeSubtitlesChanged = viewModel::onIncludeSubtitlesChanged,
+    onRemoveSponsorsChanged = viewModel::onRemoveSponsorsChanged,
+    onEmbedAudioMetadataChanged = viewModel::onEmbedAudioMetadataChanged,
+    onWifiOnlyDownloadsChanged = viewModel::onWifiOnlyDownloadsChanged,
     onCutSectionEnabledChanged = viewModel::onCutSectionEnabledChanged,
     onCutStartChanged = viewModel::onCutStartChanged,
     onCutEndChanged = viewModel::onCutEndChanged,
@@ -441,6 +444,9 @@ internal fun MainScreenContent(
   onDismissPlaylistPreview: () -> Unit = {},
   onDownloadSelectedPlaylist: () -> Unit = {},
   onClearQueue: () -> Unit = {},
+  onRemoveSponsorsChanged: (Boolean) -> Unit = {},
+  onEmbedAudioMetadataChanged: (Boolean) -> Unit = {},
+  onWifiOnlyDownloadsChanged: (Boolean) -> Unit = {},
   onCutSectionEnabledChanged: (Boolean) -> Unit = {},
   onCutStartChanged: (String) -> Unit = {},
   onCutEndChanged: (String) -> Unit = {},
@@ -682,6 +688,11 @@ internal fun MainScreenContent(
             )
           }
           FilterChip(
+            selected = state.removeSponsors,
+            onClick = { onRemoveSponsorsChanged(!state.removeSponsors) },
+            label = { Text("Skip YT sponsors") },
+          )
+          FilterChip(
             selected = state.isCutSectionEnabled,
             onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
             leadingIcon = {
@@ -847,8 +858,9 @@ internal fun MainScreenContent(
                 val displayTask = state.activeTask ?: state.pausedTask?.task
                 displayTask?.let { task ->
                   val rangeTag = task.options.timeRange?.let { " • ${it.displayLabel()}" }.orEmpty()
+                  val sponsorTag = if (task.options.removeSponsors) " • SponsorBlock" else ""
                   Text(
-                    text = "${task.options.quality.label}$rangeTag • ${task.options.customTitle ?: task.options.url}",
+                    text = "${task.options.quality.label}$rangeTag$sponsorTag • ${task.options.customTitle ?: task.options.url}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -975,6 +987,8 @@ internal fun MainScreenContent(
       state = state,
       onDismiss = { showSettingsSheet = false },
       onAutoDownloadSharedChanged = onAutoDownloadSharedChanged,
+      onEmbedAudioMetadataChanged = onEmbedAudioMetadataChanged,
+      onWifiOnlyDownloadsChanged = onWifiOnlyDownloadsChanged,
       onAutoCheckAppUpdatesChanged = onAutoCheckAppUpdatesChanged,
       onCheckAppUpdatesClicked = onCheckAppUpdatesClicked,
       onOpenAppUpdateDialog = {
@@ -1348,8 +1362,9 @@ private fun ActiveQueueSection(
                 overflow = TextOverflow.Ellipsis,
               )
               val rangeTag = task.options.timeRange?.let { " • ${it.displayLabel()}" }.orEmpty()
+              val sponsorTag = if (task.options.removeSponsors) " • SponsorBlock" else ""
               Text(
-                text = "${task.options.quality.label}$rangeTag",
+                text = "${task.options.quality.label}$rangeTag$sponsorTag",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -1640,6 +1655,8 @@ private fun EngineSettingsSheet(
   state: MainUiState,
   onDismiss: () -> Unit,
   onAutoDownloadSharedChanged: (Boolean) -> Unit,
+  onEmbedAudioMetadataChanged: (Boolean) -> Unit,
+  onWifiOnlyDownloadsChanged: (Boolean) -> Unit,
   onAutoCheckAppUpdatesChanged: (Boolean) -> Unit,
   onCheckAppUpdatesClicked: () -> Unit,
   onOpenAppUpdateDialog: () -> Unit,
@@ -1676,6 +1693,42 @@ private fun EngineSettingsSheet(
         Switch(
           checked = state.autoDownloadShared,
           onCheckedChange = onAutoDownloadSharedChanged,
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Embed audio artwork & tags", style = MaterialTheme.typography.bodyLarge)
+          Text(
+            "Add cover thumbnail and artist/title tags when downloading Audio only",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.embedAudioMetadata,
+          onCheckedChange = onEmbedAudioMetadataChanged,
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Download on Wi-Fi only", style = MaterialTheme.typography.bodyLarge)
+          Text(
+            "Pause active downloads on mobile/metered networks and auto-resume on Wi-Fi",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.wifiOnlyDownloads,
+          onCheckedChange = onWifiOnlyDownloadsChanged,
         )
       }
 

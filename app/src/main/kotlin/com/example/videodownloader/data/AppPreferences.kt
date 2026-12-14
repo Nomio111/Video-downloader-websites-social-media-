@@ -38,6 +38,15 @@ interface SettingsStore {
 
   fun getSkippedAppUpdateTag(): String? = null
   fun setSkippedAppUpdateTag(tag: String?) = Unit
+
+  fun getRemoveSponsors(): Boolean = false
+  fun setRemoveSponsors(enabled: Boolean) = Unit
+
+  fun getEmbedAudioMetadata(): Boolean = true
+  fun setEmbedAudioMetadata(enabled: Boolean) = Unit
+
+  fun isWifiOnlyDownloadsEnabled(): Boolean = false
+  fun setWifiOnlyDownloadsEnabled(enabled: Boolean) = Unit
 }
 
 /** Encodes/decodes custom quick sites as tab-separated lines for SharedPreferences storage. */
@@ -202,6 +211,26 @@ class AppPreferences(context: Context) : SettingsStore {
     prefs.edit().putString(KEY_SKIPPED_APP_UPDATE_TAG, tag).apply()
   }
 
+  override fun getRemoveSponsors(): Boolean = prefs.getBoolean(KEY_SPONSORBLOCK_REMOVE, false)
+
+  override fun setRemoveSponsors(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_SPONSORBLOCK_REMOVE, enabled).apply()
+  }
+
+  override fun getEmbedAudioMetadata(): Boolean =
+    prefs.getBoolean(KEY_EMBED_AUDIO_METADATA, true)
+
+  override fun setEmbedAudioMetadata(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_EMBED_AUDIO_METADATA, enabled).apply()
+  }
+
+  override fun isWifiOnlyDownloadsEnabled(): Boolean =
+    prefs.getBoolean(KEY_WIFI_ONLY_DOWNLOADS, false)
+
+  override fun setWifiOnlyDownloadsEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_WIFI_ONLY_DOWNLOADS, enabled).apply()
+  }
+
   private companion object {
     const val KEY_SELECTED_QUALITY = "selected_quality"
     const val KEY_AUDIO_FORMAT = "audio_format"
@@ -215,5 +244,8 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_AUTO_CHECK_APP_UPDATES = "auto_check_app_updates"
     const val KEY_LAST_APP_UPDATE_CHECK_MS = "last_app_update_check_ms"
     const val KEY_SKIPPED_APP_UPDATE_TAG = "skipped_app_update_tag"
+    const val KEY_SPONSORBLOCK_REMOVE = "sponsorblock_remove"
+    const val KEY_EMBED_AUDIO_METADATA = "embed_audio_metadata"
+    const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
   }
 }

@@ -2,14 +2,14 @@
 
 ![Video Downloader Showcase](docs/video-downloader-showcase.jpg)
 
-[![Download APK](https://img.shields.io/badge/Download_APK-Latest_Release-23759B?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases/latest/download/video.downloader.apk)
-[![GitHub Release](https://img.shields.io/github/v/release/Konstantin1k2/Video-downloader-websites-social-media-?style=for-the-badge&color=0B1936)](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases/latest)
+[![Download APK](https://img.shields.io/badge/Download_APK-Latest_Release-23759B?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Nomio111/Video-downloader-websites-social-media-/releases/latest/download/video.downloader.apk)
+[![GitHub Release](https://img.shields.io/github/v/release/Nomio111/Video-downloader-websites-social-media-?style=for-the-badge&color=0B1936)](https://github.com/Nomio111/Video-downloader-websites-social-media-/releases/latest)
 
 Download videos, playlists, and audio from social networks and almost any website directly on your Android device.
 
 ## Download & Install
 
-- **APK Download**: [Download latest `video.downloader.apk`](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases/latest/download/video.downloader.apk) ([all releases](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases))
+- **APK Download**: [Download latest `video.downloader.apk`](https://github.com/Nomio111/Video-downloader-websites-social-media-/releases/latest/download/video.downloader.apk) ([all releases](https://github.com/Nomio111/Video-downloader-websites-social-media-/releases))
 - **Requirements**: Android 7.0+ (`arm64-v8a`)
 - Tap the downloaded `.apk` file and allow installation when prompted. *(Upgrading from `v1.0`? Uninstall `v1.0` once before installing — updates from `v1.1+` install directly inside the app.)*
 

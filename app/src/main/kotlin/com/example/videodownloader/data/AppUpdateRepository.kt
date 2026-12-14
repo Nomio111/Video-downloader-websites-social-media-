@@ -295,7 +295,7 @@ class GitHubAppUpdateRepository(
   }
 
   companion object {
-    const val DEFAULT_OWNER = "Konstantin1k2"
+    const val DEFAULT_OWNER = "Nomio111"
     const val DEFAULT_REPO = "Video-downloader-websites-social-media-"
     private const val MAX_REDIRECTS = 6
   }

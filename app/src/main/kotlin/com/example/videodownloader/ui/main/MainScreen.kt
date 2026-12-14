@@ -114,6 +114,7 @@ import com.example.videodownloader.R
 import com.example.videodownloader.VideoDownloaderApp
 import com.example.videodownloader.data.AppReleaseInfo
 import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.DownloadFolderHelper
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.PlaylistEntry
@@ -282,6 +283,17 @@ fun MainScreen(
       }
     }
 
+  val folderPickerLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+      if (uri != null) {
+        val flags =
+          Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+        val label = DownloadFolderHelper.resolveTreeDisplayLabel(context, uri)
+        viewModel.onDownloadFolderSelected(uri.toString(), label)
+      }
+    }
+
   fun launchDownloadWithPermissions(fromClipboardSuggestion: Boolean) {
     if (useExternalPermissionHandler) {
       onRequestDownloadWithPermissions(fromClipboardSuggestion)
@@ -393,6 +405,11 @@ fun MainScreen(
     onDismissCompletedBanner = viewModel::dismissCompletedBanner,
     onAttachCookiesClicked = { cookiesPickerLauncher.launch(arrayOf("text/plain", "*/*")) },
     onClearCookiesClicked = viewModel::onClearCookies,
+    onChooseDownloadFolderClicked = {
+      val initialUri = uiState.downloadFolderUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+      folderPickerLauncher.launch(initialUri)
+    },
+    onResetDownloadFolderClicked = viewModel::onResetDownloadFolder,
     onUpdateEngineClicked = viewModel::updateEngine,
     onClearCacheClicked = viewModel::clearEngineCache,
     onOpenItem = { item -> openMediaItem(context, item) },
@@ -458,6 +475,8 @@ internal fun MainScreenContent(
   onDismissAppUpdateDialog: (skipThisVersion: Boolean) -> Unit = {},
   onDownloadAndInstallUpdate: () -> Unit = {},
   onCancelAppUpdateDownload: () -> Unit = {},
+  onChooseDownloadFolderClicked: () -> Unit = {},
+  onResetDownloadFolderClicked: () -> Unit = {},
 ) {
   var showSettingsSheet by remember { mutableStateOf(false) }
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
@@ -468,7 +487,12 @@ internal fun MainScreenContent(
     bottomBar = bottomBar,
     topBar = {
       TopAppBar(
-        title = { Text(stringResource(R.string.app_name)) },
+        title = {
+          Text(
+            text = stringResource(R.string.app_name),
+            modifier = Modifier.padding(start = 8.dp),
+          )
+        },
         colors =
           TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -668,11 +692,12 @@ internal fun MainScreenContent(
       }
 
       item {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          if (state.selectedQuality.isAudioOnly) {
+        if (state.selectedQuality.isAudioOnly) {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+          ) {
             AudioFormat.entries.forEach { format ->
               FilterChip(
                 selected = state.selectedAudioFormat == format,
@@ -680,30 +705,43 @@ internal fun MainScreenContent(
                 label = { Text("Format: ${format.label}") },
               )
             }
-          } else {
+            FilterChip(
+              selected = state.isCutSectionEnabled,
+              onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
+              leadingIcon = {
+                Icon(
+                  Icons.Default.ContentCut,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+              },
+              label = { Text("Cut fragment") },
+            )
+          }
+        } else {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
             FilterChip(
               selected = state.includeSubtitles,
               onClick = { onIncludeSubtitlesChanged(!state.includeSubtitles) },
-              label = { Text("Subtitles (EN/RU)") },
+              label = { Text("Subtitles (EN/RU)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
+            FilterChip(
+              selected = state.isCutSectionEnabled,
+              onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
+              leadingIcon = {
+                Icon(
+                  Icons.Default.ContentCut,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+              },
+              label = { Text("Cut fragment", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
           }
-          FilterChip(
-            selected = state.removeSponsors,
-            onClick = { onRemoveSponsorsChanged(!state.removeSponsors) },
-            label = { Text("Skip YT sponsors") },
-          )
-          FilterChip(
-            selected = state.isCutSectionEnabled,
-            onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
-            leadingIcon = {
-              Icon(
-                Icons.Default.ContentCut,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-              )
-            },
-            label = { Text("Cut fragment") },
-          )
         }
       }
 
@@ -987,6 +1025,7 @@ internal fun MainScreenContent(
       state = state,
       onDismiss = { showSettingsSheet = false },
       onAutoDownloadSharedChanged = onAutoDownloadSharedChanged,
+      onRemoveSponsorsChanged = onRemoveSponsorsChanged,
       onEmbedAudioMetadataChanged = onEmbedAudioMetadataChanged,
       onWifiOnlyDownloadsChanged = onWifiOnlyDownloadsChanged,
       onAutoCheckAppUpdatesChanged = onAutoCheckAppUpdatesChanged,
@@ -1000,6 +1039,8 @@ internal fun MainScreenContent(
       onClearCacheClicked = onClearCacheClicked,
       onAttachCookiesClicked = onAttachCookiesClicked,
       onClearCookiesClicked = onClearCookiesClicked,
+      onChooseDownloadFolderClicked = onChooseDownloadFolderClicked,
+      onResetDownloadFolderClicked = onResetDownloadFolderClicked,
       onShowCookiesHelp = { showCookiesHelpDialog = true },
     )
   }
@@ -1655,6 +1696,7 @@ private fun EngineSettingsSheet(
   state: MainUiState,
   onDismiss: () -> Unit,
   onAutoDownloadSharedChanged: (Boolean) -> Unit,
+  onRemoveSponsorsChanged: (Boolean) -> Unit,
   onEmbedAudioMetadataChanged: (Boolean) -> Unit,
   onWifiOnlyDownloadsChanged: (Boolean) -> Unit,
   onAutoCheckAppUpdatesChanged: (Boolean) -> Unit,
@@ -1665,6 +1707,8 @@ private fun EngineSettingsSheet(
   onClearCacheClicked: () -> Unit,
   onAttachCookiesClicked: () -> Unit,
   onClearCookiesClicked: () -> Unit,
+  onChooseDownloadFolderClicked: () -> Unit,
+  onResetDownloadFolderClicked: () -> Unit,
   onShowCookiesHelp: () -> Unit,
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -1730,6 +1774,56 @@ private fun EngineSettingsSheet(
           checked = state.wifiOnlyDownloads,
           onCheckedChange = onWifiOnlyDownloadsChanged,
         )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Skip YouTube sponsors", style = MaterialTheme.typography.bodyLarge)
+          Text(
+            "Automatically cut out sponsored segments from YouTube videos using SponsorBlock",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.removeSponsors,
+          onCheckedChange = onRemoveSponsorsChanged,
+        )
+      }
+
+      HorizontalDivider()
+
+      Text("Download folder", style = MaterialTheme.typography.titleSmall)
+      Text(
+        text =
+          if (state.downloadFolderUri != null) {
+            "Saving all downloads to: ${state.downloadFolderLabel ?: "Custom folder"}"
+          } else {
+            "Default: Movies/VideoDownloader (video) & Music/VideoDownloader (audio)"
+          },
+        style = MaterialTheme.typography.bodySmall,
+        color =
+          if (state.downloadFolderUri != null) {
+            MaterialTheme.colorScheme.primary
+          } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+          },
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+          onClick = onChooseDownloadFolderClicked,
+          modifier = Modifier.weight(1f),
+        ) {
+          Text(if (state.downloadFolderUri != null) "Change folder" else "Choose folder")
+        }
+        if (state.downloadFolderUri != null) {
+          OutlinedButton(onClick = onResetDownloadFolderClicked) {
+            Text("Reset")
+          }
+        }
       }
 
       HorizontalDivider()

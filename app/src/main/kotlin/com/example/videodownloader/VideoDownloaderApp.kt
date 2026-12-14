@@ -56,7 +56,7 @@ class VideoDownloaderApp : Application() {
   override fun onCreate() {
     super.onCreate()
     preferences = AppPreferences(this)
-    repository = YoutubeDlVideoRepository(this)
+    repository = YoutubeDlVideoRepository(this, settingsStore = preferences)
     appUpdateRepository = GitHubAppUpdateRepository(this, currentVersionName)
     val queueStore = FileDownloadQueueStore(File(filesDir, "download_queue_state.json"))
     val networkMonitor = AndroidNetworkConnectivityMonitor(this)

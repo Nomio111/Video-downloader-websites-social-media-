@@ -7,6 +7,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -25,7 +26,10 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
-class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepository {
+class YoutubeDlVideoRepository(
+  private val appContext: Context,
+  private val settingsStore: SettingsStore? = null,
+) : VideoRepository {
   private val cookiesFile: File
     get() = File(appContext.filesDir, "cookies.txt")
 
@@ -238,23 +242,35 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
 
   override suspend fun loadSavedItems(): List<DownloadedItem> =
     withContext(Dispatchers.IO) {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val videos =
-          queryMediaStoreCollection(
-            collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-            defaultMime = "video/mp4",
-            defaultFolder = "Movies/VideoDownloader",
-          )
-        val audios =
-          queryMediaStoreCollection(
-            collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-            defaultMime = "audio/mp4",
-            defaultFolder = "Music/VideoDownloader",
-          )
-        (videos + audios).sortedByDescending { it.first }.map { it.second }
-      } else {
-        loadLegacyDirectoryItems()
-      }
+      val defaultDated =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val videos =
+            queryMediaStoreCollection(
+              collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+              defaultMime = "video/mp4",
+              defaultFolder = "Movies/VideoDownloader",
+            )
+          val audios =
+            queryMediaStoreCollection(
+              collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+              defaultMime = "audio/mp4",
+              defaultFolder = "Music/VideoDownloader",
+            )
+          videos + audios
+        } else {
+          loadLegacyDirectoryItems()
+        }
+      val customTreeUri = settingsStore?.getDownloadFolderUri()
+      val customDated =
+        if (!customTreeUri.isNullOrBlank()) {
+          loadSafTreeItems(customTreeUri, settingsStore.getDownloadFolderLabel())
+        } else {
+          emptyList()
+        }
+      (customDated + defaultDated)
+        .sortedByDescending { it.first }
+        .map { it.second }
+        .distinctBy { it.contentUri }
     }
 
   override suspend fun deleteSavedItem(item: DownloadedItem): Boolean =
@@ -263,6 +279,8 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
         val uri = Uri.parse(item.contentUri)
         if (uri.scheme == "file") {
           uri.path?.let { File(it).delete() } ?: false
+        } else if (DocumentsContract.isDocumentUri(appContext, uri)) {
+          DocumentsContract.deleteDocument(appContext.contentResolver, uri)
         } else {
           appContext.contentResolver.delete(uri, null, null) > 0
         }
@@ -501,7 +519,7 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
             val relPath = cursor.getString(pathCol)?.trimEnd('/') ?: defaultFolder
             val contentUri = ContentUris.withAppendedId(collection, id)
             results +=
-              dateAdded to
+              (dateAdded * 1000L) to
                 DownloadedItem(
                   id = contentUri.toString(),
                   fileName = name,
@@ -517,7 +535,7 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
   }
 
   @Suppress("DEPRECATION")
-  private fun loadLegacyDirectoryItems(): List<DownloadedItem> {
+  private fun loadLegacyDirectoryItems(): List<Pair<Long, DownloadedItem>> {
     val items = mutableListOf<Pair<Long, DownloadedItem>>()
     val dirs =
       listOf(
@@ -540,7 +558,61 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
             )
       }
     }
-    return items.sortedByDescending { it.first }.map { it.second }
+    return items
+  }
+
+  private fun loadSafTreeItems(
+    treeUriString: String,
+    configuredLabel: String?,
+  ): List<Pair<Long, DownloadedItem>> {
+    val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return emptyList()
+    val treeDocId =
+      runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return emptyList()
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+    val label =
+      configuredLabel ?: DownloadFolderHelper.resolveTreeDisplayLabel(appContext, treeUri)
+    val projection =
+      arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+        DocumentsContract.Document.COLUMN_SIZE,
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+      )
+    val items = mutableListOf<Pair<Long, DownloadedItem>>()
+    runCatching {
+      appContext.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+        val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+        val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+        val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        if (idCol < 0 || nameCol < 0) return@use
+
+        while (cursor.moveToNext()) {
+          val docId = cursor.getString(idCol) ?: continue
+          val name = cursor.getString(nameCol) ?: continue
+          val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+          val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+          val modified = if (modCol >= 0 && !cursor.isNull(modCol)) cursor.getLong(modCol) else 0L
+          if (!DownloadFolderHelper.isVisibleMediaDocument(name, mime, size)) continue
+          val resolvedMime =
+            mime?.takeIf { it.isNotBlank() } ?: guessMimeType(name.substringAfterLast('.', ""))
+          val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+          items +=
+            modified to
+              DownloadedItem(
+                id = docUri.toString(),
+                fileName = name,
+                contentUri = docUri.toString(),
+                mimeType = resolvedMime,
+                sizeBytes = size,
+                savedLocation = label,
+              )
+        }
+      }
+    }
+    return items
   }
 
   private fun guessMimeType(ext: String): String =
@@ -562,6 +634,10 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
       }
     val fileSize = source.length()
     val displayName = source.name
+    val customTreeUri = settingsStore?.getDownloadFolderUri()
+    if (!customTreeUri.isNullOrBlank()) {
+      return saveToCustomTree(source, mimeType, fileSize, displayName, customTreeUri)
+    }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       val collection =
@@ -627,6 +703,65 @@ class YoutubeDlVideoRepository(private val appContext: Context) : VideoRepositor
       mimeType = mimeType,
       sizeBytes = fileSize,
       savedLocation = folderName,
+    )
+  }
+
+  private fun saveToCustomTree(
+    source: File,
+    mimeType: String,
+    fileSize: Long,
+    displayName: String,
+    treeUriString: String,
+  ): DownloadedItem {
+    val treeUri = Uri.parse(treeUriString)
+    val resolver = appContext.contentResolver
+    val folderLabel =
+      settingsStore?.getDownloadFolderLabel()
+        ?: DownloadFolderHelper.resolveTreeDisplayLabel(appContext, treeUri)
+    val docUri =
+      try {
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+        DocumentsContract.createDocument(resolver, parentDocUri, mimeType, displayName)
+          ?: throw IllegalStateException("Could not create file in selected folder")
+      } catch (sec: SecurityException) {
+        throw IllegalStateException(
+          "Permission to write to '$folderLabel' expired. Please re-select the folder in Settings.",
+          sec,
+        )
+      } catch (e: Exception) {
+        if (e is IllegalStateException) throw e
+        throw IllegalStateException(
+          "Cannot save to selected folder '$folderLabel': ${e.message ?: "storage error"}",
+          e,
+        )
+      }
+
+    try {
+      resolver.openOutputStream(docUri)?.use { out ->
+        source.inputStream().use { input -> input.copyTo(out) }
+      } ?: throw IllegalStateException("Failed to open output file in '$folderLabel'")
+    } catch (e: Exception) {
+      runCatching { DocumentsContract.deleteDocument(resolver, docUri) }
+      throw e
+    }
+
+    val actualName =
+      runCatching {
+        resolver
+          .query(docUri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+          ?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+          }
+      }.getOrNull() ?: displayName
+
+    return DownloadedItem(
+      id = docUri.toString(),
+      fileName = actualName,
+      contentUri = docUri.toString(),
+      mimeType = mimeType,
+      sizeBytes = fileSize,
+      savedLocation = folderLabel,
     )
   }
 

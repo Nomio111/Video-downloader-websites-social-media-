@@ -49,6 +49,8 @@ data class MainUiState(
   val removeSponsors: Boolean = false,
   val embedAudioMetadata: Boolean = true,
   val wifiOnlyDownloads: Boolean = false,
+  val downloadFolderUri: String? = null,
+  val downloadFolderLabel: String? = null,
   val autoDownloadShared: Boolean = false,
   val isCutSectionEnabled: Boolean = false,
   val cutStartInput: String = "",
@@ -98,6 +100,8 @@ private data class LocalScreenState(
   val removeSponsors: Boolean = false,
   val embedAudioMetadata: Boolean = true,
   val wifiOnlyDownloads: Boolean = false,
+  val downloadFolderUri: String? = null,
+  val downloadFolderLabel: String? = null,
   val autoDownloadShared: Boolean = false,
   val isCutSectionEnabled: Boolean = false,
   val cutStartInput: String = "",
@@ -146,6 +150,8 @@ class MainScreenViewModel(
         removeSponsors = settings.getRemoveSponsors(),
         embedAudioMetadata = settings.getEmbedAudioMetadata(),
         wifiOnlyDownloads = settings.isWifiOnlyDownloadsEnabled(),
+        downloadFolderUri = settings.getDownloadFolderUri(),
+        downloadFolderLabel = settings.getDownloadFolderLabel(),
         autoDownloadShared = settings.getAutoDownloadShared(),
         updateChannel = settings.getUpdateChannel(),
         engineVersion = repository.getEngineVersion(),
@@ -216,6 +222,8 @@ class MainScreenViewModel(
       removeSponsors = local.removeSponsors,
       embedAudioMetadata = local.embedAudioMetadata,
       wifiOnlyDownloads = local.wifiOnlyDownloads,
+      downloadFolderUri = local.downloadFolderUri,
+      downloadFolderLabel = local.downloadFolderLabel,
       autoDownloadShared = local.autoDownloadShared,
       isCutSectionEnabled = local.isCutSectionEnabled,
       cutStartInput = local.cutStartInput,
@@ -451,6 +459,31 @@ class MainScreenViewModel(
     settings.setWifiOnlyDownloadsEnabled(enabled)
     queueManager.setWifiOnlyEnabled(enabled)
     localState.update { it.copy(wifiOnlyDownloads = enabled) }
+  }
+
+  fun onDownloadFolderSelected(treeUri: String, displayLabel: String) {
+    val cleanLabel = displayLabel.trim().ifEmpty { "Custom folder" }
+    settings.setDownloadFolder(treeUri, cleanLabel)
+    localState.update {
+      it.copy(
+        downloadFolderUri = treeUri,
+        downloadFolderLabel = cleanLabel,
+        localErrorMessage = null,
+      )
+    }
+    refreshSavedItems()
+  }
+
+  fun onResetDownloadFolder() {
+    settings.setDownloadFolder(null, null)
+    localState.update {
+      it.copy(
+        downloadFolderUri = null,
+        downloadFolderLabel = null,
+        localErrorMessage = null,
+      )
+    }
+    refreshSavedItems()
   }
 
   fun onCutSectionEnabledChanged(enabled: Boolean) {

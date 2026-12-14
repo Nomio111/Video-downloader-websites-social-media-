@@ -5,6 +5,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.DownloadedItem
@@ -55,6 +56,16 @@ class MainScreenTest {
     composeTestRule.onNodeWithText("Download").assertExists()
     composeTestRule.onNodeWithText("720p").assertExists()
     composeTestRule.onNodeWithText("Subtitles (EN/RU)").assertExists()
+    composeTestRule.onNodeWithText("Skip YT sponsors").assertDoesNotExist()
+  }
+
+  @Test
+  fun sponsorBlockToggleLivesInsideSettingsSheetWithDescription() {
+    setScreenContent(MainUiState(engineInitState = EngineInitState.Ready))
+    composeTestRule.onNodeWithContentDescription("Settings").performClick()
+    composeTestRule.onNodeWithText("Skip YouTube sponsors").assertExists()
+    composeTestRule.onNodeWithText("Download folder").assertExists()
+    composeTestRule.onNodeWithText("Choose folder").assertExists()
   }
 
   @Test

@@ -1135,6 +1135,56 @@ class MainScreenViewModelTest {
     collectorJob.cancel()
     queueScope.cancel()
   }
+
+  @Test
+  fun downloadFolderSelectionAndResetPersistAndRefreshSavedItems() = runTest {
+    val saved =
+      DownloadedItem(
+        id = "saf-1",
+        fileName = "custom_folder_video.mp4",
+        contentUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FVideos/document/1",
+        mimeType = "video/mp4",
+        sizeBytes = 2048L,
+        savedLocation = "Download/Videos",
+      )
+    val repo = FakeVideoRepository().apply { savedItems += saved }
+    val settings = FakeSettingsStore()
+    val (vm1, scope1) = createHarness(repo = repo, settings = settings)
+    val job1 = launch { vm1.uiState.collect {} }
+    advanceUntilIdle()
+
+    assertNull(vm1.uiState.value.downloadFolderUri)
+    assertNull(vm1.uiState.value.downloadFolderLabel)
+
+    val treeUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FVideos"
+    vm1.onDownloadFolderSelected(treeUri, "Download/Videos")
+    advanceUntilIdle()
+
+    assertEquals(treeUri, vm1.uiState.value.downloadFolderUri)
+    assertEquals("Download/Videos", vm1.uiState.value.downloadFolderLabel)
+    assertEquals(treeUri, settings.getDownloadFolderUri())
+    assertEquals("Download/Videos", settings.getDownloadFolderLabel())
+    assertEquals(1, vm1.uiState.value.downloadedItems.size)
+
+    // Re-creating ViewModel restores persisted folder selection.
+    val (vm2, scope2) = createHarness(repo = repo, settings = settings)
+    val job2 = launch { vm2.uiState.collect {} }
+    advanceUntilIdle()
+    assertEquals(treeUri, vm2.uiState.value.downloadFolderUri)
+    assertEquals("Download/Videos", vm2.uiState.value.downloadFolderLabel)
+
+    vm2.onResetDownloadFolder()
+    advanceUntilIdle()
+    assertNull(vm2.uiState.value.downloadFolderUri)
+    assertNull(vm2.uiState.value.downloadFolderLabel)
+    assertNull(settings.getDownloadFolderUri())
+    assertNull(settings.getDownloadFolderLabel())
+
+    job1.cancel()
+    job2.cancel()
+    scope1.cancel()
+    scope2.cancel()
+  }
 }
 
 private class FakeNetworkConnectivityMonitor(
@@ -1155,6 +1205,8 @@ private class FakeSettingsStore : SettingsStore {
   private var removeSponsors = false
   private var embedAudioMetadata = true
   private var wifiOnlyDownloads = false
+  private var downloadFolderUri: String? = null
+  private var downloadFolderLabel: String? = null
   private var autoShared = false
   private var channel = EngineUpdateChannel.STABLE
   private var lastCheck = 0L
@@ -1187,6 +1239,12 @@ private class FakeSettingsStore : SettingsStore {
   override fun setEmbedAudioMetadata(enabled: Boolean) { embedAudioMetadata = enabled }
   override fun isWifiOnlyDownloadsEnabled(): Boolean = wifiOnlyDownloads
   override fun setWifiOnlyDownloadsEnabled(enabled: Boolean) { wifiOnlyDownloads = enabled }
+  override fun getDownloadFolderUri(): String? = downloadFolderUri
+  override fun getDownloadFolderLabel(): String? = downloadFolderLabel
+  override fun setDownloadFolder(treeUri: String?, displayLabel: String?) {
+    downloadFolderUri = treeUri
+    downloadFolderLabel = displayLabel
+  }
 }
 
 private class FakeAppUpdateRepository(

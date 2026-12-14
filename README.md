@@ -11,7 +11,7 @@ Download videos, playlists, and audio from social networks and almost any websit
 
 - **APK Download**: [Download latest `video.downloader.apk`](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases/latest/download/video.downloader.apk) ([all releases](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases))
 - **Requirements**: Android 7.0+ (`arm64-v8a`)
-- Tap the downloaded `.apk` file and allow installation when prompted. *(Upgrading from `v1.0`? Uninstall `v1.0` once before installing `v1.2` — updates from `v1.1+` install directly inside the app.)*
+- Tap the downloaded `.apk` file and allow installation when prompted. *(Upgrading from `v1.0`? Uninstall `v1.0` once before installing — updates from `v1.1+` install directly inside the app.)*
 
 ## Features
 
@@ -21,7 +21,7 @@ Download videos, playlists, and audio from social networks and almost any websit
 - **Playlists & Background Queue**: Load a playlist link, pick individual items, and download them in the background with live progress controls in the app and notifications.
 - **Pause, Resume & Auto-Retry**: Pause anytime and continue even after closing the app or rebooting your phone. Automatic retry picks up interrupted downloads right where they dropped, plus an optional **Wi-Fi only** toggle in Settings.
 - **Audio Tags, Subtitles & SponsorBlock**: Extract audio as **M4A** or **MP3** with embedded cover art and track tags, optionally skip YouTube sponsor segments, include **EN/RU** subtitles, or share links from other apps.
-- **In-App Updates & Media Library**: Built-in update checks (every 7 days or manually in Settings) and quick **Open / Share / Delete** management for saved files in `Movies/VideoDownloader` and `Music/VideoDownloader`.
+- **In-App Updates & Media Library**: Built-in update checks (every 7 days or manually in Settings), custom save folder selection (or default `Movies/VideoDownloader` and `Music/VideoDownloader`), and quick **Open / Share / Delete** management for saved files.
 
 <details>
 <summary>For developers: build & test locally</summary>

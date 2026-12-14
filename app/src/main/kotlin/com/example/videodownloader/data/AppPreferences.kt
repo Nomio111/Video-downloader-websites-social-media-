@@ -47,6 +47,10 @@ interface SettingsStore {
 
   fun isWifiOnlyDownloadsEnabled(): Boolean = false
   fun setWifiOnlyDownloadsEnabled(enabled: Boolean) = Unit
+
+  fun getDownloadFolderUri(): String? = null
+  fun getDownloadFolderLabel(): String? = null
+  fun setDownloadFolder(treeUri: String?, displayLabel: String?) = Unit
 }
 
 /** Encodes/decodes custom quick sites as tab-separated lines for SharedPreferences storage. */
@@ -231,6 +235,29 @@ class AppPreferences(context: Context) : SettingsStore {
     prefs.edit().putBoolean(KEY_WIFI_ONLY_DOWNLOADS, enabled).apply()
   }
 
+  override fun getDownloadFolderUri(): String? =
+    prefs.getString(KEY_DOWNLOAD_FOLDER_URI, null)?.takeIf { it.isNotBlank() }
+
+  override fun getDownloadFolderLabel(): String? =
+    prefs.getString(KEY_DOWNLOAD_FOLDER_LABEL, null)?.takeIf { it.isNotBlank() }
+
+  override fun setDownloadFolder(treeUri: String?, displayLabel: String?) {
+    prefs.edit().apply {
+      if (treeUri.isNullOrBlank()) {
+        remove(KEY_DOWNLOAD_FOLDER_URI)
+        remove(KEY_DOWNLOAD_FOLDER_LABEL)
+      } else {
+        putString(KEY_DOWNLOAD_FOLDER_URI, treeUri)
+        if (displayLabel.isNullOrBlank()) {
+          remove(KEY_DOWNLOAD_FOLDER_LABEL)
+        } else {
+          putString(KEY_DOWNLOAD_FOLDER_LABEL, displayLabel)
+        }
+      }
+      apply()
+    }
+  }
+
   private companion object {
     const val KEY_SELECTED_QUALITY = "selected_quality"
     const val KEY_AUDIO_FORMAT = "audio_format"
@@ -247,5 +274,7 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_SPONSORBLOCK_REMOVE = "sponsorblock_remove"
     const val KEY_EMBED_AUDIO_METADATA = "embed_audio_metadata"
     const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
+    const val KEY_DOWNLOAD_FOLDER_URI = "download_folder_uri"
+    const val KEY_DOWNLOAD_FOLDER_LABEL = "download_folder_label"
   }
 }

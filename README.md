@@ -2,7 +2,16 @@
 
 ![Video Downloader Showcase](docs/video-downloader-showcase.jpg)
 
+[![Download APK](https://img.shields.io/badge/Download_APK-Latest_Release-23759B?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases/latest/download/video.downloader.apk)
+[![GitHub Release](https://img.shields.io/github/v/release/Konstantin1k2/Video-downloader-websites-social-media-?style=for-the-badge&color=0B1936)](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases/latest)
+
 Standalone Android video & audio downloader built with **Kotlin** and **Jetpack Compose**, powered by embedded `yt-dlp` and `FFmpeg` (`io.github.junkfood02.youtubedl-android`) plus a built-in WebView browser with live stream sniffing.
+
+## Download & Install
+
+- **Direct APK download**: [Download latest `video.downloader.apk`](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases/latest/download/video.downloader.apk) (or browse all versions on the [Releases page](https://github.com/Konstantin1k2/Video-downloader-websites-social-media-/releases/latest))
+- **Requirements**: Android 7.0+ (`arm64-v8a`)
+- Open the downloaded `.apk` file on your Android device and allow installation from your browser/file manager if prompted.
 
 ## Features
 
@@ -24,14 +33,6 @@ Standalone Android video & audio downloader built with **Kotlin** and **Jetpack 
   - Saved files in `Movies/VideoDownloader` and `Music/VideoDownloader` stay accessible after restart (Open / Share / Delete).
   - Built-in **Stable / Nightly** `yt-dlp` updates, cache cleanup, and optional `cookies.txt` import.
 
-## Install Pre-built APK
-
-Download `app-debug.apk` from the **Releases** section of this repository and install it on an `arm64-v8a` Android device (Android 7.0+), or install via `adb` after building locally:
-
-```powershell
-adb install -r app\build\outputs\apk\debug\app-debug.apk
-```
-
 ## Build & Test Locally
 
 ```powershell
@@ -39,4 +40,5 @@ $env:JAVA_HOME = "C:\Users\HelloWorld\AppData\Local\Android\jdk-17\jdk-17.0.21.1
 $env:ANDROID_HOME = "C:\Users\HelloWorld\AppData\Local\Android\Sdk"
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```

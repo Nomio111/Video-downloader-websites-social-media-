@@ -7,6 +7,7 @@ import com.example.videodownloader.data.AppReleaseInfo
 import com.example.videodownloader.data.AppUpdateDownloadEvent
 import com.example.videodownloader.data.AppUpdateRepository
 import com.example.videodownloader.data.AppVersionComparator
+import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.DownloadedItem
@@ -45,9 +46,11 @@ data class MainUiState(
   val clipboardSuggestionUrl: String? = null,
   val selectedQuality: VideoQuality = VideoQuality.P720,
   val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
+  val selectedAudioBitrate: AudioBitrate = AudioBitrate.AUTO,
   val includeSubtitles: Boolean = false,
   val removeSponsors: Boolean = false,
   val embedAudioMetadata: Boolean = true,
+  val embedLyrics: Boolean = true,
   val wifiOnlyDownloads: Boolean = false,
   val downloadFolderUri: String? = null,
   val downloadFolderLabel: String? = null,
@@ -96,9 +99,11 @@ private data class LocalScreenState(
   val clipboardSuggestionUrl: String? = null,
   val selectedQuality: VideoQuality = VideoQuality.P720,
   val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
+  val selectedAudioBitrate: AudioBitrate = AudioBitrate.AUTO,
   val includeSubtitles: Boolean = false,
   val removeSponsors: Boolean = false,
   val embedAudioMetadata: Boolean = true,
+  val embedLyrics: Boolean = true,
   val wifiOnlyDownloads: Boolean = false,
   val downloadFolderUri: String? = null,
   val downloadFolderLabel: String? = null,
@@ -146,9 +151,11 @@ class MainScreenViewModel(
       LocalScreenState(
         selectedQuality = settings.getSelectedQuality(),
         selectedAudioFormat = settings.getAudioFormat(),
+        selectedAudioBitrate = settings.getAudioBitrate(),
         includeSubtitles = settings.getIncludeSubtitles(),
         removeSponsors = settings.getRemoveSponsors(),
         embedAudioMetadata = settings.getEmbedAudioMetadata(),
+        embedLyrics = settings.isEmbedLyricsEnabled(),
         wifiOnlyDownloads = settings.isWifiOnlyDownloadsEnabled(),
         downloadFolderUri = settings.getDownloadFolderUri(),
         downloadFolderLabel = settings.getDownloadFolderLabel(),
@@ -218,9 +225,11 @@ class MainScreenViewModel(
       clipboardSuggestionUrl = local.clipboardSuggestionUrl,
       selectedQuality = local.selectedQuality,
       selectedAudioFormat = local.selectedAudioFormat,
+      selectedAudioBitrate = local.selectedAudioBitrate,
       includeSubtitles = local.includeSubtitles,
       removeSponsors = local.removeSponsors,
       embedAudioMetadata = local.embedAudioMetadata,
+      embedLyrics = local.embedLyrics,
       wifiOnlyDownloads = local.wifiOnlyDownloads,
       downloadFolderUri = local.downloadFolderUri,
       downloadFolderLabel = local.downloadFolderLabel,
@@ -440,6 +449,26 @@ class MainScreenViewModel(
     localState.update { it.copy(selectedAudioFormat = format) }
   }
 
+  fun onAudioBitrateSelected(bitrate: AudioBitrate) {
+    settings.setAudioBitrate(bitrate)
+    localState.update { it.copy(selectedAudioBitrate = bitrate) }
+  }
+
+  fun onEmbedLyricsChanged(enabled: Boolean) {
+    settings.setEmbedLyricsEnabled(enabled)
+    localState.update { it.copy(embedLyrics = enabled) }
+  }
+
+  fun syncAudioPreferences() {
+    localState.update {
+      it.copy(
+        selectedAudioFormat = settings.getAudioFormat(),
+        selectedAudioBitrate = settings.getAudioBitrate(),
+        embedLyrics = settings.isEmbedLyricsEnabled(),
+      )
+    }
+  }
+
   fun onIncludeSubtitlesChanged(enabled: Boolean) {
     settings.setIncludeSubtitles(enabled)
     localState.update { it.copy(includeSubtitles = enabled) }
@@ -577,6 +606,8 @@ class MainScreenViewModel(
         timeRange = timeRange,
         removeSponsors = local.removeSponsors,
         embedAudioMetadata = local.embedAudioMetadata,
+        audioBitrate = local.selectedAudioBitrate,
+        embedLyrics = local.embedLyrics,
       ),
       clearInputIfIdle = false,
       normalizedInputUrl = url,
@@ -642,6 +673,8 @@ class MainScreenViewModel(
                 customTitle = single.title,
                 removeSponsors = localState.value.removeSponsors,
                 embedAudioMetadata = localState.value.embedAudioMetadata,
+                audioBitrate = localState.value.selectedAudioBitrate,
+                embedLyrics = localState.value.embedLyrics,
               ),
               clearInputIfIdle = false,
               normalizedInputUrl = single.url,
@@ -730,6 +763,8 @@ class MainScreenViewModel(
           customTitle = entry.title,
           removeSponsors = current.removeSponsors,
           embedAudioMetadata = current.embedAudioMetadata,
+          audioBitrate = current.selectedAudioBitrate,
+          embedLyrics = current.embedLyrics,
         )
       }
 
@@ -749,19 +784,38 @@ class MainScreenViewModel(
     queueManager.clearQueued()
   }
 
-  fun enqueueCustomDownload(options: DownloadRequestOptions) {
+  fun enqueueCustomDownload(options: DownloadRequestOptions): Boolean {
     val initState = engineState.value
     if (initState is EngineInitState.Initializing) {
       localState.update {
         it.copy(localErrorMessage = "Downloader engine is still starting, please wait a moment.")
       }
-      return
+      return false
     }
     if (initState is EngineInitState.Error) {
       localState.update { it.copy(localErrorMessage = initState.message) }
-      return
+      return false
     }
     enqueueDownloadRequest(options, clearInputIfIdle = true, normalizedInputUrl = null)
+    return true
+  }
+
+  fun enqueueCustomDownloads(optionsList: List<DownloadRequestOptions>): Boolean {
+    if (optionsList.isEmpty()) return false
+    val initState = engineState.value
+    if (initState is EngineInitState.Initializing) {
+      localState.update {
+        it.copy(localErrorMessage = "Downloader engine is still starting, please wait a moment.")
+      }
+      return false
+    }
+    if (initState is EngineInitState.Error) {
+      localState.update { it.copy(localErrorMessage = initState.message) }
+      return false
+    }
+    localState.update { it.copy(localErrorMessage = null, localStatusMessage = null) }
+    queueManager.enqueueAll(optionsList)
+    return true
   }
 
   private fun enqueueDownloadRequest(

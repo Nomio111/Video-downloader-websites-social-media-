@@ -47,12 +47,24 @@ class DownloadQueuePersistenceTest {
         id = "task-2",
         options =
           DownloadRequestOptions(
-            url = "https://example.com/audio.mp3",
+            url = "https://example.com/audio.flac",
             quality = VideoQuality.AUDIO,
-            audioFormat = AudioFormat.MP3,
+            audioFormat = AudioFormat.FLAC,
             customTitle = "Track \\ 02",
             timeRange = DownloadTimeRange(startSeconds = 90L, endSeconds = null),
             embedAudioMetadata = false,
+            audioBitrate = AudioBitrate.K320,
+            embedLyrics = false,
+            musicMetadata =
+              MusicTrackMetadata(
+                title = "Track 02",
+                artist = "Band \"Test\"",
+                album = "Live Album",
+                durationSeconds = 205,
+                thumbnailUrl = "https://img.example.com/cover.jpg",
+                spotifyUrl = "https://open.spotify.com/track/3n3Ppam7vgaVa1iaRUc9Lp",
+              ),
+            preferredMusicSource = MusicSource.SOUNDCLOUD,
           ),
       )
     val input =

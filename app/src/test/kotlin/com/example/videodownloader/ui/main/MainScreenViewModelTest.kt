@@ -4,6 +4,7 @@ import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.AppReleaseInfo
 import com.example.videodownloader.data.AppUpdateDownloadEvent
 import com.example.videodownloader.data.AppUpdateRepository
+import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DownloadEvent
 import com.example.videodownloader.data.DownloadHttpHeaders
@@ -1185,6 +1186,82 @@ class MainScreenViewModelTest {
     scope1.cancel()
     scope2.cancel()
   }
+
+  @Test
+  fun audioBitrateAndLyricsSettingsPersistAndPassIntoAudioDownloads() = runTest {
+    val repo = FakeVideoRepository()
+    val settings = FakeSettingsStore()
+    val (vm1, scope1) = createHarness(repo = repo, settings = settings)
+    val job1 = launch { vm1.uiState.collect {} }
+    advanceUntilIdle()
+
+    assertEquals(AudioBitrate.AUTO, vm1.uiState.value.selectedAudioBitrate)
+    assertTrue(vm1.uiState.value.embedLyrics)
+
+    vm1.onQualitySelected(VideoQuality.AUDIO)
+    vm1.onAudioFormatSelected(AudioFormat.OPUS)
+    vm1.onAudioBitrateSelected(AudioBitrate.K320)
+    vm1.onEmbedLyricsChanged(false)
+    vm1.onUrlChanged("https://youtube.com/watch?v=music1")
+    vm1.startDownload()
+    advanceUntilIdle()
+
+    val req = repo.recordedRequests.last()
+    assertEquals(AudioFormat.OPUS, req.audioFormat)
+    assertEquals(AudioBitrate.K320, req.audioBitrate)
+    assertFalse(req.embedLyrics)
+
+    val (vm2, scope2) = createHarness(repo = repo, settings = settings)
+    val job2 = launch { vm2.uiState.collect {} }
+    advanceUntilIdle()
+    assertEquals(AudioFormat.OPUS, vm2.uiState.value.selectedAudioFormat)
+    assertEquals(AudioBitrate.K320, vm2.uiState.value.selectedAudioBitrate)
+    assertFalse(vm2.uiState.value.embedLyrics)
+
+    job1.cancel()
+    job2.cancel()
+    scope1.cancel()
+    scope2.cancel()
+  }
+
+  @Test
+  fun enqueueCustomDownloadReturnsFalseWhenEngineInitializingAndTrueWhenReady() = runTest {
+    val queueScope = CoroutineScope(SupervisorJob() + testDispatcher)
+    val initState = MutableStateFlow<EngineInitState>(EngineInitState.Initializing)
+    val repo = FakeVideoRepository()
+    val settings = FakeSettingsStore()
+    val queueManager = DownloadQueueManager(repo, initState, queueScope)
+    val viewModel = MainScreenViewModel(repo, queueManager, settings, initState)
+    val job = launch { viewModel.uiState.collect {} }
+    advanceUntilIdle()
+
+    val options =
+      DownloadRequestOptions(
+        url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        quality = VideoQuality.AUDIO,
+      )
+
+    assertFalse(viewModel.enqueueCustomDownload(options))
+    advanceUntilIdle()
+    assertNotNull(viewModel.uiState.value.errorMessage)
+    assertFalse(viewModel.enqueueCustomDownloads(listOf(options)))
+    advanceUntilIdle()
+    assertTrue(repo.recordedRequests.isEmpty())
+
+    assertFalse(viewModel.enqueueCustomDownloads(emptyList()))
+
+    initState.value = EngineInitState.Ready
+    advanceUntilIdle()
+
+    assertTrue(viewModel.enqueueCustomDownload(options))
+    advanceUntilIdle()
+
+    assertNull(viewModel.uiState.value.errorMessage)
+    assertEquals(1, repo.recordedRequests.size)
+
+    job.cancel()
+    queueScope.cancel()
+  }
 }
 
 private class FakeNetworkConnectivityMonitor(
@@ -1201,9 +1278,11 @@ private class FakeNetworkConnectivityMonitor(
 private class FakeSettingsStore : SettingsStore {
   private var selectedQuality = VideoQuality.P720
   private var audioFormat = AudioFormat.M4A
+  private var audioBitrate = AudioBitrate.AUTO
   private var subtitles = false
   private var removeSponsors = false
   private var embedAudioMetadata = true
+  private var embedLyrics = true
   private var wifiOnlyDownloads = false
   private var downloadFolderUri: String? = null
   private var downloadFolderLabel: String? = null
@@ -1245,6 +1324,10 @@ private class FakeSettingsStore : SettingsStore {
     downloadFolderUri = treeUri
     downloadFolderLabel = displayLabel
   }
+  override fun getAudioBitrate(): AudioBitrate = audioBitrate
+  override fun setAudioBitrate(bitrate: AudioBitrate) { audioBitrate = bitrate }
+  override fun isEmbedLyricsEnabled(): Boolean = embedLyrics
+  override fun setEmbedLyricsEnabled(enabled: Boolean) { embedLyrics = enabled }
 }
 
 private class FakeAppUpdateRepository(

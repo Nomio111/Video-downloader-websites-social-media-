@@ -115,6 +115,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DetectedMedia
 import com.example.videodownloader.data.DownloadHttpHeaders
@@ -185,9 +186,11 @@ fun BrowserScreen(
   isTabVisible: Boolean,
   selectedQuality: VideoQuality,
   selectedAudioFormat: AudioFormat,
+  selectedAudioBitrate: AudioBitrate = AudioBitrate.AUTO,
   includeSubtitles: Boolean,
   removeSponsors: Boolean = false,
   embedAudioMetadata: Boolean = true,
+  embedLyrics: Boolean = true,
   onQualitySelected: (VideoQuality) -> Unit,
   onAudioFormatSelected: (AudioFormat) -> Unit,
   onEnqueueDownload: (DownloadRequestOptions) -> Unit,
@@ -484,9 +487,12 @@ fun BrowserScreen(
             fallbackUserAgent = webViewHolder.effectiveUserAgent(state.isDesktopMode),
             quality = selectedQuality,
             audioFormat = selectedAudioFormat,
+            audioBitrate = selectedAudioBitrate,
             includeSubtitles = includeSubtitles,
             timeRange = timeRange,
+            removeSponsors = removeSponsors,
             embedAudioMetadata = embedAudioMetadata,
+            embedLyrics = embedLyrics,
           )
         onEnqueueDownload(options)
         showDetectedSheet = false
@@ -498,10 +504,12 @@ fun BrowserScreen(
             userAgent = webViewHolder.effectiveUserAgent(state.isDesktopMode),
             quality = selectedQuality,
             audioFormat = selectedAudioFormat,
+            audioBitrate = selectedAudioBitrate,
             includeSubtitles = includeSubtitles,
             timeRange = timeRange,
             removeSponsors = removeSponsors,
             embedAudioMetadata = embedAudioMetadata,
+            embedLyrics = embedLyrics,
           )
         onEnqueueDownload(options)
         showDetectedSheet = false
@@ -1748,9 +1756,12 @@ private fun buildDetectedDownloadOptions(
   fallbackUserAgent: String,
   quality: VideoQuality,
   audioFormat: AudioFormat,
+  audioBitrate: AudioBitrate = AudioBitrate.AUTO,
   includeSubtitles: Boolean,
   timeRange: DownloadTimeRange?,
+  removeSponsors: Boolean = false,
   embedAudioMetadata: Boolean = true,
+  embedLyrics: Boolean = true,
 ): DownloadRequestOptions {
   val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull()
   val cookiesMap = linkedMapOf<String, String>()
@@ -1779,7 +1790,10 @@ private fun buildDetectedDownloadOptions(
       ),
     allowDirectFallback = media.isDirectVideoFile,
     timeRange = timeRange,
+    removeSponsors = removeSponsors,
     embedAudioMetadata = embedAudioMetadata,
+    audioBitrate = audioBitrate,
+    embedLyrics = embedLyrics,
   )
 }
 
@@ -1788,10 +1802,12 @@ private fun buildPageYtDlpOptions(
   userAgent: String,
   quality: VideoQuality,
   audioFormat: AudioFormat,
+  audioBitrate: AudioBitrate = AudioBitrate.AUTO,
   includeSubtitles: Boolean,
   timeRange: DownloadTimeRange?,
   removeSponsors: Boolean = false,
   embedAudioMetadata: Boolean = true,
+  embedLyrics: Boolean = true,
 ): DownloadRequestOptions {
   val cookie = runCatching { CookieManager.getInstance().getCookie(pageUrl) }.getOrNull()
   val cookiesMap =
@@ -1816,6 +1832,8 @@ private fun buildPageYtDlpOptions(
     timeRange = timeRange,
     removeSponsors = removeSponsors,
     embedAudioMetadata = embedAudioMetadata,
+    audioBitrate = audioBitrate,
+    embedLyrics = embedLyrics,
   )
 }
 

@@ -137,6 +137,13 @@ object DownloadQueueCodec {
     val timeRange = (map["timeRange"] as? Map<*, *>)?.let(::decodeTimeRange)
     val removeSponsors = (map["removeSponsors"] as? Boolean) ?: false
     val embedAudioMetadata = (map["embedAudioMetadata"] as? Boolean) ?: true
+    val bitrateName = map["audioBitrate"] as? String
+    val audioBitrate = AudioBitrate.entries.firstOrNull { it.name == bitrateName } ?: AudioBitrate.AUTO
+    val embedLyrics = (map["embedLyrics"] as? Boolean) ?: true
+    val musicMetadata = (map["musicMetadata"] as? Map<*, *>)?.let(::decodeMusicMetadata)
+    val musicSourceName = map["preferredMusicSource"] as? String
+    val preferredMusicSource =
+      MusicSource.entries.firstOrNull { it.name == musicSourceName } ?: MusicSource.AUTO
 
     return DownloadRequestOptions(
       url = url,
@@ -150,6 +157,27 @@ object DownloadQueueCodec {
       timeRange = timeRange,
       removeSponsors = removeSponsors,
       embedAudioMetadata = embedAudioMetadata,
+      audioBitrate = audioBitrate,
+      embedLyrics = embedLyrics,
+      musicMetadata = musicMetadata,
+      preferredMusicSource = preferredMusicSource,
+    )
+  }
+
+  private fun decodeMusicMetadata(map: Map<*, *>): MusicTrackMetadata? {
+    val title = (map["title"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val artist = map["artist"] as? String
+    val album = map["album"] as? String
+    val durationSeconds = (map["durationSeconds"] as? Number)?.toInt()?.takeIf { it >= 0 }
+    val thumbnailUrl = map["thumbnailUrl"] as? String
+    val spotifyUrl = map["spotifyUrl"] as? String
+    return MusicTrackMetadata(
+      title = title,
+      artist = artist,
+      album = album,
+      durationSeconds = durationSeconds,
+      thumbnailUrl = thumbnailUrl,
+      spotifyUrl = spotifyUrl,
     )
   }
 
@@ -231,6 +259,21 @@ object DownloadQueueCodec {
     appendNullableObjectField("timeRange", options.timeRange) { appendTimeRange(it) }
     appendBooleanField("removeSponsors", options.removeSponsors)
     appendBooleanField("embedAudioMetadata", options.embedAudioMetadata)
+    appendStringField("audioBitrate", options.audioBitrate.name)
+    appendBooleanField("embedLyrics", options.embedLyrics)
+    appendNullableObjectField("musicMetadata", options.musicMetadata) { appendMusicMetadata(it) }
+    appendStringField("preferredMusicSource", options.preferredMusicSource.name)
+    append('}')
+  }
+
+  private fun StringBuilder.appendMusicMetadata(meta: MusicTrackMetadata) {
+    append('{')
+    appendStringField("title", meta.title, first = true)
+    appendNullableStringField("artist", meta.artist)
+    appendNullableStringField("album", meta.album)
+    appendNullableNumberField("durationSeconds", meta.durationSeconds?.toLong())
+    appendNullableStringField("thumbnailUrl", meta.thumbnailUrl)
+    appendNullableStringField("spotifyUrl", meta.spotifyUrl)
     append('}')
   }
 

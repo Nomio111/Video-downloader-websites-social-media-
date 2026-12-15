@@ -113,6 +113,7 @@ import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.R
 import com.example.videodownloader.VideoDownloaderApp
 import com.example.videodownloader.data.AppReleaseInfo
+import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DownloadFolderHelper
 import com.example.videodownloader.data.DownloadedItem
@@ -175,6 +176,10 @@ fun MainScreen(
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  LaunchedEffect(Unit) {
+    viewModel.syncAudioPreferences()
   }
 
   LaunchedEffect(sharedText) {
@@ -379,9 +384,11 @@ fun MainScreen(
     onDismissClipboard = viewModel::dismissClipboardSuggestion,
     onQualitySelected = viewModel::onQualitySelected,
     onAudioFormatSelected = viewModel::onAudioFormatSelected,
+    onAudioBitrateSelected = viewModel::onAudioBitrateSelected,
     onIncludeSubtitlesChanged = viewModel::onIncludeSubtitlesChanged,
     onRemoveSponsorsChanged = viewModel::onRemoveSponsorsChanged,
     onEmbedAudioMetadataChanged = viewModel::onEmbedAudioMetadataChanged,
+    onEmbedLyricsChanged = viewModel::onEmbedLyricsChanged,
     onWifiOnlyDownloadsChanged = viewModel::onWifiOnlyDownloadsChanged,
     onCutSectionEnabledChanged = viewModel::onCutSectionEnabledChanged,
     onCutStartChanged = viewModel::onCutStartChanged,
@@ -463,6 +470,8 @@ internal fun MainScreenContent(
   onClearQueue: () -> Unit = {},
   onRemoveSponsorsChanged: (Boolean) -> Unit = {},
   onEmbedAudioMetadataChanged: (Boolean) -> Unit = {},
+  onEmbedLyricsChanged: (Boolean) -> Unit = {},
+  onAudioBitrateSelected: (AudioBitrate) -> Unit = {},
   onWifiOnlyDownloadsChanged: (Boolean) -> Unit = {},
   onCutSectionEnabledChanged: (Boolean) -> Unit = {},
   onCutStartChanged: (String) -> Unit = {},
@@ -1027,6 +1036,8 @@ internal fun MainScreenContent(
       onAutoDownloadSharedChanged = onAutoDownloadSharedChanged,
       onRemoveSponsorsChanged = onRemoveSponsorsChanged,
       onEmbedAudioMetadataChanged = onEmbedAudioMetadataChanged,
+      onEmbedLyricsChanged = onEmbedLyricsChanged,
+      onAudioBitrateSelected = onAudioBitrateSelected,
       onWifiOnlyDownloadsChanged = onWifiOnlyDownloadsChanged,
       onAutoCheckAppUpdatesChanged = onAutoCheckAppUpdatesChanged,
       onCheckAppUpdatesClicked = onCheckAppUpdatesClicked,
@@ -1690,7 +1701,7 @@ private fun DownloadedItemCard(
   }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun EngineSettingsSheet(
   state: MainUiState,
@@ -1698,6 +1709,8 @@ private fun EngineSettingsSheet(
   onAutoDownloadSharedChanged: (Boolean) -> Unit,
   onRemoveSponsorsChanged: (Boolean) -> Unit,
   onEmbedAudioMetadataChanged: (Boolean) -> Unit,
+  onEmbedLyricsChanged: (Boolean) -> Unit,
+  onAudioBitrateSelected: (AudioBitrate) -> Unit,
   onWifiOnlyDownloadsChanged: (Boolean) -> Unit,
   onAutoCheckAppUpdatesChanged: (Boolean) -> Unit,
   onCheckAppUpdatesClicked: () -> Unit,
@@ -1756,6 +1769,40 @@ private fun EngineSettingsSheet(
           checked = state.embedAudioMetadata,
           onCheckedChange = onEmbedAudioMetadataChanged,
         )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Save lyrics (.lrc & tags)", style = MaterialTheme.typography.bodyLarge)
+          Text(
+            "Automatically fetch and embed song lyrics when downloading Audio only",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.embedLyrics,
+          onCheckedChange = onEmbedLyricsChanged,
+        )
+      }
+
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Audio bitrate (MP3 / M4A / OPUS)", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          AudioBitrate.entries.forEach { bitrate ->
+            FilterChip(
+              selected = state.selectedAudioBitrate == bitrate,
+              onClick = { onAudioBitrateSelected(bitrate) },
+              label = { Text(bitrate.label) },
+            )
+          }
+        }
       }
 
       Row(

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -47,10 +48,13 @@ import com.example.videodownloader.ui.browser.rememberBrowserWebViewHolder
 import com.example.videodownloader.ui.main.MainScreen
 import com.example.videodownloader.ui.main.MainScreenViewModel
 import com.example.videodownloader.ui.main.openMediaItem
+import com.example.videodownloader.ui.music.MusicScreen
+import com.example.videodownloader.ui.music.MusicViewModel
 import kotlinx.coroutines.launch
 
 private enum class AppTab(val label: String) {
   DOWNLOADER("Downloader"),
+  MUSIC("Music"),
   BROWSER("Browser"),
 }
 
@@ -59,6 +63,7 @@ private sealed interface PendingDownloadAction {
   data object AcceptClipboard : PendingDownloadAction
   data object DownloadPlaylistSelection : PendingDownloadAction
   data class EnqueueCustom(val options: DownloadRequestOptions) : PendingDownloadAction
+  data class EnqueueCustomList(val optionsList: List<DownloadRequestOptions>) : PendingDownloadAction
 }
 
 @Composable
@@ -112,6 +117,13 @@ private fun VideoDownloaderShell(
       settingsStore = app.preferences,
     )
   }
+  val musicViewModel: MusicViewModel = viewModel {
+    MusicViewModel(
+      repository = app.repository,
+      settings = app.preferences,
+      initialEngineState = app.initState,
+    )
+  }
   val webViewHolder = rememberBrowserWebViewHolder()
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
@@ -152,11 +164,50 @@ private fun VideoDownloaderShell(
         mainViewModel.downloadSelectedPlaylistEntries()
       is PendingDownloadAction.EnqueueCustom -> {
         val wasPaused = mainState.isPaused
-        mainViewModel.enqueueCustomDownload(action.options)
+        val queued = mainViewModel.enqueueCustomDownload(action.options)
         scope.launch {
+          if (!queued) {
+            snackbarHostState.showSnackbar(
+              message =
+                mainViewModel.uiState.value.errorMessage
+                  ?: "Downloader engine is still starting, please wait a moment.",
+              duration = SnackbarDuration.Short,
+            )
+            return@launch
+          }
           val result =
             snackbarHostState.showSnackbar(
               message = if (wasPaused) "Added to queue (paused)" else "Added to download queue",
+              actionLabel = "View",
+              withDismissAction = true,
+              duration = SnackbarDuration.Short,
+            )
+          if (result == SnackbarResult.ActionPerformed) {
+            selectedTab = AppTab.DOWNLOADER
+          }
+        }
+      }
+      is PendingDownloadAction.EnqueueCustomList -> {
+        val wasPaused = mainState.isPaused
+        val queued = mainViewModel.enqueueCustomDownloads(action.optionsList)
+        scope.launch {
+          if (!queued) {
+            snackbarHostState.showSnackbar(
+              message =
+                mainViewModel.uiState.value.errorMessage
+                  ?: "Downloader engine is still starting, please wait a moment.",
+              duration = SnackbarDuration.Short,
+            )
+            return@launch
+          }
+          val result =
+            snackbarHostState.showSnackbar(
+              message =
+                if (wasPaused) {
+                  "Added ${action.optionsList.size} tracks (paused)"
+                } else {
+                  "Queued ${action.optionsList.size} tracks"
+                },
               actionLabel = "View",
               withDismissAction = true,
               duration = SnackbarDuration.Short,
@@ -234,6 +285,14 @@ private fun VideoDownloaderShell(
         label = { Text(AppTab.DOWNLOADER.label) },
       )
       NavigationBarItem(
+        selected = selectedTab == AppTab.MUSIC,
+        onClick = { selectedTab = AppTab.MUSIC },
+        icon = {
+          Icon(Icons.Default.MusicNote, contentDescription = AppTab.MUSIC.label)
+        },
+        label = { Text(AppTab.MUSIC.label) },
+      )
+      NavigationBarItem(
         selected = selectedTab == AppTab.BROWSER,
         onClick = { selectedTab = AppTab.BROWSER },
         icon = {
@@ -280,6 +339,28 @@ private fun VideoDownloaderShell(
       )
     }
 
+    AppTab.MUSIC -> {
+      val activeOrPaused = mainState.activeTask ?: mainState.pausedTask?.task
+      MusicScreen(
+        viewModel = musicViewModel,
+        snackbarHostState = snackbarHostState,
+        bottomBar = bottomBar,
+        onEnqueueDownload = { options ->
+          launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
+        },
+        onEnqueueDownloadAll = { optionsList ->
+          launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
+        },
+        isQueueDownloading = mainState.isDownloading,
+        isQueuePaused = mainState.isPaused,
+        activeTrackLabel = activeOrPaused?.options?.let { it.customTitle ?: it.url },
+        queueProgressPercent = mainState.progressPercent,
+        queueStatusMessage = mainState.statusMessage,
+        queueErrorMessage = mainState.errorMessage,
+        onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
+      )
+    }
+
     AppTab.BROWSER -> {
       Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -292,9 +373,11 @@ private fun VideoDownloaderShell(
           isTabVisible = true,
           selectedQuality = mainState.selectedQuality,
           selectedAudioFormat = mainState.selectedAudioFormat,
+          selectedAudioBitrate = mainState.selectedAudioBitrate,
           includeSubtitles = mainState.includeSubtitles,
           removeSponsors = mainState.removeSponsors,
           embedAudioMetadata = mainState.embedAudioMetadata,
+          embedLyrics = mainState.embedLyrics,
           onQualitySelected = mainViewModel::onQualitySelected,
           onAudioFormatSelected = mainViewModel::onAudioFormatSelected,
           onEnqueueDownload = { options ->

@@ -70,6 +70,9 @@ object UrlParser {
     if (path.contains("/plst/")) return true
     if (path.contains("/showcase/")) return true
     if (host.contains("soundcloud.com") && path.contains("/sets/")) return true
+    if (host == "open.spotify.com" && (path.contains("/album/") || path.contains("/playlist/"))) {
+      return true
+    }
     if ((host == "youtube.com" || host.endsWith(".youtube.com")) &&
       (path.endsWith("/videos") || path.endsWith("/playlists") || path.endsWith("/streams"))
     ) {

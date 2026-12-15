@@ -20,7 +20,8 @@ Download videos, playlists, and audio from social networks and almost any websit
 - **Built-in Browser for Any Website**: Search with DuckDuckGo or Yandex, save custom **Quick sites**, press Play on a video, and download captured streams (including nested `<iframe>` players). Includes an ad & redirect blocker, ad-clip filtering, browsing history, and one-tap cookie/cache cleanup.
 - **Playlists & Background Queue**: Load a playlist link, pick individual items, and download them in the background with live progress controls in the app and notifications.
 - **Pause, Resume & Auto-Retry**: Pause anytime and continue even after closing the app or rebooting your phone. Automatic retry picks up interrupted downloads right where they dropped, plus an optional **Wi-Fi only** toggle in Settings.
-- **Audio Tags, Subtitles & SponsorBlock**: Extract audio as **M4A** or **MP3** with embedded cover art and track tags, optionally skip YouTube sponsor segments, include **EN/RU** subtitles, or share links from other apps.
+- **Music Search & Spotify Links (Spowlo-style)**: Dedicated **Music** tab to search songs or artists without a link via **SoundCloud** (with automatic **YouTube** fallback and explicit **Auto / SoundCloud / YouTube** source selector), download Spotify tracks, albums, and public playlists, pick **M4A / MP3 / OPUS / FLAC** + bitrate (**Best**, **320**, **192**, **128 kbps**), and embed cover artwork, tags, and **LRCLIB** lyrics (`.lrc` & audio tags).
+- **Audio, Subtitles & SponsorBlock**: Extract audio cleanly, optionally skip YouTube sponsor segments, include **EN/RU** subtitles when available, or share links directly from other apps.
 - **In-App Updates & Media Library**: Built-in update checks (every 7 days or manually in Settings), custom save folder selection (or default `Movies/VideoDownloader` and `Music/VideoDownloader`), and quick **Open / Share / Delete** management for saved files.
 
 <details>

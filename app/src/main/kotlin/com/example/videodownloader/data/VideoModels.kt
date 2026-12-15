@@ -20,6 +20,28 @@ enum class VideoQuality(
 enum class AudioFormat(val label: String, val ytDlpValue: String) {
   M4A("M4A", "m4a"),
   MP3("MP3", "mp3"),
+  OPUS("OPUS", "opus"),
+  FLAC("FLAC", "flac"),
+}
+
+enum class AudioBitrate(val label: String, val ytDlpQualityArg: String) {
+  AUTO("Best", "0"),
+  K320("320 kbps", "320K"),
+  K192("192 kbps", "192K"),
+  K128("128 kbps", "128K"),
+  ;
+
+  fun ytDlpQualityArgFor(format: AudioFormat): String =
+    when {
+      format == AudioFormat.OPUS && this == K320 -> "256K"
+      else -> ytDlpQualityArg
+    }
+}
+
+enum class MusicSource(val label: String) {
+  AUTO("Auto"),
+  SOUNDCLOUD("SoundCloud"),
+  YOUTUBE("YouTube"),
 }
 
 enum class EngineUpdateChannel(val label: String) {
@@ -69,6 +91,38 @@ fun formatTimecode(totalSeconds: Long): String {
   }
 }
 
+data class MusicTrackMetadata(
+  val title: String,
+  val artist: String? = null,
+  val album: String? = null,
+  val durationSeconds: Int? = null,
+  val thumbnailUrl: String? = null,
+  val spotifyUrl: String? = null,
+)
+
+data class MusicSearchResult(
+  val id: String,
+  val title: String,
+  val artist: String? = null,
+  val album: String? = null,
+  val durationSeconds: Int? = null,
+  val thumbnailUrl: String? = null,
+  val downloadUrl: String,
+  val isSpotifySource: Boolean = false,
+  val sourceLabel: String? = null,
+)
+
+data class LyricsData(
+  val syncedLrc: String? = null,
+  val plainText: String? = null,
+)
+
+data class MusicCollectionResult(
+  val collectionTitle: String? = null,
+  val tracks: List<MusicSearchResult> = emptyList(),
+  val isSpotifyCollection: Boolean = false,
+)
+
 data class DownloadRequestOptions(
   val url: String,
   val quality: VideoQuality,
@@ -81,6 +135,10 @@ data class DownloadRequestOptions(
   val timeRange: DownloadTimeRange? = null,
   val removeSponsors: Boolean = false,
   val embedAudioMetadata: Boolean = true,
+  val audioBitrate: AudioBitrate = AudioBitrate.AUTO,
+  val embedLyrics: Boolean = true,
+  val musicMetadata: MusicTrackMetadata? = null,
+  val preferredMusicSource: MusicSource = MusicSource.AUTO,
 )
 
 data class QueuedDownloadTask(
@@ -195,6 +253,13 @@ interface VideoRepository {
 
   fun cancelPreviewFetch() = Unit
 
+  suspend fun searchMusic(
+    queryOrUrl: String,
+    source: MusicSource = MusicSource.AUTO,
+  ): MusicCollectionResult = MusicCollectionResult()
+
+  fun cancelMusicSearch() = Unit
+
   suspend fun pruneOrphanedPartialJobs(retainedProcessIds: Set<String>) = Unit
 }
 
@@ -211,15 +276,23 @@ fun formatDownloadError(rawMessage: String?, sourceUrl: String? = null): String 
       text.contains("[youtube", ignoreCase = true)
 
   if (
+    text.contains("DRM protected", ignoreCase = true) ||
+      text.contains("drm-protected", ignoreCase = true)
+  ) {
+    return "This track is DRM-protected (for example SoundCloud Go+) and cannot be downloaded directly.\n\n" +
+      "Try another search result for the same song, or switch the Music source to Auto or YouTube."
+  }
+
+  if (
     text.contains("HTTP Error 403", ignoreCase = true) ||
       text.contains("403: Forbidden", ignoreCase = true)
   ) {
     return if (isYoutubeSource) {
       "YouTube rejected the request (403 Forbidden).\n\n" +
         "What you can try:\n" +
-        "1. Update yt-dlp (try the Nightly channel in Settings) and clear cache.\n" +
+        "1. Update yt-dlp (tap Refresh or Nightly in Settings) and clear cache.\n" +
         "2. Switch or disable your VPN (many VPN IPs are blocked).\n" +
-        "3. Try 720p or 360p quality."
+        "3. For songs, search via SoundCloud or Auto in the Music tab."
     } else {
       "The website rejected direct access (403 Forbidden).\n\n" +
         "What you can try:\n" +
@@ -269,6 +342,24 @@ fun formatDownloadError(rawMessage: String?, sourceUrl: String? = null): String 
 internal fun isYouTubeUrl(url: String?): Boolean {
   val host = runCatching { URI(url ?: return false).host?.lowercase() }.getOrNull() ?: return false
   return host == "youtu.be" || host.endsWith(".youtu.be") || host == "youtube.com" || host.endsWith(".youtube.com")
+}
+
+internal fun isYouTubeTarget(url: String?): Boolean {
+  val trimmed = url?.trim().orEmpty()
+  if (trimmed.isEmpty()) return false
+  return isYouTubeUrl(trimmed) ||
+    trimmed.startsWith("ytsearch", ignoreCase = true) ||
+    trimmed.startsWith("ytmsearch", ignoreCase = true)
+}
+
+internal fun isSoundCloudUrl(url: String?): Boolean {
+  val trimmed = url?.trim().orEmpty()
+  if (trimmed.startsWith("scsearch", ignoreCase = true)) return true
+  val host = runCatching { URI(trimmed).host?.lowercase() }.getOrNull() ?: return false
+  return host == "soundcloud.com" ||
+    host.endsWith(".soundcloud.com") ||
+    host == "api.soundcloud.com" ||
+    host == "on.soundcloud.com"
 }
 
 /** Formats a byte count in human-readable KB or MB units. */

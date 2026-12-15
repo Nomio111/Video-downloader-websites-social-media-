@@ -157,6 +157,7 @@ object PlaylistJsonParser {
   internal sealed interface JsonValue {
     data class Obj(val fields: Map<String, JsonValue>) : JsonValue {
       fun string(key: String): String? = (fields[key] as? Str)?.value
+      fun obj(key: String): Obj? = fields[key] as? Obj
       fun int(key: String): Int? = (fields[key] as? Num)?.value?.toInt()
       fun long(key: String): Long? = (fields[key] as? Num)?.value?.toLong()
       fun double(key: String): Double? = (fields[key] as? Num)?.value

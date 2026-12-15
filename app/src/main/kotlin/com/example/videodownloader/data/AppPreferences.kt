@@ -51,6 +51,15 @@ interface SettingsStore {
   fun getDownloadFolderUri(): String? = null
   fun getDownloadFolderLabel(): String? = null
   fun setDownloadFolder(treeUri: String?, displayLabel: String?) = Unit
+
+  fun getAudioBitrate(): AudioBitrate = AudioBitrate.AUTO
+  fun setAudioBitrate(bitrate: AudioBitrate) = Unit
+
+  fun isEmbedLyricsEnabled(): Boolean = true
+  fun setEmbedLyricsEnabled(enabled: Boolean) = Unit
+
+  fun getMusicSource(): MusicSource = MusicSource.AUTO
+  fun setMusicSource(source: MusicSource) = Unit
 }
 
 /** Encodes/decodes custom quick sites as tab-separated lines for SharedPreferences storage. */
@@ -258,6 +267,30 @@ class AppPreferences(context: Context) : SettingsStore {
     }
   }
 
+  override fun getAudioBitrate(): AudioBitrate {
+    val raw = prefs.getString(KEY_AUDIO_BITRATE, AudioBitrate.AUTO.name)
+    return AudioBitrate.entries.firstOrNull { it.name == raw } ?: AudioBitrate.AUTO
+  }
+
+  override fun setAudioBitrate(bitrate: AudioBitrate) {
+    prefs.edit().putString(KEY_AUDIO_BITRATE, bitrate.name).apply()
+  }
+
+  override fun isEmbedLyricsEnabled(): Boolean = prefs.getBoolean(KEY_EMBED_LYRICS, true)
+
+  override fun setEmbedLyricsEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_EMBED_LYRICS, enabled).apply()
+  }
+
+  override fun getMusicSource(): MusicSource {
+    val raw = prefs.getString(KEY_MUSIC_SOURCE, MusicSource.AUTO.name)
+    return MusicSource.entries.firstOrNull { it.name == raw } ?: MusicSource.AUTO
+  }
+
+  override fun setMusicSource(source: MusicSource) {
+    prefs.edit().putString(KEY_MUSIC_SOURCE, source.name).apply()
+  }
+
   private companion object {
     const val KEY_SELECTED_QUALITY = "selected_quality"
     const val KEY_AUDIO_FORMAT = "audio_format"
@@ -276,5 +309,8 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
     const val KEY_DOWNLOAD_FOLDER_URI = "download_folder_uri"
     const val KEY_DOWNLOAD_FOLDER_LABEL = "download_folder_label"
+    const val KEY_AUDIO_BITRATE = "audio_bitrate"
+    const val KEY_EMBED_LYRICS = "embed_lyrics"
+    const val KEY_MUSIC_SOURCE = "music_source"
   }
 }

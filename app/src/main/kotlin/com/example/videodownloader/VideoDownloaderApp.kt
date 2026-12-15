@@ -108,7 +108,9 @@ class VideoDownloaderApp : Application() {
   private suspend fun autoCheckEngineUpdatesIfDue() {
     val now = System.currentTimeMillis()
     val lastCheck = preferences.getLastAutoUpdateCheckMs()
-    if (now - lastCheck < AUTO_UPDATE_INTERVAL_MS) return
+    val currentVersion = repository.getEngineVersion().orEmpty().trim()
+    val needsImmediateRefresh = currentVersion.isEmpty() || currentVersion.startsWith("2025.")
+    if (!needsImmediateRefresh && now - lastCheck < AUTO_UPDATE_INTERVAL_MS) return
 
     preferences.setLastAutoUpdateCheckMs(now)
     runCatching { repository.updateEngine(preferences.getUpdateChannel()) }
@@ -127,6 +129,6 @@ class VideoDownloaderApp : Application() {
     }.getOrNull() ?: "1.0"
 
   private companion object {
-    const val AUTO_UPDATE_INTERVAL_MS = 3L * 24L * 60L * 60L * 1000L
+    const val AUTO_UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
   }
 }

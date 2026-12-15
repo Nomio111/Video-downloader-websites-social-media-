@@ -61,6 +61,9 @@ class UrlParserTest {
     assertTrue(UrlParser.isPurePlaylistUrl("https://www.youtube.com/playlist?list=PLabc123"))
     assertTrue(UrlParser.isPurePlaylistUrl("https://rutube.ru/plst/4567"))
     assertTrue(UrlParser.isPurePlaylistUrl("https://soundcloud.com/artist/sets/album"))
+    assertTrue(UrlParser.isPurePlaylistUrl("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"))
+    assertTrue(UrlParser.isPurePlaylistUrl("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"))
+    assertFalse(UrlParser.isPurePlaylistUrl("https://open.spotify.com/track/3n3Ppam7vgaVa1iaRUc9Lp"))
     assertFalse(UrlParser.isPurePlaylistUrl("https://www.youtube.com/watch?v=abc&list=PLabc123"))
 
     assertTrue(UrlParser.hasPlaylistHint("https://www.youtube.com/watch?v=abc&list=PLabc123"))

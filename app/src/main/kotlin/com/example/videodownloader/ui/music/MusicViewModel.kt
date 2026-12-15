@@ -1,0 +1,222 @@
+package com.example.videodownloader.ui.music
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.videodownloader.EngineInitState
+import com.example.videodownloader.data.AudioBitrate
+import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.DownloadRequestOptions
+import com.example.videodownloader.data.MusicSearchResult
+import com.example.videodownloader.data.MusicSource
+import com.example.videodownloader.data.MusicTrackMetadata
+import com.example.videodownloader.data.SettingsStore
+import com.example.videodownloader.data.SpotifyLinkParser
+import com.example.videodownloader.data.VideoQuality
+import com.example.videodownloader.data.VideoRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class MusicUiState(
+  val queryInput: String = "",
+  val isSearching: Boolean = false,
+  val errorMessage: String? = null,
+  val collectionTitle: String? = null,
+  val isSpotifyCollection: Boolean = false,
+  val tracks: List<MusicSearchResult> = emptyList(),
+  val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
+  val selectedBitrate: AudioBitrate = AudioBitrate.AUTO,
+  val embedLyrics: Boolean = true,
+  val embedAudioMetadata: Boolean = true,
+  val removeSponsors: Boolean = false,
+  val selectedSource: MusicSource = MusicSource.AUTO,
+  val engineReady: Boolean = true,
+)
+
+/** Manages Spowlo-style song search, Spotify link lookup, and audio download option building. */
+class MusicViewModel(
+  private val repository: VideoRepository,
+  private val settings: SettingsStore,
+  private val initialEngineState: StateFlow<EngineInitState>,
+) : ViewModel() {
+
+  private val _uiState =
+    MutableStateFlow(
+      MusicUiState(
+        selectedAudioFormat = settings.getAudioFormat(),
+        selectedBitrate = settings.getAudioBitrate(),
+        embedLyrics = settings.isEmbedLyricsEnabled(),
+        embedAudioMetadata = settings.getEmbedAudioMetadata(),
+        removeSponsors = settings.getRemoveSponsors(),
+        selectedSource = settings.getMusicSource(),
+        engineReady = initialEngineState.value is EngineInitState.Ready,
+      ),
+    )
+  val uiState: StateFlow<MusicUiState> = _uiState.asStateFlow()
+
+  private var searchJob: Job? = null
+
+  init {
+    viewModelScope.launch {
+      initialEngineState.collect { initState ->
+        _uiState.update { it.copy(engineReady = initState is EngineInitState.Ready) }
+      }
+    }
+  }
+
+  fun syncPreferences() {
+    _uiState.update {
+      it.copy(
+        selectedAudioFormat = settings.getAudioFormat(),
+        selectedBitrate = settings.getAudioBitrate(),
+        embedLyrics = settings.isEmbedLyricsEnabled(),
+        embedAudioMetadata = settings.getEmbedAudioMetadata(),
+        removeSponsors = settings.getRemoveSponsors(),
+        selectedSource = settings.getMusicSource(),
+      )
+    }
+  }
+
+  fun onQueryChanged(query: String) {
+    _uiState.update { it.copy(queryInput = query, errorMessage = null) }
+  }
+
+  fun onAudioFormatSelected(format: AudioFormat) {
+    settings.setAudioFormat(format)
+    _uiState.update { it.copy(selectedAudioFormat = format) }
+  }
+
+  fun onAudioBitrateSelected(bitrate: AudioBitrate) {
+    settings.setAudioBitrate(bitrate)
+    _uiState.update { it.copy(selectedBitrate = bitrate) }
+  }
+
+  fun onEmbedLyricsChanged(enabled: Boolean) {
+    settings.setEmbedLyricsEnabled(enabled)
+    _uiState.update { it.copy(embedLyrics = enabled) }
+  }
+
+  fun onMusicSourceSelected(source: MusicSource) {
+    settings.setMusicSource(source)
+    _uiState.update { it.copy(selectedSource = source) }
+  }
+
+  fun search(queryOverride: String? = null) {
+    val query = (queryOverride ?: _uiState.value.queryInput).trim()
+    if (query.isEmpty()) {
+      _uiState.update {
+        it.copy(errorMessage = "Enter a song/artist name or paste a Spotify link.")
+      }
+      return
+    }
+    if (queryOverride != null) {
+      _uiState.update { it.copy(queryInput = query) }
+    }
+
+    val isSpotify = SpotifyLinkParser.isSpotifyUrl(query)
+    if (!isSpotify && initialEngineState.value !is EngineInitState.Ready) {
+      _uiState.update {
+        it.copy(errorMessage = "Downloader engine is still starting, please wait a moment.")
+      }
+      return
+    }
+
+    searchJob?.cancel()
+    repository.cancelMusicSearch()
+    searchJob =
+      viewModelScope.launch {
+        _uiState.update {
+          it.copy(
+            isSearching = true,
+            errorMessage = null,
+            collectionTitle = null,
+            isSpotifyCollection = false,
+          )
+        }
+        try {
+          val source = _uiState.value.selectedSource
+          val result = repository.searchMusic(query, source)
+          if (result.tracks.isEmpty()) {
+            _uiState.update {
+              it.copy(
+                isSearching = false,
+                tracks = emptyList(),
+                errorMessage = "No matching tracks found for \"$query\".",
+              )
+            }
+          } else {
+            _uiState.update {
+              it.copy(
+                isSearching = false,
+                collectionTitle = result.collectionTitle,
+                isSpotifyCollection = result.isSpotifyCollection,
+                tracks = result.tracks,
+                errorMessage = null,
+              )
+            }
+          }
+        } catch (_: CancellationException) {
+          _uiState.update { it.copy(isSearching = false) }
+        } catch (e: Exception) {
+          _uiState.update {
+            it.copy(
+              isSearching = false,
+              errorMessage = e.message?.takeIf { m -> m.isNotBlank() } ?: "Music search failed",
+            )
+          }
+        }
+      }
+  }
+
+  fun cancelSearch() {
+    repository.cancelMusicSearch()
+    searchJob?.cancel()
+    searchJob = null
+    _uiState.update { it.copy(isSearching = false) }
+  }
+
+  fun clearResults() {
+    cancelSearch()
+    _uiState.update {
+      it.copy(
+        queryInput = "",
+        tracks = emptyList(),
+        collectionTitle = null,
+        isSpotifyCollection = false,
+        errorMessage = null,
+      )
+    }
+  }
+
+  fun buildDownloadOptions(track: MusicSearchResult): DownloadRequestOptions {
+    val state = _uiState.value
+    val displayTitle = listOfNotNull(track.artist, track.title).joinToString(" - ").ifEmpty { track.title }
+    return DownloadRequestOptions(
+      url = track.downloadUrl,
+      quality = VideoQuality.AUDIO,
+      audioFormat = state.selectedAudioFormat,
+      includeSubtitles = false,
+      customTitle = displayTitle,
+      removeSponsors = state.removeSponsors,
+      embedAudioMetadata = state.embedAudioMetadata,
+      audioBitrate = state.selectedBitrate,
+      embedLyrics = state.embedLyrics,
+      musicMetadata =
+        MusicTrackMetadata(
+          title = track.title,
+          artist = track.artist,
+          album = track.album,
+          durationSeconds = track.durationSeconds,
+          thumbnailUrl = track.thumbnailUrl,
+        ),
+      preferredMusicSource = state.selectedSource,
+    )
+  }
+
+  fun buildAllDownloadOptions(): List<DownloadRequestOptions> =
+    _uiState.value.tracks.map(::buildDownloadOptions)
+}

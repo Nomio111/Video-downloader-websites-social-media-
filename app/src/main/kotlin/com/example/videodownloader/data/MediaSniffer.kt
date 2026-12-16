@@ -6,6 +6,7 @@ enum class DetectedMediaType(val badge: String) {
   HLS("HLS"),
   DASH("DASH"),
   VIDEO("VIDEO"),
+  DOCUMENT("DOC"),
 }
 
 data class DetectedMedia(
@@ -41,6 +42,7 @@ object MediaSniffer {
   private val videoExtensions = setOf("mp4", "m4v", "webm", "mov", "mkv", "flv", "3gp")
   private val hlsExtensions = setOf("m3u8", "m3u")
   private val dashExtensions = setOf("mpd")
+  private val documentExtensions = setOf("pdf", "epub", "fb2", "cbz")
 
   private val ignoredExtensions =
     setOf(
@@ -129,6 +131,7 @@ object MediaSniffer {
         ext in hlsExtensions -> DetectedMediaType.HLS
         ext in dashExtensions -> DetectedMediaType.DASH
         ext in videoExtensions -> DetectedMediaType.VIDEO
+        ext in documentExtensions -> DetectedMediaType.DOCUMENT
         else -> inferTypeFromQuery(query)
       } ?: return null
 
@@ -162,6 +165,7 @@ object MediaSniffer {
     isAutoLoopMuted: Boolean = false,
     hasAdHint: Boolean = false,
     userAgent: String? = null,
+    linkTitle: String? = null,
     nowMs: Long = System.currentTimeMillis(),
   ): DetectedMedia? {
     val uri = parseHttpUri(url) ?: return null
@@ -184,7 +188,16 @@ object MediaSniffer {
       when {
         normalizedMime.contains("mpegurl") || ext in hlsExtensions -> DetectedMediaType.HLS
         normalizedMime.contains("dash+xml") || ext in dashExtensions -> DetectedMediaType.DASH
+        ext in documentExtensions || isDocumentMime(normalizedMime) -> DetectedMediaType.DOCUMENT
         else -> DetectedMediaType.VIDEO
+      }
+
+    val cleanLinkTitle = linkTitle?.trim()?.takeIf { it.isNotEmpty() }
+    val resolvedTitle =
+      if (type == DetectedMediaType.DOCUMENT) {
+        cleanLinkTitle ?: pageTitle?.trim()?.takeIf { it.isNotEmpty() }
+      } else {
+        pageTitle?.trim()?.takeIf { it.isNotEmpty() } ?: cleanLinkTitle
       }
 
     return DetectedMedia(
@@ -192,7 +205,7 @@ object MediaSniffer {
       type = type,
       fileName = deriveDisplayName(path, type, ext),
       host = host,
-      title = pageTitle?.trim()?.takeIf { it.isNotEmpty() },
+      title = resolvedTitle,
       pageUrl = pageUrl,
       referer = pageUrl,
       origin = pageUrl?.let(::extractOrigin),
@@ -202,9 +215,87 @@ object MediaSniffer {
       durationSeconds = durationSeconds?.takeIf { it > 0 },
       isDomAutoLoopMuted = isAutoLoopMuted,
       hasDomAdHint = hasAdHint,
-      extensionHint = ext ?: defaultExtensionFor(type),
+      extensionHint = ext ?: defaultExtensionFor(type, normalizedMime),
       detectedAtMs = nowMs,
     )
+  }
+
+  fun fromDownloadTrigger(
+    url: String,
+    mimeType: String?,
+    contentDisposition: String?,
+    contentLengthBytes: Long,
+    pageUrl: String?,
+    pageTitle: String?,
+    userAgent: String?,
+    nowMs: Long = System.currentTimeMillis(),
+  ): DetectedMedia? {
+    val uri = parseHttpUri(url) ?: return null
+    val host = uri.host?.lowercase()?.removePrefix("www.") ?: return null
+    if (isIgnoredHost(host)) return null
+
+    val dispositionName = parseContentDispositionFileName(contentDisposition)
+    val path = uri.path.orEmpty()
+    val pathExt = extractExtension(path)
+    val dispExt = dispositionName?.let { extractExtension(it) }
+    val normalizedMime = mimeType?.trim()?.lowercase().orEmpty()
+    val effectiveExt = dispExt ?: pathExt ?: extensionFromMime(normalizedMime)
+
+    val type =
+      when {
+        effectiveExt in documentExtensions || isDocumentMime(normalizedMime) ->
+          DetectedMediaType.DOCUMENT
+        effectiveExt in videoExtensions || normalizedMime.startsWith("video/") ->
+          DetectedMediaType.VIDEO
+        effectiveExt in hlsExtensions || normalizedMime.contains("mpegurl") ->
+          DetectedMediaType.HLS
+        effectiveExt in dashExtensions || normalizedMime.contains("dash+xml") ->
+          DetectedMediaType.DASH
+        else -> return null
+      }
+
+    val resolvedFileName =
+      dispositionName?.takeIf { it.isNotBlank() } ?: deriveDisplayName(path, type, effectiveExt)
+    val resolvedTitle =
+      dispositionName?.substringBeforeLast('.')?.trim()?.takeIf { it.isNotEmpty() }
+        ?: pageTitle?.trim()?.takeIf { it.isNotEmpty() }
+
+    return DetectedMedia(
+      url = url,
+      type = type,
+      fileName = resolvedFileName,
+      host = host,
+      title = resolvedTitle,
+      pageUrl = pageUrl,
+      referer = pageUrl,
+      origin = pageUrl?.let(::extractOrigin),
+      userAgent = userAgent?.takeIf { it.isNotBlank() },
+      fileSizeBytes = contentLengthBytes.takeIf { it > 0L },
+      extensionHint = effectiveExt ?: defaultExtensionFor(type, normalizedMime),
+      detectedAtMs = nowMs,
+    )
+  }
+
+  fun parseContentDispositionFileName(contentDisposition: String?): String? {
+    val raw = contentDisposition?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    val utf8Match =
+      Regex("""filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\r\n]+)""")
+        .find(raw)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.trim()
+        ?.trim('"')
+    if (!utf8Match.isNullOrBlank()) {
+      return runCatching { java.net.URLDecoder.decode(utf8Match, "UTF-8") }.getOrDefault(utf8Match)
+    }
+    val plainMatch =
+      Regex("""filename\s*=\s*"?([^";\r\n]+)"?""", RegexOption.IGNORE_CASE)
+        .find(raw)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.trim()
+    return plainMatch?.takeIf { it.isNotEmpty() }
   }
 
   fun mergeCandidate(
@@ -250,8 +341,9 @@ object MediaSniffer {
     items.sortedWith(
       compareByDescending<DetectedMedia> {
         when (it.type) {
-          DetectedMediaType.HLS -> 2
-          DetectedMediaType.DASH -> 2
+          DetectedMediaType.HLS -> 3
+          DetectedMediaType.DASH -> 3
+          DetectedMediaType.DOCUMENT -> 2
           DetectedMediaType.VIDEO -> 1
         }
       }
@@ -307,6 +399,11 @@ object MediaSniffer {
         value.contains("video%2f") ||
           value.contains("video/") ||
           value in videoExtensions -> return DetectedMediaType.VIDEO
+        value in documentExtensions ||
+          value.contains("pdf") ||
+          value.contains("epub") ||
+          value.contains("fb2") ||
+          value.contains("cbz") -> return DetectedMediaType.DOCUMENT
       }
     }
     return null
@@ -321,14 +418,32 @@ object MediaSniffer {
       DetectedMediaType.HLS -> "stream.m3u8"
       DetectedMediaType.DASH -> "stream.mpd"
       DetectedMediaType.VIDEO -> "video.${ext ?: "mp4"}"
+      DetectedMediaType.DOCUMENT -> "document.${ext ?: "pdf"}"
     }
   }
 
-  private fun defaultExtensionFor(type: DetectedMediaType): String =
+  private fun defaultExtensionFor(type: DetectedMediaType, mimeType: String = ""): String =
     when (type) {
       DetectedMediaType.HLS -> "m3u8"
       DetectedMediaType.DASH -> "mpd"
       DetectedMediaType.VIDEO -> "mp4"
+      DetectedMediaType.DOCUMENT -> extensionFromMime(mimeType) ?: "pdf"
+    }
+
+  private fun isDocumentMime(mime: String): Boolean =
+    mime.contains("application/pdf") ||
+      mime.contains("epub") ||
+      mime.contains("fictionbook") ||
+      mime.contains("comicbook") ||
+      mime.contains("application/x-cbz")
+
+  private fun extensionFromMime(mime: String): String? =
+    when {
+      mime.contains("epub") -> "epub"
+      mime.contains("pdf") -> "pdf"
+      mime.contains("fictionbook") -> "fb2"
+      mime.contains("comicbook") || mime.contains("cbz") -> "cbz"
+      else -> null
     }
 
   private fun extractOrigin(url: String): String? =

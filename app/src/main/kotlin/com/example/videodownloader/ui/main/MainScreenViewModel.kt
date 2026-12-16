@@ -74,6 +74,7 @@ data class MainUiState(
   val isUpdatingEngine: Boolean = false,
   val isClearingCache: Boolean = false,
   val hasCookies: Boolean = false,
+  val useBrowserCookies: Boolean = true,
   val isLoadingPlaylist: Boolean = false,
   val playlistPreview: PlaylistInfo? = null,
   val selectedPlaylistEntryUrls: Set<String> = emptySet(),
@@ -116,6 +117,7 @@ private data class LocalScreenState(
   val isUpdatingEngine: Boolean = false,
   val isClearingCache: Boolean = false,
   val hasCookies: Boolean = false,
+  val useBrowserCookies: Boolean = true,
   val isLoadingPlaylist: Boolean = false,
   val playlistPreview: PlaylistInfo? = null,
   val selectedPlaylistEntryUrls: Set<String> = emptySet(),
@@ -163,6 +165,7 @@ class MainScreenViewModel(
         updateChannel = settings.getUpdateChannel(),
         engineVersion = repository.getEngineVersion(),
         hasCookies = repository.hasCookies(),
+        useBrowserCookies = settings.isUseBrowserCookiesEnabled(),
         autoCheckAppUpdates = settings.isAutoCheckAppUpdatesEnabled(),
       ),
     )
@@ -253,6 +256,7 @@ class MainScreenViewModel(
       isUpdatingEngine = local.isUpdatingEngine,
       isClearingCache = local.isClearingCache,
       hasCookies = local.hasCookies,
+      useBrowserCookies = local.useBrowserCookies,
       isLoadingPlaylist = local.isLoadingPlaylist,
       playlistPreview = local.playlistPreview,
       selectedPlaylistEntryUrls = local.selectedPlaylistEntryUrls,
@@ -275,15 +279,60 @@ class MainScreenViewModel(
 
   fun refreshSavedItems() {
     viewModelScope.launch {
-      val items = runCatching { repository.loadSavedItems() }.getOrDefault(emptyList())
+      val hiddenIds = settings.getHiddenHistoryItemIds()
+      val items =
+        runCatching { repository.loadSavedItems() }
+          .getOrDefault(emptyList())
+          .filterNot { item -> isHiddenFromHistory(item, hiddenIds) }
       localState.update { it.copy(downloadedItems = items) }
     }
+  }
+
+  fun removeFromHistory(item: DownloadedItem) {
+    val updatedHidden = LinkedHashSet(settings.getHiddenHistoryItemIds()).apply {
+      addAll(historyKeysFor(item))
+    }
+    settings.setHiddenHistoryItemIds(updatedHidden)
+    localState.update { state ->
+      state.copy(
+        downloadedItems = state.downloadedItems.filterNot { it.id == item.id || it.contentUri == item.contentUri },
+      )
+    }
+    if (queueManager.state.value.completedBannerItem?.id == item.id) {
+      queueManager.dismissCompletedBanner()
+    }
+  }
+
+  fun clearDownloadHistory() {
+    val current = localState.value.downloadedItems
+    if (current.isEmpty()) return
+    val updatedHidden = LinkedHashSet(settings.getHiddenHistoryItemIds()).apply {
+      current.forEach { addAll(historyKeysFor(it)) }
+    }
+    settings.setHiddenHistoryItemIds(updatedHidden)
+    localState.update { it.copy(downloadedItems = emptyList()) }
+    queueManager.dismissCompletedBanner()
+  }
+
+  fun restoreToHistory(items: List<DownloadedItem>) {
+    if (items.isEmpty()) return
+    val keysToRestore = items.flatMap(::historyKeysFor).toSet()
+    val updatedHidden = LinkedHashSet(settings.getHiddenHistoryItemIds()).apply {
+      removeAll(keysToRestore)
+    }
+    settings.setHiddenHistoryItemIds(updatedHidden)
+    refreshSavedItems()
   }
 
   fun deleteSavedItem(item: DownloadedItem) {
     viewModelScope.launch {
       val deleted = runCatching { repository.deleteSavedItem(item) }.getOrDefault(false)
       if (deleted) {
+        val currentHidden = settings.getHiddenHistoryItemIds()
+        val keys = historyKeysFor(item)
+        if (keys.any { it in currentHidden }) {
+          settings.setHiddenHistoryItemIds(currentHidden - keys)
+        }
         if (queueManager.state.value.completedBannerItem?.id == item.id) {
           queueManager.dismissCompletedBanner()
         }
@@ -293,6 +342,15 @@ class MainScreenViewModel(
       }
     }
   }
+
+  private fun isHiddenFromHistory(item: DownloadedItem, hiddenIds: Set<String>): Boolean =
+    item.id in hiddenIds || (item.contentUri.isNotBlank() && item.contentUri in hiddenIds)
+
+  private fun historyKeysFor(item: DownloadedItem): Set<String> =
+    setOfNotNull(
+      item.id.trim().takeIf { it.isNotEmpty() },
+      item.contentUri.trim().takeIf { it.isNotEmpty() },
+    )
 
   fun onUrlChanged(
     newValue: String,
@@ -462,8 +520,10 @@ class MainScreenViewModel(
   fun syncAudioPreferences() {
     localState.update {
       it.copy(
+        selectedQuality = settings.getSelectedQuality(),
         selectedAudioFormat = settings.getAudioFormat(),
         selectedAudioBitrate = settings.getAudioBitrate(),
+        includeSubtitles = settings.getIncludeSubtitles(),
         embedLyrics = settings.isEmbedLyricsEnabled(),
       )
     }
@@ -530,6 +590,11 @@ class MainScreenViewModel(
   fun onAutoDownloadSharedChanged(enabled: Boolean) {
     settings.setAutoDownloadShared(enabled)
     localState.update { it.copy(autoDownloadShared = enabled) }
+  }
+
+  fun onUseBrowserCookiesChanged(enabled: Boolean) {
+    settings.setUseBrowserCookiesEnabled(enabled)
+    localState.update { it.copy(useBrowserCookies = enabled) }
   }
 
   fun onUpdateChannelSelected(channel: EngineUpdateChannel) {

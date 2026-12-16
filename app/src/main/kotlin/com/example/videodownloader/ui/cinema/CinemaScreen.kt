@@ -1,0 +1,801 @@
+package com.example.videodownloader.ui.cinema
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.videodownloader.data.CinemaCategory
+import com.example.videodownloader.data.CinemaMetadataClient
+import com.example.videodownloader.data.CinemaSearchResult
+import com.example.videodownloader.data.CinemaSeriesHelper
+import com.example.videodownloader.data.CinemaSource
+import com.example.videodownloader.data.DownloadRequestOptions
+import com.example.videodownloader.data.MediaBookmarkCodec
+import com.example.videodownloader.data.VideoQuality
+import com.example.videodownloader.data.formatTimecode
+import com.example.videodownloader.ui.common.BookmarksSectionCard
+import com.example.videodownloader.ui.common.QueueStatusSummaryCard
+import com.example.videodownloader.ui.common.loadRemoteImageBitmap
+import com.example.videodownloader.ui.common.readClipboardTextOrNull
+
+private val cinemaVideoQualities = VideoQuality.entries.filterNot { it.isAudioOnly }
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun CinemaScreen(
+  viewModel: CinemaViewModel,
+  snackbarHostState: SnackbarHostState,
+  bottomBar: @Composable () -> Unit,
+  onEnqueueDownload: (DownloadRequestOptions) -> Unit,
+  onEnqueueDownloadAll: (List<DownloadRequestOptions>) -> Unit = {},
+  onOpenInBrowser: (String) -> Unit,
+  isQueueDownloading: Boolean = false,
+  isQueuePaused: Boolean = false,
+  activeTrackLabel: String? = null,
+  queueProgressPercent: Float = 0f,
+  queueStatusMessage: String? = null,
+  queueErrorMessage: String? = null,
+  onOpenDownloaderTab: () -> Unit = {},
+  modifier: Modifier = Modifier,
+) {
+  val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  val focusManager = LocalFocusManager.current
+  var bookmarksExpanded by remember { mutableStateOf(false) }
+
+  val bookmarkedIds = remember(state.bookmarks) { state.bookmarks.mapTo(HashSet()) { it.id } }
+  val totalBookmarkUpdates = remember(state.bookmarks) { state.bookmarks.sumOf { it.newUpdatesCount } }
+
+  LaunchedEffect(Unit) {
+    viewModel.syncPreferences()
+  }
+
+  Scaffold(
+    modifier = modifier.fillMaxSize(),
+    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+    bottomBar = bottomBar,
+    topBar = {
+      TopAppBar(
+        title = {
+          Text(
+            text = "Movies & Anime",
+            modifier = Modifier.padding(start = 8.dp),
+          )
+        },
+        actions = {
+          IconButton(onClick = { bookmarksExpanded = !bookmarksExpanded }) {
+            BadgedBox(
+              badge = {
+                val badgeNum = if (totalBookmarkUpdates > 0) totalBookmarkUpdates else state.bookmarks.size
+                if (badgeNum > 0) {
+                  Badge { Text(badgeNum.toString()) }
+                }
+              },
+            ) {
+              Icon(Icons.Default.Bookmarks, contentDescription = "Watch later bookmarks")
+            }
+          }
+        },
+        colors =
+          TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+          ),
+      )
+    },
+  ) { innerPadding ->
+    LazyColumn(
+      modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      item { Spacer(modifier = Modifier.height(4.dp)) }
+
+      item {
+        OutlinedTextField(
+          value = state.queryInput,
+          onValueChange = viewModel::onQueryChanged,
+          modifier = Modifier.fillMaxWidth(),
+          label = { Text("Movie, series, or anime title") },
+          placeholder = { Text("e.g. Брат, Наруто 1 серия, Attack on Titan") },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+          keyboardActions =
+            KeyboardActions(
+              onSearch = {
+                focusManager.clearFocus()
+                viewModel.search()
+              },
+            ),
+          trailingIcon = {
+            Row {
+              if (state.queryInput.isNotEmpty()) {
+                IconButton(onClick = { viewModel.clearResults() }) {
+                  Icon(Icons.Default.Clear, contentDescription = "Clear")
+                }
+              }
+              IconButton(
+                onClick = {
+                  val clip = readClipboardTextOrNull(context)
+                  if (!clip.isNullOrBlank()) {
+                    focusManager.clearFocus()
+                    viewModel.search(clip)
+                  }
+                },
+              ) {
+                Icon(Icons.Default.ContentPaste, contentDescription = "Paste")
+              }
+            }
+          },
+        )
+      }
+
+      item {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          CinemaCategory.entries.forEach { category ->
+            FilterChip(
+              selected = state.selectedCategory == category,
+              onClick = { viewModel.onCategorySelected(category) },
+              label = { Text(category.label) },
+            )
+          }
+          FilterChip(
+            selected = state.fullLengthOnly,
+            onClick = { viewModel.onFullLengthOnlyChanged(!state.fullLengthOnly) },
+            leadingIcon = {
+              Icon(
+                Icons.Default.Timer,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+            },
+            label = { Text("10+ min") },
+          )
+        }
+      }
+
+      item {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          cinemaVideoQualities.forEach { quality ->
+            FilterChip(
+              selected = state.selectedQuality == quality,
+              onClick = { viewModel.onQualitySelected(quality) },
+              label = { Text(quality.label) },
+            )
+          }
+          FilterChip(
+            selected = state.includeSubtitles,
+            onClick = { viewModel.onIncludeSubtitlesChanged(!state.includeSubtitles) },
+            leadingIcon = {
+              Icon(
+                Icons.Default.Subtitles,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+            },
+            label = { Text("Subtitles") },
+          )
+        }
+      }
+
+      item {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          CinemaSource.entries.forEach { source ->
+            FilterChip(
+              selected = state.selectedSource == source,
+              onClick = { viewModel.onSourceSelected(source) },
+              label = { Text("Source: ${source.label}") },
+            )
+          }
+        }
+      }
+
+      item {
+        Button(
+          onClick = {
+            focusManager.clearFocus()
+            if (state.isSearching) {
+              viewModel.cancelSearch()
+            } else {
+              viewModel.search()
+            }
+          },
+          enabled = state.queryInput.isNotBlank() || state.isSearching,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          if (state.isSearching) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(18.dp),
+              strokeWidth = 2.dp,
+              color = MaterialTheme.colorScheme.onPrimary,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Searching... (Tap to stop)")
+          } else {
+            Icon(Icons.Default.Search, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Find movies & anime")
+          }
+        }
+      }
+
+      if (isQueueDownloading || isQueuePaused || !queueErrorMessage.isNullOrBlank()) {
+        item {
+          QueueStatusSummaryCard(
+            isQueueDownloading = isQueueDownloading,
+            isQueuePaused = isQueuePaused,
+            activeTrackLabel = activeTrackLabel,
+            queueProgressPercent = queueProgressPercent,
+            queueStatusMessage = queueStatusMessage,
+            queueErrorMessage = queueErrorMessage,
+            onOpenDownloaderTab = onOpenDownloaderTab,
+          )
+        }
+      }
+
+      if (!state.errorMessage.isNullOrBlank()) {
+        item {
+          Card(
+            colors =
+              CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = state.errorMessage.orEmpty(),
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                style = MaterialTheme.typography.bodyMedium,
+              )
+              if (state.queryInput.isNotBlank()) {
+                OutlinedButton(
+                  onClick = {
+                    onOpenInBrowser(
+                      CinemaMetadataClient.buildBrowserSearchUrl(
+                        state.queryInput,
+                        state.selectedCategory,
+                      ),
+                    )
+                  },
+                ) {
+                  Icon(
+                    Icons.Default.Language,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text("Search in Browser (Yandex)")
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (state.bookmarks.isNotEmpty() || !state.updateStatusMessage.isNullOrBlank()) {
+        item {
+          BookmarksSectionCard(
+            title = "Watch later",
+            bookmarks = state.bookmarks,
+            expanded = bookmarksExpanded || state.results.isEmpty() || totalBookmarkUpdates > 0,
+            onToggleExpanded = { bookmarksExpanded = !bookmarksExpanded },
+            isCheckingUpdates = state.isCheckingUpdates,
+            updateStatusMessage = state.updateStatusMessage,
+            canCheckUpdates = state.bookmarks.isNotEmpty(),
+            onCheckUpdates = viewModel::checkBookmarksForUpdates,
+            onOpenBookmark = { bookmark ->
+              viewModel.openSeriesEpisodes(viewModel.toCinemaSearchResult(bookmark))
+            },
+            onOpenInBrowser = { bookmark -> onOpenInBrowser(bookmark.webUrl) },
+            onRemoveBookmark = viewModel::removeBookmark,
+          )
+        }
+      }
+
+      if (state.results.isEmpty() && !state.isSearching) {
+        item {
+          Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+              modifier = Modifier.padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = "Search movies, series, and anime",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Text(
+                text =
+                  "Searches Rutube, Archive.org, and YouTube directly for episodes and full films, or opens web results in the built-in Browser to capture streams from any site.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                TextButton(onClick = { viewModel.search("Наруто 1 серия") }) {
+                  Text("Try: Наруто 1 серия")
+                }
+                TextButton(onClick = { viewModel.search("Брат фильм") }) {
+                  Text("Try: Брат фильм")
+                }
+                TextButton(
+                  onClick = {
+                    onOpenInBrowser(
+                      CinemaMetadataClient.buildBrowserSearchUrl(
+                        state.queryInput,
+                        state.selectedCategory,
+                      ),
+                    )
+                  },
+                ) {
+                  Text("Open web search")
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (state.results.isNotEmpty()) {
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = "Results (${state.results.size})",
+              style = MaterialTheme.typography.titleMedium,
+              modifier = Modifier.weight(1f),
+            )
+            TextButton(
+              onClick = {
+                onOpenInBrowser(
+                  CinemaMetadataClient.buildBrowserSearchUrl(
+                    state.queryInput,
+                    state.selectedCategory,
+                  ),
+                )
+              },
+            ) {
+              Icon(
+                Icons.Default.Language,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Web search")
+            }
+          }
+        }
+
+        items(state.results, key = { "${it.sourceLabel}_${it.id}_${it.downloadUrl}" }) { item ->
+          val isSaved = MediaBookmarkCodec.bookmarkIdForCinema(item) in bookmarkedIds
+          CinemaResultCard(
+            item = item,
+            isBookmarked = isSaved,
+            onToggleBookmark = { viewModel.toggleBookmark(item) },
+            onOpenSeriesEpisodes = { viewModel.openSeriesEpisodes(item) },
+            onDownload = { onEnqueueDownload(viewModel.buildDownloadOptions(item)) },
+            onOpenInBrowser = { onOpenInBrowser(item.downloadUrl) },
+          )
+        }
+      }
+
+      item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+  }
+
+  state.seriesSeed?.let { seed ->
+    CinemaEpisodesSheet(
+      seed = seed,
+      isLoading = state.isLoadingSeriesEpisodes,
+      error = state.seriesEpisodesError,
+      allEpisodes = state.seriesEpisodes,
+      visibleEpisodes = state.visibleSeriesEpisodes,
+      sameAuthorCount = state.sameAuthorEpisodeCount,
+      sameAuthorOnly = state.sameAuthorOnly,
+      selectedUrls = state.selectedEpisodeUrls,
+      selectedQuality = state.selectedQuality,
+      onSameAuthorOnlyChanged = viewModel::onSameAuthorOnlyChanged,
+      onDismiss = viewModel::dismissSeriesSheet,
+      onToggleEpisode = viewModel::toggleEpisodeSelection,
+      onSelectAll = viewModel::selectAllEpisodes,
+      onClearAll = viewModel::clearEpisodeSelection,
+      onDownloadSingle = { episode ->
+        onEnqueueDownload(viewModel.buildDownloadOptions(episode))
+      },
+      onDownloadSelected = {
+        val list = viewModel.buildSelectedEpisodesDownloadOptions()
+        viewModel.dismissSeriesSheet()
+        if (list.isNotEmpty()) {
+          onEnqueueDownloadAll(list)
+        }
+      },
+      onOpenInBrowser = {
+        viewModel.dismissSeriesSheet()
+        onOpenInBrowser(seed.downloadUrl)
+      },
+    )
+  }
+}
+
+@Composable
+private fun CinemaResultCard(
+  item: CinemaSearchResult,
+  isBookmarked: Boolean,
+  onToggleBookmark: () -> Unit,
+  onOpenSeriesEpisodes: () -> Unit,
+  onDownload: () -> Unit,
+  onOpenInBrowser: () -> Unit,
+) {
+  Card(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clickable(onClick = onDownload),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      CinemaPosterThumbnail(url = item.thumbnailUrl)
+
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Text(
+          text = item.title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        val details =
+          buildList {
+            item.author?.takeIf { it.isNotBlank() }?.let(::add)
+            item.categoryLabel?.takeIf { it.isNotBlank() }?.let(::add)
+            item.durationSeconds?.takeIf { it > 0 }?.let { add(formatTimecode(it.toLong())) }
+            item.year?.takeIf { it.isNotBlank() }?.let(::add)
+            add(item.sourceLabel)
+          }
+        Text(
+          text = details.joinToString(" • "),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onToggleBookmark) {
+          Icon(
+            imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+            contentDescription = if (isBookmarked) "Remove bookmark" else "Save to watch later",
+            tint =
+              if (isBookmarked) {
+                MaterialTheme.colorScheme.primary
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              },
+          )
+        }
+        IconButton(onClick = onOpenSeriesEpisodes) {
+          Icon(
+            Icons.AutoMirrored.Filled.List,
+            contentDescription = "Find series / episodes for ${item.title}",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        IconButton(onClick = onOpenInBrowser) {
+          Icon(
+            Icons.Default.Language,
+            contentDescription = "Open ${item.title} in Browser",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        FilledTonalIconButton(onClick = onDownload) {
+          Icon(
+            Icons.Default.Download,
+            contentDescription = "Download ${item.title}",
+          )
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CinemaEpisodesSheet(
+  seed: CinemaSearchResult,
+  isLoading: Boolean,
+  error: String?,
+  allEpisodes: List<CinemaSearchResult>,
+  visibleEpisodes: List<CinemaSearchResult>,
+  sameAuthorCount: Int,
+  sameAuthorOnly: Boolean,
+  selectedUrls: Set<String>,
+  selectedQuality: VideoQuality,
+  onSameAuthorOnlyChanged: (Boolean) -> Unit,
+  onDismiss: () -> Unit,
+  onToggleEpisode: (String) -> Unit,
+  onSelectAll: () -> Unit,
+  onClearAll: () -> Unit,
+  onDownloadSingle: (CinemaSearchResult) -> Unit,
+  onDownloadSelected: () -> Unit,
+  onOpenInBrowser: () -> Unit,
+) {
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Text(
+        text = CinemaSeriesHelper.extractSeriesBaseTitle(seed.title).ifBlank { seed.title },
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text =
+          listOfNotNull(
+            seed.author,
+            seed.sourceLabel,
+            "Quality: ${selectedQuality.label}",
+          ).joinToString(" • "),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+
+      when {
+        isLoading -> {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            Spacer(modifier = Modifier.width(10.dp))
+            Text("Loading series episodes...")
+          }
+        }
+        !error.isNullOrBlank() -> {
+          Text(
+            text = error,
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          OutlinedButton(onClick = onOpenInBrowser) {
+            Text("Open in Browser")
+          }
+        }
+        else -> {
+          if (!seed.author.isNullOrBlank() || !seed.authorId.isNullOrBlank()) {
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              FilterChip(
+                selected = sameAuthorOnly,
+                onClick = { onSameAuthorOnlyChanged(true) },
+                label = { Text("Same author ($sameAuthorCount)") },
+              )
+              FilterChip(
+                selected = !sameAuthorOnly,
+                onClick = { onSameAuthorOnlyChanged(false) },
+                label = { Text("All related (${allEpisodes.size})") },
+              )
+            }
+          }
+
+          val visibleUrlSet = visibleEpisodes.mapTo(HashSet()) { it.downloadUrl }
+          val selectedVisibleCount = selectedUrls.count { it in visibleUrlSet }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "${visibleEpisodes.size} episodes ($selectedVisibleCount selected)",
+              style = MaterialTheme.typography.labelLarge,
+            )
+            Row {
+              TextButton(onClick = onSelectAll) { Text("All") }
+              TextButton(onClick = onClearAll) { Text("Clear") }
+            }
+          }
+          HorizontalDivider()
+          LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            items(visibleEpisodes, key = { it.downloadUrl }) { ep ->
+              val epMeta =
+                listOfNotNull(
+                  ep.author,
+                  ep.durationSeconds?.takeIf { it > 0 }?.let { formatTimecode(it.toLong()) },
+                  ep.sourceLabel,
+                ).joinToString(" • ")
+
+              Row(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleEpisode(ep.downloadUrl) }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Checkbox(
+                  checked = ep.downloadUrl in selectedUrls,
+                  onCheckedChange = { onToggleEpisode(ep.downloadUrl) },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = ep.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  if (epMeta.isNotBlank()) {
+                    Text(
+                      text = epMeta,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+                IconButton(onClick = { onDownloadSingle(ep) }) {
+                  Icon(
+                    Icons.Default.Download,
+                    contentDescription = "Download ${ep.title}",
+                  )
+                }
+              }
+            }
+          }
+          Button(
+            onClick = onDownloadSelected,
+            enabled = selectedVisibleCount > 0,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("Download ($selectedVisibleCount)")
+          }
+        }
+      }
+      Spacer(modifier = Modifier.height(12.dp))
+    }
+  }
+}
+
+@Composable
+private fun CinemaPosterThumbnail(url: String?) {
+  var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+
+  LaunchedEffect(url) {
+    bitmap =
+      if (!url.isNullOrBlank()) {
+        loadRemoteImageBitmap(url)
+      } else {
+        null
+      }
+  }
+
+  val shape = RoundedCornerShape(8.dp)
+  if (bitmap != null) {
+    Image(
+      bitmap = bitmap!!,
+      contentDescription = null,
+      contentScale = ContentScale.Crop,
+      modifier = Modifier.width(80.dp).height(54.dp).clip(shape),
+    )
+  } else {
+    Box(
+      modifier =
+        Modifier
+          .width(80.dp)
+          .height(54.dp)
+          .clip(shape)
+          .background(MaterialTheme.colorScheme.secondaryContainer),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        Icons.Default.Movie,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+      )
+    }
+  }
+}

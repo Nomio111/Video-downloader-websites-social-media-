@@ -33,5 +33,31 @@ class BrowserDomScannerTest {
     assertTrue(script.contains("shadowRoot"))
     assertTrue(script.contains("iframe, frame"))
     assertTrue(script.contains("walkRoot(childDoc"))
+    assertTrue(script.contains("inferDocumentMime"))
+    assertTrue(script.contains("epub"))
+    assertTrue(script.contains("fb2"))
+    assertTrue(script.contains("cbz"))
+  }
+
+  @Test
+  fun convertsScannedDocumentAnchorCandidatesWithTitle() {
+    val pageUrl = "https://books.example.com/item/1"
+    val rawJsResult =
+      """"[{\"kind\":\"media\",\"url\":\"https://books.example.com/dl/crime.epub\",\"mime\":\"application/epub+zip\",\"width\":0,\"height\":0,\"duration\":0,\"autoLoopMuted\":0,\"adHint\":0,\"title\":\"Crime and Punishment EPUB\"}]""""
+
+    val output = BrowserDomScanner.parseScanOutput(rawJsResult, pageUrl)
+    assertEquals(1, output.media.size)
+    assertEquals("Crime and Punishment EPUB", output.media.single().title)
+
+    val detected =
+      BrowserDomScanner.toDetectedMedia(
+        candidates = output.media,
+        pageUrl = pageUrl,
+        pageTitle = "Catalog Page",
+        userAgent = "TestUA",
+      )
+    assertEquals(1, detected.size)
+    assertEquals("Crime and Punishment EPUB", detected.single().title)
+    assertEquals("epub", detected.single().extensionHint)
   }
 }

@@ -92,4 +92,29 @@ class AdClassifierTest {
     assertEquals(listOf(largeMovie), result.mainMedia)
     assertEquals(2, result.suspectedAds.size)
   }
+
+  @Test
+  fun documentsAreNeverClassifiedAsSuspectedAds() {
+    val smallEpub =
+      DetectedMedia(
+        url = "https://books.example.com/novel.epub",
+        type = DetectedMediaType.DOCUMENT,
+        fileName = "novel.epub",
+        host = "books.example.com",
+        fileSizeBytes = 12_000L,
+        extensionHint = "epub",
+      )
+    val largeVideo =
+      DetectedMedia(
+        url = "https://cdn.example.com/trailer.mp4",
+        type = DetectedMediaType.VIDEO,
+        fileName = "trailer.mp4",
+        host = "cdn.example.com",
+        fileSizeBytes = 80L * 1024L * 1024L,
+      )
+
+    val result = AdClassifier.classify(listOf(smallEpub, largeVideo))
+    assertTrue(result.suspectedAds.isEmpty())
+    assertTrue(smallEpub in result.mainMedia)
+  }
 }

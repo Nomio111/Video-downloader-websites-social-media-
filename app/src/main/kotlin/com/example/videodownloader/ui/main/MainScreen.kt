@@ -87,6 +87,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,6 +135,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -207,6 +209,7 @@ fun MainScreen(
   }
 
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val coroutineScope = rememberCoroutineScope()
   var pendingClipboardStart by remember { mutableStateOf(false) }
   var pendingPlaylistStart by remember { mutableStateOf(false) }
   var pendingInstallApkFile by remember { mutableStateOf<File?>(null) }
@@ -412,6 +415,7 @@ fun MainScreen(
     onDismissCompletedBanner = viewModel::dismissCompletedBanner,
     onAttachCookiesClicked = { cookiesPickerLauncher.launch(arrayOf("text/plain", "*/*")) },
     onClearCookiesClicked = viewModel::onClearCookies,
+    onUseBrowserCookiesChanged = viewModel::onUseBrowserCookiesChanged,
     onChooseDownloadFolderClicked = {
       val initialUri = uiState.downloadFolderUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
       folderPickerLauncher.launch(initialUri)
@@ -421,6 +425,41 @@ fun MainScreen(
     onClearCacheClicked = viewModel::clearEngineCache,
     onOpenItem = { item -> openMediaItem(context, item) },
     onShareItem = { item -> shareMediaItem(context, item) },
+    onRemoveFromHistory = { item ->
+      viewModel.removeFromHistory(item)
+      coroutineScope.launch {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val res =
+          snackbarHostState.showSnackbar(
+            message = "Removed from history (file kept)",
+            actionLabel = "Undo",
+            withDismissAction = true,
+            duration = SnackbarDuration.Short,
+          )
+        if (res == SnackbarResult.ActionPerformed) {
+          viewModel.restoreToHistory(listOf(item))
+        }
+      }
+    },
+    onClearHistory = {
+      val snapshot = uiState.downloadedItems
+      viewModel.clearDownloadHistory()
+      if (snapshot.isNotEmpty()) {
+        coroutineScope.launch {
+          snackbarHostState.currentSnackbarData?.dismiss()
+          val res =
+            snackbarHostState.showSnackbar(
+              message = "Cleared history (files kept)",
+              actionLabel = "Undo",
+              withDismissAction = true,
+              duration = SnackbarDuration.Short,
+            )
+          if (res == SnackbarResult.ActionPerformed) {
+            viewModel.restoreToHistory(snapshot)
+          }
+        }
+      }
+    },
     onDeleteItem = viewModel::deleteSavedItem,
     onOpenUrlInBrowser = onOpenUrlInBrowser,
     bottomBar = bottomBar,
@@ -455,6 +494,8 @@ internal fun MainScreenContent(
   onShareItem: (DownloadedItem) -> Unit,
   onDeleteItem: (DownloadedItem) -> Unit,
   modifier: Modifier = Modifier,
+  onRemoveFromHistory: (DownloadedItem) -> Unit = {},
+  onClearHistory: () -> Unit = {},
   onOpenUrlInBrowser: (String) -> Unit = {},
   bottomBar: @Composable () -> Unit = {},
   onPauseClicked: () -> Unit = {},
@@ -486,6 +527,7 @@ internal fun MainScreenContent(
   onCancelAppUpdateDownload: () -> Unit = {},
   onChooseDownloadFolderClicked: () -> Unit = {},
   onResetDownloadFolderClicked: () -> Unit = {},
+  onUseBrowserCookiesChanged: (Boolean) -> Unit = {},
 ) {
   var showSettingsSheet by remember { mutableStateOf(false) }
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
@@ -1008,11 +1050,20 @@ internal fun MainScreenContent(
 
       if (state.downloadedItems.isNotEmpty()) {
         item {
-          Text(
-            text = "Downloaded files (${state.downloadedItems.size})",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(top = 8.dp),
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = "Downloaded files (${state.downloadedItems.size})",
+              style = MaterialTheme.typography.titleMedium,
+              modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onClearHistory) {
+              Text("Clear history")
+            }
+          }
         }
 
         items(state.downloadedItems, key = { it.id }) { item ->
@@ -1020,6 +1071,7 @@ internal fun MainScreenContent(
             item = item,
             onOpen = { onOpenItem(item) },
             onShare = { onShareItem(item) },
+            onRemoveFromHistory = { onRemoveFromHistory(item) },
             onDelete = { onDeleteItem(item) },
           )
         }
@@ -1050,6 +1102,11 @@ internal fun MainScreenContent(
       onClearCacheClicked = onClearCacheClicked,
       onAttachCookiesClicked = onAttachCookiesClicked,
       onClearCookiesClicked = onClearCookiesClicked,
+      onUseBrowserCookiesChanged = onUseBrowserCookiesChanged,
+      onOpenYouTubeSignIn = {
+        showSettingsSheet = false
+        onOpenUrlInBrowser("https://m.youtube.com/")
+      },
       onChooseDownloadFolderClicked = onChooseDownloadFolderClicked,
       onResetDownloadFolderClicked = onResetDownloadFolderClicked,
       onShowCookiesHelp = { showCookiesHelpDialog = true },
@@ -1659,6 +1716,7 @@ private fun DownloadedItemCard(
   item: DownloadedItem,
   onOpen: () -> Unit,
   onShare: () -> Unit,
+  onRemoveFromHistory: () -> Unit,
   onDelete: () -> Unit,
 ) {
   Card(modifier = Modifier.fillMaxWidth()) {
@@ -1677,12 +1735,21 @@ private fun DownloadedItemCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        IconButton(onClick = onDelete) {
-          Icon(
-            Icons.Default.Delete,
-            contentDescription = "Delete file",
-            tint = MaterialTheme.colorScheme.error,
-          )
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+          IconButton(onClick = onRemoveFromHistory) {
+            Icon(
+              Icons.Default.Close,
+              contentDescription = "Remove from history",
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          IconButton(onClick = onDelete) {
+            Icon(
+              Icons.Default.Delete,
+              contentDescription = "Delete file",
+              tint = MaterialTheme.colorScheme.error,
+            )
+          }
         }
       }
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1720,6 +1787,8 @@ private fun EngineSettingsSheet(
   onClearCacheClicked: () -> Unit,
   onAttachCookiesClicked: () -> Unit,
   onClearCookiesClicked: () -> Unit,
+  onUseBrowserCookiesChanged: (Boolean) -> Unit,
+  onOpenYouTubeSignIn: () -> Unit,
   onChooseDownloadFolderClicked: () -> Unit,
   onResetDownloadFolderClicked: () -> Unit,
   onShowCookiesHelp: () -> Unit,
@@ -1963,13 +2032,38 @@ private fun EngineSettingsSheet(
 
       HorizontalDivider()
 
-      Text("Site Cookies (optional)", style = MaterialTheme.typography.titleSmall)
+      Text("Site Cookies", style = MaterialTheme.typography.titleSmall)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Use browser cookies for yt-dlp", style = MaterialTheme.typography.bodyLarge)
+          Text(
+            "Automatically pass YouTube, VK, or Rutube sign-in cookies from the built-in Browser to yt-dlp (no PC needed)",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.useBrowserCookies,
+          onCheckedChange = onUseBrowserCookiesChanged,
+        )
+      }
+      FilledTonalButton(
+        onClick = onOpenYouTubeSignIn,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text("Open YouTube in Browser to sign in")
+      }
       Text(
         text =
           if (state.hasCookies) {
             "cookies.txt is currently attached and merged with Browser cookies."
           } else {
-            "Needed if YouTube or another site asks to sign in via direct link. The built-in Browser uses its own cookies automatically."
+            "Optional: attach a manual cookies.txt file if you prefer desktop export."
           },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

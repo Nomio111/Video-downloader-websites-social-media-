@@ -354,6 +354,47 @@ class BrowserViewModelTest {
     vm.onPageStarted("https://blog.example.com/post/43")
     assertTrue(vm.uiState.value.detectedEmbeds.isEmpty())
   }
+
+  @Test
+  fun onDownloadTriggeredCapturesDocumentsBlocksAdRedirectsAndRejectsUnknownFiles() {
+    val store = FakeBrowserSettingsStore()
+    val vm = BrowserViewModel(settingsStore = store)
+    vm.onPageStarted("https://books.example.com/catalog")
+
+    val docOutcome =
+      vm.onDownloadTriggered(
+        url = "https://books.example.com/download?id=7",
+        userAgent = "BrowserUA/1.0",
+        contentDisposition = "attachment; filename=\"Selected_Book.fb2\"",
+        mimeType = "application/x-fictionbook+xml",
+        contentLengthBytes = 250_000L,
+      )
+    assertTrue(docOutcome is DownloadTriggerOutcome.Captured)
+    val captured = (docOutcome as DownloadTriggerOutcome.Captured).media
+    assertEquals("Selected_Book.fb2", captured.fileName)
+    assertEquals("fb2", captured.extensionHint)
+    assertEquals(1, vm.uiState.value.detectedMedia.size)
+
+    val blockedOutcome =
+      vm.onDownloadTriggered(
+        url = "https://popads.net/click?dl=1",
+        userAgent = null,
+        contentDisposition = null,
+        mimeType = "application/pdf",
+        contentLengthBytes = 1000L,
+      )
+    assertEquals(DownloadTriggerOutcome.BlockedAd, blockedOutcome)
+
+    val unsupportedOutcome =
+      vm.onDownloadTriggered(
+        url = "https://books.example.com/readme.html",
+        userAgent = null,
+        contentDisposition = null,
+        mimeType = "text/html",
+        contentLengthBytes = 2000L,
+      )
+    assertEquals(DownloadTriggerOutcome.Unsupported, unsupportedOutcome)
+  }
 }
 
 private class FakeBrowserSettingsStore : SettingsStore {

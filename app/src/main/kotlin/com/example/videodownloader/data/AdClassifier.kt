@@ -64,6 +64,7 @@ object AdClassifier {
     maxDuration: Int?,
     maxSize: Long?,
   ): List<String> {
+    if (item.type == DetectedMediaType.DOCUMENT) return emptyList()
     val reasons = mutableListOf<String>()
 
     if (hasAdUrlSignal(item.url)) {

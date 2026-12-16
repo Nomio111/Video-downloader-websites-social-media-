@@ -62,7 +62,9 @@ object DownloadFolderHelper {
     }
     val mime = mimeType?.lowercase().orEmpty()
     if (mime == "vnd.android.document/directory") return false
-    if (mime.startsWith("video/") || mime.startsWith("audio/")) return true
+    if (mime.startsWith("video/") || mime.startsWith("audio/") || mime in SUPPORTED_DOCUMENT_MIMES) {
+      return true
+    }
     val ext = name.substringAfterLast('.', "").lowercase()
     return ext in SUPPORTED_MEDIA_EXTENSIONS
   }
@@ -87,6 +89,15 @@ object DownloadFolderHelper {
     return providerName ?: formatted
   }
 
+  private val SUPPORTED_DOCUMENT_MIMES =
+    setOf(
+      "application/pdf",
+      "application/epub+zip",
+      "application/vnd.comicbook+zip",
+      "application/x-cbz",
+      "application/x-fictionbook+xml",
+    )
+
   private val SUPPORTED_MEDIA_EXTENSIONS =
-    setOf("mp4", "m4v", "webm", "mkv", "mov", "m4a", "mp3", "aac", "opus")
+    setOf("mp4", "m4v", "webm", "mkv", "mov", "m4a", "mp3", "aac", "opus", "flac", "pdf", "epub", "cbz", "fb2")
 }

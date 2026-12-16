@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
@@ -29,6 +31,7 @@ import kotlinx.coroutines.withContext
 class YoutubeDlVideoRepository(
   private val appContext: Context,
   private val settingsStore: SettingsStore? = null,
+  private val browserCookieProvider: (String) -> Map<String, String> = { emptyMap() },
 ) : VideoRepository {
   private val cookiesFile: File
     get() = File(appContext.filesDir, "cookies.txt")
@@ -46,6 +49,8 @@ class YoutubeDlVideoRepository(
   @Volatile private var activePlaylistProcessId: String? = null
   @Volatile private var activePreviewProcessId: String? = null
   @Volatile private var activeMusicSearchProcessId: String? = null
+  @Volatile private var activeCinemaSearchProcessId: String? = null
+  @Volatile private var activeCinemaSeriesProcessId: String? = null
 
   override fun download(
     options: DownloadRequestOptions,
@@ -80,55 +85,35 @@ class YoutubeDlVideoRepository(
             null
           }
 
-        val mergedCookiesFile = prepareJobCookiesFile(effectiveOptions.headers, jobCookiesFile)
+        val isBookDownload =
+          BookJsonParser.isBookOrMangaTarget(effectiveOptions.url, effectiveOptions.documentExtension)
+        val enrichedBookOptions =
+          if (isBookDownload &&
+            effectiveOptions.headers?.cookiesByUrl.isNullOrEmpty() &&
+            settingsStore?.isUseBrowserCookiesEnabled() != false
+          ) {
+            val autoCookies = runCatching { browserCookieProvider(effectiveOptions.url) }.getOrDefault(emptyMap())
+            if (autoCookies.isNotEmpty()) {
+              val mergedHeaders =
+                (effectiveOptions.headers ?: DownloadHttpHeaders()).copy(cookiesByUrl = autoCookies)
+              effectiveOptions.copy(headers = mergedHeaders)
+            } else {
+              effectiveOptions
+            }
+          } else {
+            effectiveOptions
+          }
+        val mergedCookiesFile =
+          prepareCookiesFileForTarget(
+            targetUrl = effectiveOptions.url,
+            headers = effectiveOptions.headers,
+            jobCookiesFile = jobCookiesFile,
+          )
         val outputFile =
-          try {
-            executeSmartDownload(
-              options = effectiveOptions,
-              jobDir = jobDir,
-              mergedCookiesFile = mergedCookiesFile,
-              fetchedLyrics = fetchedLyrics,
-              processId = processId,
-              control = control,
-              onProgress = { progress -> trySend(DownloadEvent.Progress(progress)) },
-            )
-          } catch (paused: DownloadPausedException) {
-            keepJobDirOnPause = true
-            throw paused
-          } catch (canceled: YoutubeDL.CanceledException) {
-            if (control.pausedFlag.get() && !control.cancelledFlag.get()) {
-              keepJobDirOnPause = true
-              throw DownloadPausedException()
-            }
-            throw CancellationException("Download cancelled", canceled)
-          } catch (canceled: CancellationException) {
-            if (control.pausedFlag.get() && !control.cancelledFlag.get()) {
-              keepJobDirOnPause = true
-              throw DownloadPausedException()
-            }
-            throw canceled
-          } catch (e: Exception) {
-            if (control.pausedFlag.get() && !control.cancelledFlag.get()) {
-              keepJobDirOnPause = true
-              throw DownloadPausedException()
-            }
-            if (control.cancelledFlag.get() || e is InterruptedException) {
-              throw CancellationException("Download cancelled", e)
-            }
-            if (!shouldAttemptDirectFallback(effectiveOptions)) {
-              if (isTransientDownloadError(e)) {
-                keepJobDirOnRetry = true
-              }
-              throw e
-            }
-            trySend(
-              DownloadEvent.Progress(
-                DownloadProgress(-1f, -1L, "Trying direct stream download..."),
-              ),
-            )
+          if (isBookDownload) {
             try {
-              DirectMediaDownloader.download(
-                options = effectiveOptions,
+              BookDocumentDownloader.download(
+                options = enrichedBookOptions,
                 outputDir = jobDir,
                 isPaused = { control.pausedFlag.get() },
                 isCancelled = { control.cancelledFlag.get() },
@@ -138,11 +123,88 @@ class YoutubeDlVideoRepository(
             } catch (paused: DownloadPausedException) {
               keepJobDirOnPause = true
               throw paused
-            } catch (directError: Exception) {
-              if (isTransientDownloadError(directError)) {
+            } catch (canceled: CancellationException) {
+              if (control.pausedFlag.get() && !control.cancelledFlag.get()) {
+                keepJobDirOnPause = true
+                throw DownloadPausedException()
+              }
+              throw canceled
+            } catch (e: Exception) {
+              if (control.pausedFlag.get() && !control.cancelledFlag.get()) {
+                keepJobDirOnPause = true
+                throw DownloadPausedException()
+              }
+              if (control.cancelledFlag.get() || e is InterruptedException) {
+                throw CancellationException("Download cancelled", e)
+              }
+              if (isTransientDownloadError(e)) {
                 keepJobDirOnRetry = true
               }
-              throw directError
+              throw e
+            }
+          } else {
+            try {
+              executeSmartDownload(
+                options = effectiveOptions,
+                jobDir = jobDir,
+                mergedCookiesFile = mergedCookiesFile,
+                fetchedLyrics = fetchedLyrics,
+                processId = processId,
+                control = control,
+                onProgress = { progress -> trySend(DownloadEvent.Progress(progress)) },
+              )
+            } catch (paused: DownloadPausedException) {
+              keepJobDirOnPause = true
+              throw paused
+            } catch (canceled: YoutubeDL.CanceledException) {
+              if (control.pausedFlag.get() && !control.cancelledFlag.get()) {
+                keepJobDirOnPause = true
+                throw DownloadPausedException()
+              }
+              throw CancellationException("Download cancelled", canceled)
+            } catch (canceled: CancellationException) {
+              if (control.pausedFlag.get() && !control.cancelledFlag.get()) {
+                keepJobDirOnPause = true
+                throw DownloadPausedException()
+              }
+              throw canceled
+            } catch (e: Exception) {
+              if (control.pausedFlag.get() && !control.cancelledFlag.get()) {
+                keepJobDirOnPause = true
+                throw DownloadPausedException()
+              }
+              if (control.cancelledFlag.get() || e is InterruptedException) {
+                throw CancellationException("Download cancelled", e)
+              }
+              if (!shouldAttemptDirectFallback(effectiveOptions)) {
+                if (isTransientDownloadError(e)) {
+                  keepJobDirOnRetry = true
+                }
+                throw e
+              }
+              trySend(
+                DownloadEvent.Progress(
+                  DownloadProgress(-1f, -1L, "Trying direct stream download..."),
+                ),
+              )
+              try {
+                DirectMediaDownloader.download(
+                  options = effectiveOptions,
+                  outputDir = jobDir,
+                  isPaused = { control.pausedFlag.get() },
+                  isCancelled = { control.cancelledFlag.get() },
+                  activeConnectionRef = control.directConnRef,
+                  onProgress = { progress -> trySend(DownloadEvent.Progress(progress)) },
+                )
+              } catch (paused: DownloadPausedException) {
+                keepJobDirOnPause = true
+                throw paused
+              } catch (directError: Exception) {
+                if (isTransientDownloadError(directError)) {
+                  keepJobDirOnRetry = true
+                }
+                throw directError
+              }
             }
           }
 
@@ -283,7 +345,13 @@ class YoutubeDlVideoRepository(
               defaultMime = "audio/mp4",
               defaultFolder = "Music/VideoDownloader",
             )
-          videos + audios
+          val documents =
+            queryMediaStoreCollection(
+              collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+              defaultMime = "application/pdf",
+              defaultFolder = "Download/VideoDownloader",
+            )
+          videos + audios + documents
         } else {
           loadLegacyDirectoryItems()
         }
@@ -363,8 +431,10 @@ class YoutubeDlVideoRepository(
       }
 
       val processId = "playlist_${UUID.randomUUID()}"
+      val tempCookies = File(appContext.cacheDir, "ytdl_cookies/$processId.txt")
       activePlaylistProcessId = processId
       try {
+        val effectiveCookies = prepareCookiesFileForTarget(url, headers = null, tempCookies)
         val request =
           YoutubeDLRequest(url).apply {
             addOption("--flat-playlist")
@@ -373,8 +443,8 @@ class YoutubeDlVideoRepository(
             addOption("--no-warnings")
             addOption("--ignore-errors")
             applyEngineEnvironmentOptions(this, url)
-            if (hasCookies()) {
-              addOption("--cookies", cookiesFile.absolutePath)
+            if (effectiveCookies != null && effectiveCookies.isFile) {
+              addOption("--cookies", effectiveCookies.absolutePath)
             }
           }
         val response = YoutubeDL.getInstance().execute(request, processId)
@@ -382,6 +452,7 @@ class YoutubeDlVideoRepository(
       } catch (canceled: YoutubeDL.CanceledException) {
         throw CancellationException("Playlist fetch cancelled", canceled)
       } finally {
+        runCatching { tempCookies.delete() }
         if (activePlaylistProcessId == processId) {
           activePlaylistProcessId = null
         }
@@ -411,8 +482,10 @@ class YoutubeDlVideoRepository(
       }
 
       val processId = "preview_${UUID.randomUUID()}"
+      val tempCookies = File(appContext.cacheDir, "ytdl_cookies/$processId.txt")
       activePreviewProcessId = processId
       try {
+        val effectiveCookies = prepareCookiesFileForTarget(url, headers = null, tempCookies)
         val request =
           YoutubeDLRequest(url).apply {
             addOption("--no-playlist")
@@ -420,8 +493,8 @@ class YoutubeDlVideoRepository(
             addOption("--no-update")
             addOption("--no-warnings")
             applyEngineEnvironmentOptions(this, url)
-            if (hasCookies()) {
-              addOption("--cookies", cookiesFile.absolutePath)
+            if (effectiveCookies != null && effectiveCookies.isFile) {
+              addOption("--cookies", effectiveCookies.absolutePath)
             }
           }
         val response = YoutubeDL.getInstance().execute(request, processId)
@@ -429,6 +502,7 @@ class YoutubeDlVideoRepository(
       } catch (canceled: YoutubeDL.CanceledException) {
         throw CancellationException("Preview fetch cancelled", canceled)
       } finally {
+        runCatching { tempCookies.delete() }
         if (activePreviewProcessId == processId) {
           activePreviewProcessId = null
         }
@@ -487,21 +561,29 @@ class YoutubeDlVideoRepository(
       }
     }
 
-  private fun executeSearchQuery(searchSpec: String, processId: String): List<MusicSearchResult> {
-    val request =
-      YoutubeDLRequest(searchSpec).apply {
-        addOption("--flat-playlist")
-        addOption("--dump-single-json")
-        addOption("--no-update")
-        addOption("--no-warnings")
-        addOption("--ignore-errors")
-        applyEngineEnvironmentOptions(this, searchSpec)
-        if (hasCookies()) {
-          addOption("--cookies", cookiesFile.absolutePath)
+  private fun executeSearchQuery(searchSpec: String, processId: String): List<MusicSearchResult> =
+    MusicSearchJsonParser.parseSearchResults(executeRawSearchJson(searchSpec, processId))
+
+  private fun executeRawSearchJson(searchSpec: String, processId: String): String {
+    val tempCookies = File(appContext.cacheDir, "ytdl_cookies/$processId.txt")
+    return try {
+      val effectiveCookies = prepareCookiesFileForTarget(searchSpec, headers = null, tempCookies)
+      val request =
+        YoutubeDLRequest(searchSpec).apply {
+          addOption("--flat-playlist")
+          addOption("--dump-single-json")
+          addOption("--no-update")
+          addOption("--no-warnings")
+          addOption("--ignore-errors")
+          applyEngineEnvironmentOptions(this, searchSpec)
+          if (effectiveCookies != null && effectiveCookies.isFile) {
+            addOption("--cookies", effectiveCookies.absolutePath)
+          }
         }
-      }
-    val response = YoutubeDL.getInstance().execute(request, processId)
-    return MusicSearchJsonParser.parseSearchResults(response.out)
+      YoutubeDL.getInstance().execute(request, processId).out
+    } finally {
+      runCatching { tempCookies.delete() }
+    }
   }
 
   override fun cancelMusicSearch() {
@@ -510,15 +592,210 @@ class YoutubeDlVideoRepository(
     runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
   }
 
-  private fun prepareJobCookiesFile(headers: DownloadHttpHeaders?, jobCookiesFile: File): File? {
+  override suspend fun searchCinema(
+    query: String,
+    category: CinemaCategory,
+    source: CinemaSource,
+    fullLengthOnly: Boolean,
+  ): CinemaSearchCollection =
+    withContext(Dispatchers.IO) {
+      val trimmed = query.trim()
+      if (trimmed.isEmpty()) return@withContext CinemaSearchCollection()
+
+      val rawResults =
+        when (source) {
+          CinemaSource.RUTUBE -> CinemaMetadataClient.searchRutube(trimmed)
+          CinemaSource.ARCHIVE -> CinemaMetadataClient.searchArchiveOrg(trimmed)
+          CinemaSource.YOUTUBE -> searchCinemaOnYouTube(trimmed, category)
+          CinemaSource.AUTO -> {
+            val rutubeItems = CinemaMetadataClient.searchRutube(trimmed)
+            val filteredRutube =
+              CinemaJsonParser.filterAndRankResults(rutubeItems, category, fullLengthOnly)
+            if (filteredRutube.size >= 3) {
+              rutubeItems
+            } else {
+              val archiveItems = CinemaMetadataClient.searchArchiveOrg(trimmed)
+              val combined = rutubeItems + archiveItems
+              val filteredCombined =
+                CinemaJsonParser.filterAndRankResults(combined, category, fullLengthOnly)
+              if (filteredCombined.isNotEmpty()) {
+                combined
+              } else {
+                searchCinemaOnYouTube(trimmed, category)
+              }
+            }
+          }
+        }
+
+      CinemaSearchCollection(
+        results = CinemaJsonParser.filterAndRankResults(rawResults, category, fullLengthOnly),
+      )
+    }
+
+  private fun searchCinemaOnYouTube(
+    query: String,
+    category: CinemaCategory,
+    limit: Int = 10,
+  ): List<CinemaSearchResult> {
+    val lower = query.lowercase()
+    val enriched =
+      when (category) {
+        CinemaCategory.ANIME ->
+          if (lower.contains("anime") || lower.contains("аниме")) query else "$query anime"
+        CinemaCategory.MOVIES ->
+          if (lower.contains("movie") || lower.contains("film") || lower.contains("фильм")) query else "$query movie"
+        CinemaCategory.ALL -> query
+      }
+    val processId = "cinema_search_${UUID.randomUUID()}"
+    activeCinemaSearchProcessId = processId
+    return try {
+      val jsonOut = executeRawSearchJson("ytsearch$limit:$enriched", processId)
+      CinemaJsonParser.parseYouTubeJson(jsonOut)
+    } catch (canceled: YoutubeDL.CanceledException) {
+      throw CancellationException("Cinema search cancelled", canceled)
+    } finally {
+      if (activeCinemaSearchProcessId == processId) {
+        activeCinemaSearchProcessId = null
+      }
+    }
+  }
+
+  override fun cancelCinemaSearch() {
+    val pid = activeCinemaSearchProcessId ?: return
+    activeCinemaSearchProcessId = null
+    runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+  }
+
+  override suspend fun fetchCinemaSeriesEpisodes(seed: CinemaSearchResult): List<CinemaSearchResult> =
+    withContext(Dispatchers.IO) {
+      val baseTitle = CinemaSeriesHelper.extractSeriesBaseTitle(seed.title).ifBlank { seed.title }
+      val candidates =
+        when (seed.sourceLabel) {
+          "Rutube" ->
+            coroutineScope {
+              val authorDeferred =
+                seed.authorId?.takeIf { it.isNotBlank() }?.let { aid ->
+                  async { CinemaMetadataClient.searchRutubePerson(aid, perPage = 50) }
+                }
+              val searchDeferred =
+                async { CinemaMetadataClient.searchRutube(baseTitle, perPage = 35) }
+              authorDeferred?.await().orEmpty() + searchDeferred.await()
+            }
+          "Archive.org" ->
+            CinemaMetadataClient.searchArchiveOrg(
+              listOfNotNull(baseTitle, seed.author?.takeIf { it.isNotBlank() }).joinToString(" "),
+            )
+          "YouTube" -> {
+            val processId = "cinema_series_${UUID.randomUUID()}"
+            activeCinemaSeriesProcessId = processId
+            try {
+              val searchQuery =
+                listOfNotNull(baseTitle, seed.author?.takeIf { it.isNotBlank() }).joinToString(" ")
+              val jsonOut = executeRawSearchJson("ytsearch25:$searchQuery", processId)
+              CinemaJsonParser.parseYouTubeJson(jsonOut)
+            } catch (canceled: YoutubeDL.CanceledException) {
+              throw CancellationException("Series search cancelled", canceled)
+            } finally {
+              if (activeCinemaSeriesProcessId == processId) {
+                activeCinemaSeriesProcessId = null
+              }
+            }
+          }
+          else -> CinemaMetadataClient.searchRutube(baseTitle, perPage = 30)
+        }
+
+      CinemaSeriesHelper.rankAndFilterSeriesEpisodes(
+        seed = seed,
+        candidates = candidates,
+        sameAuthorOnly = false,
+      )
+    }
+
+  override fun cancelCinemaSeriesFetch() {
+    val pid = activeCinemaSeriesProcessId ?: return
+    activeCinemaSeriesProcessId = null
+    runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+  }
+
+  override suspend fun searchBooksAndManga(
+    query: String,
+    category: BookCategory,
+    source: BookSource,
+  ): BookSearchCollection =
+    withContext(Dispatchers.IO) {
+      val trimmed = query.trim()
+      if (trimmed.isEmpty()) return@withContext BookSearchCollection()
+
+      val combined =
+        when (source) {
+          BookSource.MANGADEX -> BookMetadataClient.searchMangaDex(trimmed)
+          BookSource.ARCHIVE -> BookMetadataClient.searchArchiveOrgBooks(trimmed)
+          BookSource.OPEN_LIBRARY -> BookMetadataClient.searchOpenLibrary(trimmed)
+          BookSource.AUTO ->
+            coroutineScope {
+              when (category) {
+                BookCategory.MANGA -> {
+                  val mangaDexDeferred = async { BookMetadataClient.searchMangaDex(trimmed) }
+                  val archiveComicsDeferred =
+                    async { BookMetadataClient.searchArchiveOrgBooks("$trimmed comic") }
+                  mangaDexDeferred.await() + archiveComicsDeferred.await()
+                }
+                BookCategory.BOOKS -> {
+                  val archiveDeferred = async { BookMetadataClient.searchArchiveOrgBooks(trimmed) }
+                  val openLibDeferred = async { BookMetadataClient.searchOpenLibrary(trimmed) }
+                  val base = archiveDeferred.await() + openLibDeferred.await()
+                  if (base.size >= 3) base else base + BookMetadataClient.searchGutendex(trimmed)
+                }
+                BookCategory.ALL -> {
+                  val mangaDeferred = async { BookMetadataClient.searchMangaDex(trimmed) }
+                  val archiveDeferred = async { BookMetadataClient.searchArchiveOrgBooks(trimmed) }
+                  val openLibDeferred = async { BookMetadataClient.searchOpenLibrary(trimmed) }
+                  mangaDeferred.await() + archiveDeferred.await() + openLibDeferred.await()
+                }
+              }
+            }
+        }
+
+      val filtered =
+        when (category) {
+          BookCategory.MANGA -> combined.filter { it.isManga || it.sourceLabel == "MangaDex" }
+          BookCategory.BOOKS -> combined.filterNot { it.sourceLabel == "MangaDex" }
+          BookCategory.ALL -> combined
+        }.distinctBy { it.targetUrl }
+
+      BookSearchCollection(results = filtered)
+    }
+
+  override suspend fun fetchMangaChapters(mangaId: String): List<MangaChapter> =
+    withContext(Dispatchers.IO) {
+      BookMetadataClient.fetchMangaDexChapters(mangaId)
+    }
+
+  private fun prepareCookiesFileForTarget(
+    targetUrl: String,
+    headers: DownloadHttpHeaders?,
+    jobCookiesFile: File,
+  ): File? {
     val existingCookies = if (hasCookies()) runCatching { cookiesFile.readText() }.getOrNull() else null
-    val webCookies = headers?.cookiesByUrl.orEmpty()
-    if (webCookies.isEmpty()) {
+    val explicitCookies = headers?.cookiesByUrl.orEmpty()
+    val useBrowserCookies = settingsStore?.isUseBrowserCookiesEnabled() != false
+    val autoBrowserCookies =
+      if (useBrowserCookies) {
+        runCatching { browserCookieProvider(targetUrl) }.getOrDefault(emptyMap())
+      } else {
+        emptyMap()
+      }
+    val mergedWebCookies =
+      linkedMapOf<String, String>().apply {
+        putAll(autoBrowserCookies)
+        putAll(explicitCookies)
+      }
+    if (mergedWebCookies.isEmpty()) {
       return if (hasCookies()) cookiesFile else null
     }
     val mergedText =
       NetscapeCookieFormatter.buildMergedCookiesTxt(
-        cookiesByUrl = webCookies,
+        cookiesByUrl = mergedWebCookies,
         existingCookiesTxt = existingCookies,
       ) ?: return if (hasCookies()) cookiesFile else null
 
@@ -1188,6 +1465,8 @@ class YoutubeDlVideoRepository(
           "Movies/VideoDownloader",
         File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "VideoDownloader") to
           "Music/VideoDownloader",
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "VideoDownloader") to
+          "Download/VideoDownloader",
       )
     dirs.forEach { (dir, label) ->
       dir.listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { file ->
@@ -1266,11 +1545,19 @@ class YoutubeDlVideoRepository(
       "mp3" -> "audio/mpeg"
       "opus" -> "audio/ogg"
       "flac" -> "audio/flac"
+      "pdf" -> "application/pdf"
+      "epub" -> "application/epub+zip"
+      "cbz" -> "application/vnd.comicbook+zip"
+      "fb2" -> "application/x-fictionbook+xml"
+      "txt" -> "text/plain"
       "webm" -> "video/webm"
       "mkv" -> "video/x-matroska"
       "mov" -> "video/quicktime"
       else -> "video/mp4"
     }
+
+  private fun isDocumentExtension(ext: String): Boolean =
+    ext.lowercase() in setOf("pdf", "epub", "cbz", "txt", "fb2")
 
   private suspend fun saveToPublicStorage(
     source: File,
@@ -1291,17 +1578,18 @@ class YoutubeDlVideoRepository(
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val isDocument = isDocumentExtension(source.extension)
       val collection =
-        if (quality.isAudioOnly) {
-          MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        } else {
-          MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        when {
+          isDocument -> MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+          quality.isAudioOnly -> MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+          else -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         }
       val relativePath =
-        if (quality.isAudioOnly) {
-          "${Environment.DIRECTORY_MUSIC}/VideoDownloader"
-        } else {
-          "${Environment.DIRECTORY_MOVIES}/VideoDownloader"
+        when {
+          isDocument -> "${Environment.DIRECTORY_DOWNLOADS}/VideoDownloader"
+          quality.isAudioOnly -> "${Environment.DIRECTORY_MUSIC}/VideoDownloader"
+          else -> "${Environment.DIRECTORY_MOVIES}/VideoDownloader"
         }
       val values =
         ContentValues().apply {
@@ -1336,22 +1624,31 @@ class YoutubeDlVideoRepository(
       }
     }
 
+    val isDocument = isDocumentExtension(source.extension)
     @Suppress("DEPRECATION")
     val baseDir =
       Environment.getExternalStoragePublicDirectory(
-        if (quality.isAudioOnly) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES,
+        when {
+          isDocument -> Environment.DIRECTORY_DOWNLOADS
+          quality.isAudioOnly -> Environment.DIRECTORY_MUSIC
+          else -> Environment.DIRECTORY_MOVIES
+        },
       )
     val targetDir = File(baseDir, "VideoDownloader").apply { mkdirs() }
     val destFile = File(targetDir, displayName)
     source.copyTo(destFile, overwrite = true)
-    if (quality.isAudioOnly && !syncedLrc.isNullOrBlank()) {
+    if (!isDocument && quality.isAudioOnly && !syncedLrc.isNullOrBlank()) {
       runCatching {
         File(targetDir, "${destFile.nameWithoutExtension}.lrc").writeText(syncedLrc, Charsets.UTF_8)
       }
     }
     val scannedUri = scanMediaFile(destFile, mimeType) ?: Uri.fromFile(destFile)
     val folderName =
-      if (quality.isAudioOnly) "Music/VideoDownloader" else "Movies/VideoDownloader"
+      when {
+        isDocument -> "Download/VideoDownloader"
+        quality.isAudioOnly -> "Music/VideoDownloader"
+        else -> "Movies/VideoDownloader"
+      }
     return DownloadedItem(
       id = scannedUri.toString(),
       fileName = displayName,

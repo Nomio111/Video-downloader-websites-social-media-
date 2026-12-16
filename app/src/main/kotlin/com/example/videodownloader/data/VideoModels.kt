@@ -44,6 +44,38 @@ enum class MusicSource(val label: String) {
   YOUTUBE("YouTube"),
 }
 
+enum class CinemaCategory(val label: String) {
+  ALL("All"),
+  MOVIES("Movies"),
+  ANIME("Anime"),
+}
+
+enum class CinemaSource(val label: String) {
+  AUTO("Auto"),
+  RUTUBE("Rutube"),
+  ARCHIVE("Archive.org"),
+  YOUTUBE("YouTube"),
+}
+
+enum class BookCategory(val label: String) {
+  ALL("All"),
+  BOOKS("Books"),
+  MANGA("Manga"),
+}
+
+enum class BookFormat(val label: String, val extension: String) {
+  PDF("PDF", "pdf"),
+  EPUB("EPUB", "epub"),
+  CBZ("CBZ", "cbz"),
+}
+
+enum class BookSource(val label: String) {
+  AUTO("Auto"),
+  MANGADEX("MangaDex"),
+  ARCHIVE("Archive.org"),
+  OPEN_LIBRARY("Open Library"),
+}
+
 enum class EngineUpdateChannel(val label: String) {
   STABLE("Stable"),
   NIGHTLY("Nightly"),
@@ -123,6 +155,82 @@ data class MusicCollectionResult(
   val isSpotifyCollection: Boolean = false,
 )
 
+data class CinemaSearchResult(
+  val id: String,
+  val title: String,
+  val author: String? = null,
+  val authorId: String? = null,
+  val categoryLabel: String? = null,
+  val year: String? = null,
+  val durationSeconds: Int? = null,
+  val thumbnailUrl: String? = null,
+  val downloadUrl: String,
+  val sourceLabel: String,
+)
+
+data class CinemaSearchCollection(
+  val results: List<CinemaSearchResult> = emptyList(),
+)
+
+data class BookSearchResult(
+  val id: String,
+  val title: String,
+  val author: String? = null,
+  val year: String? = null,
+  val language: String? = null,
+  val isManga: Boolean = false,
+  val hasDownloadableChapters: Boolean = false,
+  val thumbnailUrl: String? = null,
+  val targetUrl: String,
+  val webUrl: String,
+  val sourceLabel: String,
+)
+
+data class BookSearchCollection(
+  val results: List<BookSearchResult> = emptyList(),
+)
+
+data class MangaChapter(
+  val id: String,
+  val chapterNumber: String? = null,
+  val volume: String? = null,
+  val title: String? = null,
+  val language: String? = null,
+  val pageCount: Int = 0,
+  val downloadSpec: String,
+)
+
+enum class MangaChapterLanguageFilter(val label: String, val code: String?) {
+  ALL("All", null),
+  RU("RU", "RU"),
+  EN("EN", "EN"),
+}
+
+enum class SavedMediaKind {
+  MANGA,
+  BOOK,
+  MOVIE,
+}
+
+data class MediaBookmark(
+  val id: String,
+  val kind: SavedMediaKind,
+  val title: String,
+  val subtitle: String? = null,
+  val thumbnailUrl: String? = null,
+  val targetUrl: String,
+  val webUrl: String,
+  val sourceLabel: String,
+  val author: String? = null,
+  val authorId: String? = null,
+  val lastKnownCount: Int = 0,
+  val latestReleaseLabel: String? = null,
+  val newUpdatesCount: Int = 0,
+  val latestUpdateLabel: String? = null,
+  val lastCheckedAtMs: Long = 0L,
+  val addedAtMs: Long = 0L,
+)
+
 data class DownloadRequestOptions(
   val url: String,
   val quality: VideoQuality,
@@ -139,6 +247,8 @@ data class DownloadRequestOptions(
   val embedLyrics: Boolean = true,
   val musicMetadata: MusicTrackMetadata? = null,
   val preferredMusicSource: MusicSource = MusicSource.AUTO,
+  val preferredBookFormat: BookFormat = BookFormat.PDF,
+  val documentExtension: String? = null,
 )
 
 data class QueuedDownloadTask(
@@ -259,6 +369,29 @@ interface VideoRepository {
   ): MusicCollectionResult = MusicCollectionResult()
 
   fun cancelMusicSearch() = Unit
+
+  suspend fun searchCinema(
+    query: String,
+    category: CinemaCategory = CinemaCategory.ALL,
+    source: CinemaSource = CinemaSource.AUTO,
+    fullLengthOnly: Boolean = false,
+  ): CinemaSearchCollection = CinemaSearchCollection()
+
+  fun cancelCinemaSearch() = Unit
+
+  suspend fun searchBooksAndManga(
+    query: String,
+    category: BookCategory = BookCategory.ALL,
+    source: BookSource = BookSource.AUTO,
+  ): BookSearchCollection = BookSearchCollection()
+
+  suspend fun fetchMangaChapters(mangaId: String): List<MangaChapter> = emptyList()
+
+  fun cancelBookSearch() = Unit
+
+  suspend fun fetchCinemaSeriesEpisodes(seed: CinemaSearchResult): List<CinemaSearchResult> = emptyList()
+
+  fun cancelCinemaSeriesFetch() = Unit
 
   suspend fun pruneOrphanedPartialJobs(retainedProcessIds: Set<String>) = Unit
 }

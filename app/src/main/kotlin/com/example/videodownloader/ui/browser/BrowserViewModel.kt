@@ -30,6 +30,14 @@ data class DetectedEmbedFrame(
   val dimensionsLabel: String? = null,
 )
 
+sealed interface DownloadTriggerOutcome {
+  data class Captured(val media: DetectedMedia) : DownloadTriggerOutcome
+
+  data object BlockedAd : DownloadTriggerOutcome
+
+  data object Unsupported : DownloadTriggerOutcome
+}
+
 data class BrowserUiState(
   val addressBarInput: String = "",
   val currentUrl: String? = null,
@@ -286,6 +294,48 @@ class BrowserViewModel(
       ) ?: return
 
     submitCandidatesForVerification(listOf(candidate))
+  }
+
+  fun onDownloadTriggered(
+    url: String,
+    userAgent: String?,
+    contentDisposition: String?,
+    mimeType: String?,
+    contentLengthBytes: Long,
+  ): DownloadTriggerOutcome {
+    if (shouldBlockNavigation(url)) {
+      return DownloadTriggerOutcome.BlockedAd
+    }
+    val snapshot = _uiState.value
+    val candidate =
+      MediaSniffer.fromDownloadTrigger(
+        url = url,
+        mimeType = mimeType,
+        contentDisposition = contentDisposition,
+        contentLengthBytes = contentLengthBytes,
+        pageUrl = snapshot.currentUrl,
+        pageTitle = snapshot.pageTitle,
+        userAgent = userAgent,
+      ) ?: return DownloadTriggerOutcome.Unsupported
+
+    synchronized(probeLock) {
+      if (candidate.url in suppressedChildUrls) {
+        return DownloadTriggerOutcome.Unsupported
+      }
+      seenCandidateUrls.add(candidate.url)
+    }
+
+    _uiState.update { current ->
+      val combinedPool = current.detectedMedia + current.suspectedAds.map { it.media }
+      val merged = MediaSniffer.mergeCandidate(combinedPool, candidate)
+      val classified = AdClassifier.classify(merged)
+      current.copy(
+        detectedMedia = classified.mainMedia,
+        suspectedAds = classified.suspectedAds,
+      )
+    }
+
+    return DownloadTriggerOutcome.Captured(candidate)
   }
 
   fun onDomScanResult(

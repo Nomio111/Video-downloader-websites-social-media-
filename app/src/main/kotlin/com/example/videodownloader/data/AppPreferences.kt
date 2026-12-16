@@ -60,6 +60,33 @@ interface SettingsStore {
 
   fun getMusicSource(): MusicSource = MusicSource.AUTO
   fun setMusicSource(source: MusicSource) = Unit
+
+  fun getHiddenHistoryItemIds(): Set<String> = emptySet()
+  fun setHiddenHistoryItemIds(ids: Set<String>) = Unit
+
+  fun getCinemaCategory(): CinemaCategory = CinemaCategory.ALL
+  fun setCinemaCategory(category: CinemaCategory) = Unit
+
+  fun getCinemaSource(): CinemaSource = CinemaSource.AUTO
+  fun setCinemaSource(source: CinemaSource) = Unit
+
+  fun isCinemaFullLengthOnly(): Boolean = false
+  fun setCinemaFullLengthOnly(enabled: Boolean) = Unit
+
+  fun getBookCategory(): BookCategory = BookCategory.ALL
+  fun setBookCategory(category: BookCategory) = Unit
+
+  fun getBookFormat(): BookFormat = BookFormat.PDF
+  fun setBookFormat(format: BookFormat) = Unit
+
+  fun getBookSource(): BookSource = BookSource.AUTO
+  fun setBookSource(source: BookSource) = Unit
+
+  fun isUseBrowserCookiesEnabled(): Boolean = true
+  fun setUseBrowserCookiesEnabled(enabled: Boolean) = Unit
+
+  fun getMediaBookmarks(): List<MediaBookmark> = emptyList()
+  fun setMediaBookmarks(bookmarks: List<MediaBookmark>) = Unit
 }
 
 /** Encodes/decodes custom quick sites as tab-separated lines for SharedPreferences storage. */
@@ -291,6 +318,98 @@ class AppPreferences(context: Context) : SettingsStore {
     prefs.edit().putString(KEY_MUSIC_SOURCE, source.name).apply()
   }
 
+  override fun getHiddenHistoryItemIds(): Set<String> {
+    val raw = prefs.getString(KEY_HIDDEN_HISTORY_IDS, null).orEmpty()
+    if (raw.isBlank()) return emptySet()
+    return raw
+      .lineSequence()
+      .map { it.trim() }
+      .filter { it.isNotEmpty() }
+      .toCollection(LinkedHashSet())
+  }
+
+  override fun setHiddenHistoryItemIds(ids: Set<String>) {
+    val encoded =
+      ids
+        .asSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .toList()
+        .takeLast(MAX_HIDDEN_HISTORY_IDS)
+        .joinToString("\n")
+    prefs.edit().apply {
+      if (encoded.isEmpty()) remove(KEY_HIDDEN_HISTORY_IDS) else putString(KEY_HIDDEN_HISTORY_IDS, encoded)
+      apply()
+    }
+  }
+
+  override fun getCinemaCategory(): CinemaCategory {
+    val raw = prefs.getString(KEY_CINEMA_CATEGORY, CinemaCategory.ALL.name)
+    return CinemaCategory.entries.firstOrNull { it.name == raw } ?: CinemaCategory.ALL
+  }
+
+  override fun setCinemaCategory(category: CinemaCategory) {
+    prefs.edit().putString(KEY_CINEMA_CATEGORY, category.name).apply()
+  }
+
+  override fun getCinemaSource(): CinemaSource {
+    val raw = prefs.getString(KEY_CINEMA_SOURCE, CinemaSource.AUTO.name)
+    return CinemaSource.entries.firstOrNull { it.name == raw } ?: CinemaSource.AUTO
+  }
+
+  override fun setCinemaSource(source: CinemaSource) {
+    prefs.edit().putString(KEY_CINEMA_SOURCE, source.name).apply()
+  }
+
+  override fun isCinemaFullLengthOnly(): Boolean =
+    prefs.getBoolean(KEY_CINEMA_FULL_LENGTH_ONLY, false)
+
+  override fun setCinemaFullLengthOnly(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_CINEMA_FULL_LENGTH_ONLY, enabled).apply()
+  }
+
+  override fun getBookCategory(): BookCategory {
+    val raw = prefs.getString(KEY_BOOK_CATEGORY, BookCategory.ALL.name)
+    return BookCategory.entries.firstOrNull { it.name == raw } ?: BookCategory.ALL
+  }
+
+  override fun setBookCategory(category: BookCategory) {
+    prefs.edit().putString(KEY_BOOK_CATEGORY, category.name).apply()
+  }
+
+  override fun getBookFormat(): BookFormat {
+    val raw = prefs.getString(KEY_BOOK_FORMAT, BookFormat.PDF.name)
+    return BookFormat.entries.firstOrNull { it.name == raw } ?: BookFormat.PDF
+  }
+
+  override fun setBookFormat(format: BookFormat) {
+    prefs.edit().putString(KEY_BOOK_FORMAT, format.name).apply()
+  }
+
+  override fun getBookSource(): BookSource {
+    val raw = prefs.getString(KEY_BOOK_SOURCE, BookSource.AUTO.name)
+    return BookSource.entries.firstOrNull { it.name == raw } ?: BookSource.AUTO
+  }
+
+  override fun setBookSource(source: BookSource) {
+    prefs.edit().putString(KEY_BOOK_SOURCE, source.name).apply()
+  }
+
+  override fun isUseBrowserCookiesEnabled(): Boolean =
+    prefs.getBoolean(KEY_USE_BROWSER_COOKIES, true)
+
+  override fun setUseBrowserCookiesEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_USE_BROWSER_COOKIES, enabled).apply()
+  }
+
+  override fun getMediaBookmarks(): List<MediaBookmark> =
+    MediaBookmarkCodec.decode(prefs.getString(KEY_MEDIA_BOOKMARKS, null))
+
+  override fun setMediaBookmarks(bookmarks: List<MediaBookmark>) {
+    val encoded = MediaBookmarkCodec.encode(bookmarks)
+    prefs.edit().putString(KEY_MEDIA_BOOKMARKS, encoded).apply()
+  }
+
   private companion object {
     const val KEY_SELECTED_QUALITY = "selected_quality"
     const val KEY_AUDIO_FORMAT = "audio_format"
@@ -312,5 +431,15 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_AUDIO_BITRATE = "audio_bitrate"
     const val KEY_EMBED_LYRICS = "embed_lyrics"
     const val KEY_MUSIC_SOURCE = "music_source"
+    const val KEY_HIDDEN_HISTORY_IDS = "hidden_history_ids"
+    const val KEY_CINEMA_CATEGORY = "cinema_category"
+    const val KEY_CINEMA_SOURCE = "cinema_source"
+    const val KEY_CINEMA_FULL_LENGTH_ONLY = "cinema_full_length_only"
+    const val KEY_BOOK_CATEGORY = "book_category"
+    const val KEY_BOOK_FORMAT = "book_format"
+    const val KEY_BOOK_SOURCE = "book_source"
+    const val KEY_USE_BROWSER_COOKIES = "use_browser_cookies"
+    const val KEY_MEDIA_BOOKMARKS = "media_bookmarks"
+    const val MAX_HIDDEN_HISTORY_IDS = 500
   }
 }

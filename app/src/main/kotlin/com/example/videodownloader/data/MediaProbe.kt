@@ -41,6 +41,7 @@ class HttpMediaProbeClient(
           DetectedMediaType.HLS -> probeHls(candidate)
           DetectedMediaType.DASH -> probeDash(candidate)
           DetectedMediaType.VIDEO -> probeProgressiveVideo(candidate)
+          DetectedMediaType.DOCUMENT -> probeDocument(candidate)
         }
       }.getOrElse { err ->
         ProbeOutcome.Rejected(err.message ?: "Probe failed")
@@ -231,6 +232,58 @@ class HttpMediaProbeClient(
     return ProbeOutcome.Verified(media = enriched)
   }
 
+  private fun probeDocument(candidate: DetectedMedia): ProbeOutcome {
+    val head = openFollowedConnection(candidate, sendByteRange = false, method = "HEAD")
+    val probe =
+      if (head != null && head.statusCode in 200..299) {
+        head
+      } else {
+        head?.disconnect()
+        val ranged = openFollowedConnection(candidate, sendByteRange = true, method = "GET")
+        if (ranged != null && ranged.statusCode in listOf(400, 405, 501)) {
+          ranged.disconnect()
+          openFollowedConnection(candidate, sendByteRange = false, method = "GET")
+        } else {
+          ranged
+        }
+      }
+
+    if (probe == null) {
+      return ProbeOutcome.Rejected("Unreachable document URL")
+    }
+
+    try {
+      val code = probe.statusCode
+      if (code == 204 || code !in 200..299) {
+        return ProbeOutcome.Rejected("HTTP $code")
+      }
+      val ct = probe.contentType.lowercase()
+      if (isHtmlOrNonDocumentMime(ct)) {
+        return ProbeOutcome.Rejected("Non-document Content-Type ($ct)")
+      }
+      val totalBytes =
+        parseContentRangeTotal(probe.contentRange)
+          ?: probe.contentLength.takeIf { it >= 0L }
+      if (totalBytes != null && totalBytes < MIN_DOCUMENT_SIZE_BYTES) {
+        return ProbeOutcome.Rejected("Document too small (${totalBytes} B)")
+      }
+      val dispName =
+        MediaSniffer.parseContentDispositionFileName(probe.contentDisposition)
+      val dispExt =
+        dispName?.substringAfterLast('.', "")?.lowercase()?.takeIf { it in setOf("pdf", "epub", "fb2", "cbz") }
+      return ProbeOutcome.Verified(
+        media =
+          candidate.copy(
+            fileName = dispName ?: candidate.fileName,
+            fileSizeBytes = totalBytes ?: candidate.fileSizeBytes,
+            extensionHint = dispExt ?: candidate.extensionHint,
+          ),
+      )
+    } finally {
+      probe.disconnect()
+    }
+  }
+
   private data class ManifestFetchResult(
     val statusCode: Int,
     val finalUrl: String,
@@ -266,6 +319,7 @@ class HttpMediaProbeClient(
     val contentType: String,
     val contentLength: Long,
     val contentRange: String?,
+    val contentDisposition: String?,
   ) {
     fun disconnect() {
       runCatching { connection.disconnect() }
@@ -317,6 +371,7 @@ class HttpMediaProbeClient(
       val ct = conn.contentType?.substringBefore(';')?.trim().orEmpty()
       val length = conn.contentLengthLong
       val contentRange = conn.getHeaderField("Content-Range")
+      val contentDisposition = conn.getHeaderField("Content-Disposition")
       return OpenedConnection(
         connection = conn,
         statusCode = code,
@@ -324,6 +379,7 @@ class HttpMediaProbeClient(
         contentType = ct,
         contentLength = length,
         contentRange = contentRange,
+        contentDisposition = contentDisposition,
       )
     }
     return null
@@ -370,8 +426,18 @@ class HttpMediaProbeClient(
       contentType == "application/xhtml+xml"
   }
 
+  private fun isHtmlOrNonDocumentMime(contentType: String): Boolean {
+    if (contentType.isBlank()) return false
+    return contentType.startsWith("text/html") ||
+      contentType.startsWith("image/") ||
+      contentType == "application/json" ||
+      contentType == "application/javascript" ||
+      contentType == "application/xhtml+xml"
+  }
+
   companion object {
     const val MIN_VIDEO_SIZE_BYTES = 250 * 1024L
+    const val MIN_DOCUMENT_SIZE_BYTES = 2 * 1024L
     const val MIN_HLS_DURATION_SECONDS = 3
     private const val MAX_REDIRECTS = 5
     private const val CONNECT_TIMEOUT_MS = 10_000

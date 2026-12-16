@@ -118,8 +118,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DetectedMedia
+import com.example.videodownloader.data.DetectedMediaType
 import com.example.videodownloader.data.DownloadHttpHeaders
 import com.example.videodownloader.data.DownloadRequestOptions
+import com.example.videodownloader.data.NetscapeCookieFormatter
 import com.example.videodownloader.data.QualityAdvisor
 import com.example.videodownloader.data.QuickSiteShortcut
 import com.example.videodownloader.data.SuspectedAdMedia
@@ -398,6 +400,48 @@ fun BrowserScreen(
             },
             onPopupBlocked = viewModel::onPopupBlocked,
             onFullscreenChanged = { isInFullscreenVideo = it },
+            onFileDownloadTriggered = { url, userAgent, contentDisposition, mimeType, contentLength ->
+              when (
+                val outcome =
+                  viewModel.onDownloadTriggered(
+                    url = url,
+                    userAgent = userAgent,
+                    contentDisposition = contentDisposition,
+                    mimeType = mimeType,
+                    contentLengthBytes = contentLength,
+                  )
+              ) {
+                DownloadTriggerOutcome.BlockedAd ->
+                  onShowMessage("Blocked ad redirect to ${formatHistoryHost(url)}")
+                DownloadTriggerOutcome.Unsupported ->
+                  onShowMessage("Unsupported download link (supported: video, audio, EPUB, PDF, FB2, CBZ)")
+                is DownloadTriggerOutcome.Captured -> {
+                  val captured = outcome.media
+                  if (captured.type == DetectedMediaType.DOCUMENT) {
+                    val options =
+                      buildDetectedDownloadOptions(
+                        media = captured,
+                        fallbackTitle = state.pageTitle,
+                        fallbackUserAgent =
+                          userAgent?.takeIf { it.isNotBlank() }
+                            ?: webViewHolder.effectiveUserAgent(state.isDesktopMode),
+                        quality = selectedQuality,
+                        audioFormat = selectedAudioFormat,
+                        audioBitrate = selectedAudioBitrate,
+                        includeSubtitles = includeSubtitles,
+                        timeRange = null,
+                        removeSponsors = removeSponsors,
+                        embedAudioMetadata = embedAudioMetadata,
+                        embedLyrics = embedLyrics,
+                      )
+                    onEnqueueDownload(options)
+                    onShowMessage("Downloading document: ${captured.title ?: captured.fileName}")
+                  } else {
+                    showDetectedSheet = true
+                  }
+                }
+              }
+            },
           )
         }
       }
@@ -405,6 +449,8 @@ fun BrowserScreen(
 
     if (!state.isOnStartPage && !isInFullscreenVideo) {
       val count = state.detectedMedia.size
+      val hasDocuments = state.detectedMedia.any { it.type == DetectedMediaType.DOCUMENT }
+      val hasVideos = state.detectedMedia.any { it.type != DetectedMediaType.DOCUMENT }
       val adsCount = state.suspectedAds.size
       val embedsCount = state.detectedEmbeds.size
       ExtendedFloatingActionButton(
@@ -449,6 +495,8 @@ fun BrowserScreen(
         text = {
           Text(
             when {
+              count > 0 && hasDocuments && hasVideos -> "Media ($count)"
+              count > 0 && hasDocuments -> "Books ($count)"
               count > 0 -> "Videos ($count)"
               embedsCount > 0 -> "Players ($embedsCount)"
               adsCount > 0 -> "Short / Ads ($adsCount)"
@@ -1024,6 +1072,7 @@ private fun EmbeddedWebView(
   onAdRedirectBlocked: (String) -> Unit,
   onPopupBlocked: (String?) -> Unit,
   onFullscreenChanged: (Boolean) -> Unit,
+  onFileDownloadTriggered: (String, String?, String?, String?, Long) -> Unit,
 ) {
   val latestOnPageStarted by rememberUpdatedState(onPageStarted)
   val latestOnPageFinished by rememberUpdatedState(onPageFinished)
@@ -1036,6 +1085,7 @@ private fun EmbeddedWebView(
   val latestOnAdRedirectBlocked by rememberUpdatedState(onAdRedirectBlocked)
   val latestOnPopupBlocked by rememberUpdatedState(onPopupBlocked)
   val latestOnFullscreenChanged by rememberUpdatedState(onFullscreenChanged)
+  val latestOnFileDownloadTriggered by rememberUpdatedState(onFileDownloadTriggered)
 
   AndroidView(
     modifier = Modifier.fillMaxSize(),
@@ -1068,6 +1118,9 @@ private fun EmbeddedWebView(
             onAdRedirectBlocked = { latestOnAdRedirectBlocked(it) },
             onPopupBlocked = { latestOnPopupBlocked(it) },
             onFullscreenChanged = { latestOnFullscreenChanged(it) },
+            onFileDownloadTriggered = { url, ua, disp, mime, len ->
+              latestOnFileDownloadTriggered(url, ua, disp, mime, len)
+            },
           ).also { created ->
             webViewHolder.webView = created
           }
@@ -1117,6 +1170,7 @@ private fun createConfiguredWebView(
   onAdRedirectBlocked: (String) -> Unit,
   onPopupBlocked: (String?) -> Unit,
   onFullscreenChanged: (Boolean) -> Unit,
+  onFileDownloadTriggered: (String, String?, String?, String?, Long) -> Unit,
 ): WebView {
   val rawDefaultUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
   val cleanMobileUa = rawDefaultUa.replace("; wv)", ")").replace("; wv;", ";")
@@ -1263,6 +1317,12 @@ private fun createConfiguredWebView(
           onFullscreenChanged(false)
         }
       }
+
+    setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
+      if (!url.isNullOrBlank()) {
+        onFileDownloadTriggered(url, userAgent, contentDisposition, mimeType, contentLength)
+      }
+    }
   }
 }
 
@@ -1322,8 +1382,17 @@ private fun DetectedVideosSheet(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        val sheetTitle =
+          when {
+            detectedMedia.any { it.type == DetectedMediaType.DOCUMENT } &&
+              detectedMedia.any { it.type != DetectedMediaType.DOCUMENT } ->
+              "Media & books (${detectedMedia.size})"
+            detectedMedia.isNotEmpty() && detectedMedia.all { it.type == DetectedMediaType.DOCUMENT } ->
+              "Books & docs (${detectedMedia.size})"
+            else -> "Videos on this page (${detectedMedia.size})"
+          }
         Text(
-          text = "Videos on this page (${detectedMedia.size})",
+          text = sheetTitle,
           style = MaterialTheme.typography.titleLarge,
           modifier = Modifier.weight(1f),
         )
@@ -1454,8 +1523,8 @@ private fun DetectedVideosSheet(
             ) {
               Text(
                 text =
-                  "No playable video streams detected yet (empty stubs, tiny files, and subtitle playlists are filtered out).\n" +
-                    "Tap Play on the video in the page, then tap Rescan — or extract the page directly with yt-dlp below.",
+                  "No playable streams or documents detected yet (empty stubs, tiny files, and subtitle playlists are filtered out).\n" +
+                    "Tap Play on the video (or Rescan to capture EPUB/PDF/FB2/CBZ links) — or extract the page directly with yt-dlp below.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(12.dp),
               )
@@ -1662,15 +1731,32 @@ private fun DetectedMediaCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
+        val isDocument = media.type == DetectedMediaType.DOCUMENT
+        val badgeText =
+          if (isDocument) {
+            media.extensionHint?.uppercase()?.takeIf { it.isNotBlank() } ?: media.type.badge
+          } else {
+            media.type.badge
+          }
         Surface(
-          color = MaterialTheme.colorScheme.primaryContainer,
+          color =
+            if (isDocument) {
+              MaterialTheme.colorScheme.secondaryContainer
+            } else {
+              MaterialTheme.colorScheme.primaryContainer
+            },
           shape = RoundedCornerShape(6.dp),
         ) {
           Text(
-            text = media.type.badge,
+            text = badgeText,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            color =
+              if (isDocument) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+              } else {
+                MaterialTheme.colorScheme.onPrimaryContainer
+              },
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
           )
         }
@@ -1750,6 +1836,22 @@ private fun DetectedMediaCard(
   }
 }
 
+private fun collectBrowserCookies(vararg urls: String?): Map<String, String> {
+  val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull() ?: return emptyMap()
+  val cookiesMap = linkedMapOf<String, String>()
+  urls
+    .asSequence()
+    .filterNotNull()
+    .flatMap { NetscapeCookieFormatter.cookieLookupUrls(it).asSequence() }
+    .distinct()
+    .forEach { lookupUrl ->
+      cookieManager.getCookie(lookupUrl)?.takeIf { it.isNotBlank() }?.let { raw ->
+        cookiesMap[lookupUrl] = raw
+      }
+    }
+  return cookiesMap
+}
+
 private fun buildDetectedDownloadOptions(
   media: DetectedMedia,
   fallbackTitle: String?,
@@ -1763,23 +1865,23 @@ private fun buildDetectedDownloadOptions(
   embedAudioMetadata: Boolean = true,
   embedLyrics: Boolean = true,
 ): DownloadRequestOptions {
-  val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull()
-  val cookiesMap = linkedMapOf<String, String>()
-  cookieManager?.getCookie(media.url)?.takeIf { it.isNotBlank() }?.let {
-    cookiesMap[media.url] = it
-  }
-  media.pageUrl?.let { pUrl ->
-    cookieManager?.getCookie(pUrl)?.takeIf { it.isNotBlank() }?.let {
-      cookiesMap[pUrl] = it
+  val isDocument = media.type == DetectedMediaType.DOCUMENT
+  val cookiesMap = collectBrowserCookies(media.url, media.pageUrl)
+  val resolvedTitle =
+    if (isDocument) {
+      media.title?.takeIf { it.isNotBlank() }
+        ?: media.fileName.substringBeforeLast('.').takeIf { it.isNotBlank() }
+        ?: fallbackTitle
+    } else {
+      media.title ?: fallbackTitle
     }
-  }
 
   return DownloadRequestOptions(
     url = media.url,
-    quality = quality,
+    quality = if (isDocument) VideoQuality.BEST else quality,
     audioFormat = audioFormat,
     includeSubtitles = includeSubtitles,
-    customTitle = media.title ?: fallbackTitle,
+    customTitle = resolvedTitle,
     pageUrl = media.pageUrl,
     headers =
       DownloadHttpHeaders(
@@ -1788,12 +1890,13 @@ private fun buildDetectedDownloadOptions(
         userAgent = media.userAgent ?: fallbackUserAgent.takeIf { it.isNotBlank() },
         cookiesByUrl = cookiesMap,
       ),
-    allowDirectFallback = media.isDirectVideoFile,
-    timeRange = timeRange,
+    allowDirectFallback = isDocument || media.isDirectVideoFile,
+    timeRange = if (isDocument) null else timeRange,
     removeSponsors = removeSponsors,
     embedAudioMetadata = embedAudioMetadata,
     audioBitrate = audioBitrate,
     embedLyrics = embedLyrics,
+    documentExtension = if (isDocument) media.extensionHint else null,
   )
 }
 
@@ -1809,13 +1912,7 @@ private fun buildPageYtDlpOptions(
   embedAudioMetadata: Boolean = true,
   embedLyrics: Boolean = true,
 ): DownloadRequestOptions {
-  val cookie = runCatching { CookieManager.getInstance().getCookie(pageUrl) }.getOrNull()
-  val cookiesMap =
-    if (!cookie.isNullOrBlank()) {
-      mapOf(pageUrl to cookie)
-    } else {
-      emptyMap()
-    }
+  val cookiesMap = collectBrowserCookies(pageUrl)
   return DownloadRequestOptions(
     url = pageUrl,
     quality = quality,

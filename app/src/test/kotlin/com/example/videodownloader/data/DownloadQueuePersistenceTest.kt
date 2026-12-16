@@ -65,6 +65,8 @@ class DownloadQueuePersistenceTest {
                 spotifyUrl = "https://open.spotify.com/track/3n3Ppam7vgaVa1iaRUc9Lp",
               ),
             preferredMusicSource = MusicSource.SOUNDCLOUD,
+            preferredBookFormat = BookFormat.CBZ,
+            documentExtension = "fb2",
           ),
       )
     val input =

@@ -144,6 +144,10 @@ object DownloadQueueCodec {
     val musicSourceName = map["preferredMusicSource"] as? String
     val preferredMusicSource =
       MusicSource.entries.firstOrNull { it.name == musicSourceName } ?: MusicSource.AUTO
+    val bookFormatName = map["preferredBookFormat"] as? String
+    val preferredBookFormat =
+      BookFormat.entries.firstOrNull { it.name == bookFormatName } ?: BookFormat.PDF
+    val documentExtension = map["documentExtension"] as? String
 
     return DownloadRequestOptions(
       url = url,
@@ -161,6 +165,8 @@ object DownloadQueueCodec {
       embedLyrics = embedLyrics,
       musicMetadata = musicMetadata,
       preferredMusicSource = preferredMusicSource,
+      preferredBookFormat = preferredBookFormat,
+      documentExtension = documentExtension,
     )
   }
 
@@ -263,6 +269,8 @@ object DownloadQueueCodec {
     appendBooleanField("embedLyrics", options.embedLyrics)
     appendNullableObjectField("musicMetadata", options.musicMetadata) { appendMusicMetadata(it) }
     appendStringField("preferredMusicSource", options.preferredMusicSource.name)
+    appendStringField("preferredBookFormat", options.preferredBookFormat.name)
+    appendNullableStringField("documentExtension", options.documentExtension)
     append('}')
   }
 

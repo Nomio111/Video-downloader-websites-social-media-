@@ -4,11 +4,13 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 import com.example.videodownloader.data.AndroidNetworkConnectivityMonitor
 import com.example.videodownloader.data.AppPreferences
 import com.example.videodownloader.data.FileDownloadQueueStore
 import com.example.videodownloader.data.GitHubAppUpdateRepository
+import com.example.videodownloader.data.NetscapeCookieFormatter
 import com.example.videodownloader.data.YoutubeDlVideoRepository
 import com.example.videodownloader.notifications.DownloadNotifier
 import com.example.videodownloader.service.DownloadQueueManager
@@ -56,7 +58,12 @@ class VideoDownloaderApp : Application() {
   override fun onCreate() {
     super.onCreate()
     preferences = AppPreferences(this)
-    repository = YoutubeDlVideoRepository(this, settingsStore = preferences)
+    repository =
+      YoutubeDlVideoRepository(
+        appContext = this,
+        settingsStore = preferences,
+        browserCookieProvider = ::collectWebViewCookiesForUrl,
+      )
     appUpdateRepository = GitHubAppUpdateRepository(this, currentVersionName)
     val queueStore = FileDownloadQueueStore(File(filesDir, "download_queue_state.json"))
     val networkMonitor = AndroidNetworkConnectivityMonitor(this)
@@ -114,6 +121,18 @@ class VideoDownloaderApp : Application() {
 
     preferences.setLastAutoUpdateCheckMs(now)
     runCatching { repository.updateEngine(preferences.getUpdateChannel()) }
+  }
+
+  private fun collectWebViewCookiesForUrl(targetUrl: String): Map<String, String> {
+    val manager = runCatching { CookieManager.getInstance() }.getOrNull() ?: return emptyMap()
+    val result = linkedMapOf<String, String>()
+    for (lookupUrl in NetscapeCookieFormatter.cookieLookupUrls(targetUrl)) {
+      val raw = runCatching { manager.getCookie(lookupUrl) }.getOrNull()?.trim()
+      if (!raw.isNullOrBlank()) {
+        result[lookupUrl] = raw
+      }
+    }
+    return result
   }
 
   private fun resolveInstalledVersionName(): String =

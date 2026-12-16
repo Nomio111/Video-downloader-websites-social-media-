@@ -14,13 +14,19 @@ import com.example.videodownloader.data.PlaylistEntry
 import com.example.videodownloader.data.PlaylistInfo
 import com.example.videodownloader.data.QueuedDownloadTask
 import com.example.videodownloader.data.VideoQuality
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
 class MainScreenTest {
   @get:Rule val composeTestRule = createAndroidComposeRule<ComponentActivity>()
 
-  private fun setScreenContent(state: MainUiState) {
+  private fun setScreenContent(
+    state: MainUiState,
+    onRemoveFromHistory: (DownloadedItem) -> Unit = {},
+    onClearHistory: () -> Unit = {},
+    onDeleteItem: (DownloadedItem) -> Unit = {},
+  ) {
     composeTestRule.setContent {
       MainScreenContent(
         state = state,
@@ -45,7 +51,9 @@ class MainScreenTest {
         onClearCacheClicked = {},
         onOpenItem = {},
         onShareItem = {},
-        onDeleteItem = {},
+        onRemoveFromHistory = onRemoveFromHistory,
+        onClearHistory = onClearHistory,
+        onDeleteItem = onDeleteItem,
       )
     }
   }
@@ -66,6 +74,8 @@ class MainScreenTest {
     composeTestRule.onNodeWithText("Skip YouTube sponsors").assertExists()
     composeTestRule.onNodeWithText("Download folder").assertExists()
     composeTestRule.onNodeWithText("Choose folder").assertExists()
+    composeTestRule.onNodeWithText("Use browser cookies for yt-dlp").assertExists()
+    composeTestRule.onNodeWithText("Open YouTube in Browser to sign in").assertExists()
   }
 
   @Test
@@ -156,5 +166,41 @@ class MainScreenTest {
     composeTestRule.onNodeWithText("My Playlist").assertExists()
     composeTestRule.onNodeWithText("1. First Video").assertExists()
     composeTestRule.onNodeWithText("Download (1)").assertExists()
+  }
+
+  @Test
+  fun downloadedItemCardSupportsRemoveFromHistoryClearHistoryAndDelete() {
+    val item =
+      DownloadedItem(
+        id = "item-1",
+        fileName = "concert_clip.mp4",
+        contentUri = "content://media/1",
+        mimeType = "video/mp4",
+        sizeBytes = 4_200_000L,
+      )
+    var removedItem: DownloadedItem? = null
+    var clearedCount = 0
+    var deletedItem: DownloadedItem? = null
+
+    setScreenContent(
+      state =
+        MainUiState(
+          engineInitState = EngineInitState.Ready,
+          downloadedItems = listOf(item),
+        ),
+      onRemoveFromHistory = { removedItem = it },
+      onClearHistory = { clearedCount++ },
+      onDeleteItem = { deletedItem = it },
+    )
+
+    composeTestRule.onNodeWithText("Downloaded files (1)").assertExists()
+    composeTestRule.onNodeWithContentDescription("Remove from history").performClick()
+    assertEquals(item, removedItem)
+
+    composeTestRule.onNodeWithText("Clear history").performClick()
+    assertEquals(1, clearedCount)
+
+    composeTestRule.onNodeWithContentDescription("Delete file").performClick()
+    assertEquals(item, deletedItem)
   }
 }

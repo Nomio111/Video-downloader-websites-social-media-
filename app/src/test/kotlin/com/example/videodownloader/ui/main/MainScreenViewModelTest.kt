@@ -1262,6 +1262,120 @@ class MainScreenViewModelTest {
     job.cancel()
     queueScope.cancel()
   }
+
+  @Test
+  fun removeFromHistoryHidesItemPersistentlyWithoutDeletingFile() = runTest {
+    val repo = FakeVideoRepository()
+    val settings = FakeSettingsStore()
+    val first =
+      DownloadedItem(
+        id = "saved-1",
+        fileName = "clip_one.mp4",
+        contentUri = "content://media/external/video/media/101",
+        mimeType = "video/mp4",
+        sizeBytes = 2048L,
+      )
+    val second =
+      DownloadedItem(
+        id = "saved-2",
+        fileName = "clip_two.mp4",
+        contentUri = "content://media/external/video/media/102",
+        mimeType = "video/mp4",
+        sizeBytes = 4096L,
+      )
+    repo.savedItems.addAll(listOf(first, second))
+
+    val (vm1, scope1) = createHarness(repo = repo, settings = settings)
+    val job1 = launch { vm1.uiState.collect {} }
+    advanceUntilIdle()
+    assertEquals(2, vm1.uiState.value.downloadedItems.size)
+
+    vm1.removeFromHistory(first)
+    advanceUntilIdle()
+
+    // File stays intact in repository storage, but disappears from history even after refresh.
+    assertEquals(2, repo.savedItems.size)
+    assertEquals(listOf(second), vm1.uiState.value.downloadedItems)
+    vm1.refreshSavedItems()
+    advanceUntilIdle()
+    assertEquals(listOf(second), vm1.uiState.value.downloadedItems)
+
+    // Persists across ViewModel restart with the same SettingsStore.
+    val (vm2, scope2) = createHarness(repo = repo, settings = settings)
+    val job2 = launch { vm2.uiState.collect {} }
+    advanceUntilIdle()
+    assertEquals(listOf(second), vm2.uiState.value.downloadedItems)
+
+    // Undo / restore brings it back.
+    vm2.restoreToHistory(listOf(first))
+    advanceUntilIdle()
+    assertEquals(listOf(first, second), vm2.uiState.value.downloadedItems)
+
+    job1.cancel()
+    job2.cancel()
+    scope1.cancel()
+    scope2.cancel()
+  }
+
+  @Test
+  fun clearDownloadHistoryAndRestoreWorkWithoutDeletingFiles() = runTest {
+    val repo = FakeVideoRepository()
+    val settings = FakeSettingsStore()
+    val item =
+      DownloadedItem(
+        id = "saved-10",
+        fileName = "track.mp3",
+        contentUri = "content://media/external/audio/media/10",
+        mimeType = "audio/mpeg",
+        sizeBytes = 5_000_000L,
+      )
+    repo.savedItems.add(item)
+
+    val (vm, scope) = createHarness(repo = repo, settings = settings)
+    val job = launch { vm.uiState.collect {} }
+    advanceUntilIdle()
+    assertEquals(1, vm.uiState.value.downloadedItems.size)
+
+    vm.clearDownloadHistory()
+    advanceUntilIdle()
+    assertTrue(vm.uiState.value.downloadedItems.isEmpty())
+    assertEquals(1, repo.savedItems.size)
+
+    vm.refreshSavedItems()
+    advanceUntilIdle()
+    assertTrue(vm.uiState.value.downloadedItems.isEmpty())
+
+    vm.restoreToHistory(listOf(item))
+    advanceUntilIdle()
+    assertEquals(listOf(item), vm.uiState.value.downloadedItems)
+
+    job.cancel()
+    scope.cancel()
+  }
+
+  @Test
+  fun onUseBrowserCookiesChangedPersistsPreference() = runTest {
+    val settings = FakeSettingsStore()
+    val (vm1, scope1) = createHarness(settings = settings)
+    val job1 = launch { vm1.uiState.collect {} }
+    advanceUntilIdle()
+    assertTrue(vm1.uiState.value.useBrowserCookies)
+
+    vm1.onUseBrowserCookiesChanged(false)
+    advanceUntilIdle()
+    assertFalse(vm1.uiState.value.useBrowserCookies)
+    assertFalse(settings.isUseBrowserCookiesEnabled())
+
+    val (vm2, scope2) = createHarness(settings = settings)
+    val job2 = launch { vm2.uiState.collect {} }
+    advanceUntilIdle()
+    assertFalse(vm2.uiState.value.useBrowserCookies)
+
+    job1.cancel()
+    job2.cancel()
+    scope1.cancel()
+    scope2.cancel()
+  }
 }
 
 private class FakeNetworkConnectivityMonitor(
@@ -1292,6 +1406,8 @@ private class FakeSettingsStore : SettingsStore {
   private var autoCheckAppUpdates = true
   private var lastAppUpdateCheckMs = 0L
   private var skippedAppUpdateTag: String? = null
+  private var hiddenHistoryItemIds: Set<String> = emptySet()
+  private var useBrowserCookies: Boolean = true
 
   override fun getSelectedQuality(): VideoQuality = selectedQuality
   override fun setSelectedQuality(quality: VideoQuality) { selectedQuality = quality }
@@ -1328,6 +1444,10 @@ private class FakeSettingsStore : SettingsStore {
   override fun setAudioBitrate(bitrate: AudioBitrate) { audioBitrate = bitrate }
   override fun isEmbedLyricsEnabled(): Boolean = embedLyrics
   override fun setEmbedLyricsEnabled(enabled: Boolean) { embedLyrics = enabled }
+  override fun getHiddenHistoryItemIds(): Set<String> = hiddenHistoryItemIds
+  override fun setHiddenHistoryItemIds(ids: Set<String>) { hiddenHistoryItemIds = ids.toSet() }
+  override fun isUseBrowserCookiesEnabled(): Boolean = useBrowserCookies
+  override fun setUseBrowserCookiesEnabled(enabled: Boolean) { useBrowserCookies = enabled }
 }
 
 private class FakeAppUpdateRepository(

@@ -13,6 +13,7 @@ data class DomMediaCandidate(
   val durationSeconds: Int? = null,
   val isAutoLoopMuted: Boolean = false,
   val hasAdHint: Boolean = false,
+  val title: String? = null,
 )
 
 data class DomEmbedCandidate(
@@ -65,7 +66,7 @@ object BrowserDomScanner {
         } catch (e) {}
         return (trimmed.indexOf('http://') === 0 || trimmed.indexOf('https://') === 0) ? trimmed : '';
       }
-      function addMedia(url, mime, w, h, d, autoLoopMuted, adHint, baseUri) {
+      function addMedia(url, mime, w, h, d, autoLoopMuted, adHint, baseUri, title) {
         var resolved = resolveHttpUrl(url, baseUri);
         if (!resolved || seenMedia[resolved]) return;
         seenMedia[resolved] = true;
@@ -77,8 +78,20 @@ object BrowserDomScanner {
           height: Math.round(h || 0),
           duration: (isFinite(d) && d > 0) ? Math.round(d) : 0,
           autoLoopMuted: autoLoopMuted ? 1 : 0,
-          adHint: adHint ? 1 : 0
+          adHint: adHint ? 1 : 0,
+          title: title || ''
         });
+      }
+      function inferDocumentMime(url, attrType) {
+        var lower = String(url || '').toLowerCase();
+        var pathOnly = lower.split('?')[0].split('#')[0];
+        if (/\.epub$/.test(pathOnly) || /(?:^|[&?])(?:format|type|ext)=epub(?:&|$)/.test(lower)) return 'application/epub+zip';
+        if (/\.pdf$/.test(pathOnly) || /(?:^|[&?])(?:format|type|ext)=pdf(?:&|$)/.test(lower)) return 'application/pdf';
+        if (/\.fb2$/.test(pathOnly) || /(?:^|[&?])(?:format|type|ext)=fb2(?:&|$)/.test(lower)) return 'application/x-fictionbook+xml';
+        if (/\.cbz$/.test(pathOnly) || /(?:^|[&?])(?:format|type|ext)=cbz(?:&|$)/.test(lower)) return 'application/vnd.comicbook+zip';
+        var t = String(attrType || '').toLowerCase();
+        if (t.indexOf('epub') >= 0 || t.indexOf('pdf') >= 0 || t.indexOf('fictionbook') >= 0 || t.indexOf('comicbook') >= 0) return t;
+        return '';
       }
       function addEmbed(url, w, h, baseUri) {
         var resolved = resolveHttpUrl(url, baseUri);
@@ -139,7 +152,19 @@ object BrowserDomScanner {
         if (typeof root.querySelectorAll === 'function') {
           var metas = root.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]');
           for (var m = 0; m < metas.length && results.length < 60; m++) {
-            addMedia(metas[m].getAttribute('content'), '', 0, 0, 0, false, false, baseUri);
+            addMedia(metas[m].getAttribute('content'), '', 0, 0, 0, false, false, baseUri, '');
+          }
+
+          var links = root.querySelectorAll('a[href]');
+          var linkLimit = Math.min(links.length, 300);
+          for (var li = 0; li < linkLimit && results.length < 60; li++) {
+            var a = links[li];
+            var href = a.href || a.getAttribute('href') || '';
+            var docMime = inferDocumentMime(href, a.getAttribute('type'));
+            if (docMime) {
+              var labelText = (a.textContent || a.getAttribute('title') || a.getAttribute('download') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+              addMedia(href, docMime, 0, 0, 0, false, hasAdMarker(a), baseUri, labelText);
+            }
           }
 
           var allEls = root.querySelectorAll('*');
@@ -245,6 +270,7 @@ object BrowserDomScanner {
         isAutoLoopMuted = c.isAutoLoopMuted,
         hasAdHint = c.hasAdHint,
         userAgent = userAgent,
+        linkTitle = c.title,
         nowMs = nowMs,
       )
     }
@@ -259,6 +285,7 @@ object BrowserDomScanner {
       durationSeconds = fields["duration"]?.toIntOrNull(),
       isAutoLoopMuted = fields["autoLoopMuted"] == "1",
       hasAdHint = fields["adHint"] == "1",
+      title = fields["title"]?.takeIf { it.isNotBlank() },
     )
   }
 

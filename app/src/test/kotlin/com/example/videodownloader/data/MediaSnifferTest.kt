@@ -239,4 +239,61 @@ class MediaSnifferTest {
     val ranked = MediaSniffer.rankDetectedMedia(listOf(smallVideo, bigVideo, hlsMaster))
     assertEquals(listOf(hlsMaster, bigVideo, smallVideo), ranked)
   }
+
+  @Test
+  fun detectsBookAndDocumentLinksFromDomNetworkAndDownloadListener() {
+    val domDoc =
+      MediaSniffer.fromDomCandidate(
+        url = "https://books.example.com/files/dune.pdf",
+        mimeType = "application/pdf",
+        pageUrl = "https://books.example.com/book/dune",
+        pageTitle = "Dune Page",
+        linkTitle = "Download Dune (PDF)",
+      )
+    assertNotNull(domDoc)
+    assertEquals(DetectedMediaType.DOCUMENT, domDoc!!.type)
+    assertEquals("pdf", domDoc.extensionHint)
+    assertEquals("Download Dune (PDF)", domDoc.title)
+
+    val triggered =
+      MediaSniffer.fromDownloadTrigger(
+        url = "https://library.example.com/get?id=42",
+        mimeType = "application/octet-stream",
+        contentDisposition = "attachment; filename=\"Master_and_Margarita.epub\"",
+        contentLengthBytes = 512_000L,
+        pageUrl = "https://library.example.com/book/42",
+        pageTitle = "Bulgakov",
+        userAgent = "BrowserUA/1.0",
+      )
+    assertNotNull(triggered)
+    assertEquals(DetectedMediaType.DOCUMENT, triggered!!.type)
+    assertEquals("Master_and_Margarita.epub", triggered.fileName)
+    assertEquals("Master_and_Margarita", triggered.title)
+    assertEquals("epub", triggered.extensionHint)
+    assertEquals(512_000L, triggered.fileSizeBytes)
+
+    val fb2 =
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://lib.example.org/dl/story.fb2",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = "https://lib.example.org/1",
+        pageTitle = "Story",
+      )
+    assertNotNull(fb2)
+    assertEquals(DetectedMediaType.DOCUMENT, fb2!!.type)
+    assertEquals("fb2", fb2.extensionHint)
+
+    val cbz =
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://manga.example.org/chapter_1.cbz",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = "https://manga.example.org/1",
+        pageTitle = "Ch1",
+      )
+    assertNotNull(cbz)
+    assertEquals(DetectedMediaType.DOCUMENT, cbz!!.type)
+    assertEquals("cbz", cbz.extensionHint)
+  }
 }

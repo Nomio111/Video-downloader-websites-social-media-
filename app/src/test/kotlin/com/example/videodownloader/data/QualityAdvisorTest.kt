@@ -72,4 +72,18 @@ class QualityAdvisorTest {
     assertNull(QualityAdvisor.evaluate(single, VideoQuality.AUDIO))
     assertEquals(false, QualityAdvisor.hasSingleStreamWarning(listOf(single), VideoQuality.AUDIO))
   }
+
+  @Test
+  fun documentMediaReturnsNullNoticeAndNoSingleStreamWarning() {
+    val doc =
+      DetectedMedia(
+        url = "https://books.example.com/book.epub",
+        type = DetectedMediaType.DOCUMENT,
+        fileName = "book.epub",
+        host = "books.example.com",
+        extensionHint = "epub",
+      )
+    assertNull(QualityAdvisor.evaluate(doc, VideoQuality.P720))
+    assertFalse(QualityAdvisor.hasSingleStreamWarning(listOf(doc), VideoQuality.P720))
+  }
 }

@@ -1,9 +1,6 @@
 package com.example.videodownloader.ui.music
 
-import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,7 +39,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -77,11 +73,9 @@ import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.MusicSearchResult
 import com.example.videodownloader.data.MusicSource
 import com.example.videodownloader.data.formatTimecode
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.example.videodownloader.ui.common.QueueStatusSummaryCard
+import com.example.videodownloader.ui.common.loadRemoteImageBitmap
+import com.example.videodownloader.ui.common.readClipboardTextOrNull
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -159,7 +153,7 @@ fun MusicScreen(
               }
               IconButton(
                 onClick = {
-                  val clip = readMusicClipboardText(context)
+                  val clip = readClipboardTextOrNull(context)
                   if (!clip.isNullOrBlank()) {
                     focusManager.clearFocus()
                     viewModel.search(clip)
@@ -261,77 +255,17 @@ fun MusicScreen(
         }
       }
 
-      if (isQueueDownloading || isQueuePaused) {
+      if (isQueueDownloading || isQueuePaused || !queueErrorMessage.isNullOrBlank()) {
         item {
-          Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-              modifier = Modifier.padding(12.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                Text(
-                  text =
-                    if (isQueuePaused) {
-                      "Paused • ${queueProgressPercent.toInt()}%"
-                    } else {
-                      "Downloading • ${queueProgressPercent.toInt()}%"
-                    },
-                  style = MaterialTheme.typography.labelLarge,
-                  color = MaterialTheme.colorScheme.primary,
-                )
-                TextButton(onClick = onOpenDownloaderTab) {
-                  Text("View queue")
-                }
-              }
-              activeTrackLabel?.takeIf { it.isNotBlank() }?.let { label ->
-                Text(
-                  text = label,
-                  style = MaterialTheme.typography.bodySmall,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-              LinearProgressIndicator(
-                progress = { (queueProgressPercent / 100f).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth(),
-              )
-              queueStatusMessage?.takeIf { it.isNotBlank() }?.let { status ->
-                Text(
-                  text = status,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-          }
-        }
-      } else if (!queueErrorMessage.isNullOrBlank()) {
-        item {
-          Card(
-            colors =
-              CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Column(
-              modifier = Modifier.padding(12.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Text(
-                text = queueErrorMessage,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                style = MaterialTheme.typography.bodySmall,
-              )
-              TextButton(onClick = onOpenDownloaderTab) {
-                Text("Open Downloader details")
-              }
-            }
-          }
+          QueueStatusSummaryCard(
+            isQueueDownloading = isQueueDownloading,
+            isQueuePaused = isQueuePaused,
+            activeTrackLabel = activeTrackLabel,
+            queueProgressPercent = queueProgressPercent,
+            queueStatusMessage = queueStatusMessage,
+            queueErrorMessage = queueErrorMessage,
+            onOpenDownloaderTab = onOpenDownloaderTab,
+          )
         }
       }
 
@@ -507,7 +441,7 @@ private fun MusicArtworkThumbnail(url: String?) {
   LaunchedEffect(url) {
     bitmap =
       if (!url.isNullOrBlank()) {
-        loadArtworkBitmap(url)
+        loadRemoteImageBitmap(url)
       } else {
         null
       }
@@ -537,45 +471,4 @@ private fun MusicArtworkThumbnail(url: String?) {
       )
     }
   }
-}
-
-private suspend fun loadArtworkBitmap(imageUrl: String): ImageBitmap? =
-  withContext(Dispatchers.IO) {
-    runCatching {
-      val conn =
-        (URL(imageUrl).openConnection() as HttpURLConnection).apply {
-          connectTimeout = 5_000
-          readTimeout = 6_000
-          instanceFollowRedirects = true
-        }
-      try {
-        if (conn.responseCode !in 200..299) return@runCatching null
-        val bytes =
-          conn.inputStream.use { input ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(8 * 1024)
-            var total = 0
-            while (true) {
-              val read = input.read(buf)
-              if (read < 0) break
-              total += read
-              if (total > 1_500_000) break
-              out.write(buf, 0, read)
-            }
-            out.toByteArray()
-          }
-        val opts =
-          BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.RGB_565
-          }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
-      } finally {
-        conn.disconnect()
-      }
-    }.getOrNull()
-  }
-
-private fun readMusicClipboardText(context: Context): String? {
-  val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-  return clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
 }

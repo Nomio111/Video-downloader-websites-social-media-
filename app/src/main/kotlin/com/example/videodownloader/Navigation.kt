@@ -9,8 +9,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -33,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -42,9 +45,13 @@ import androidx.navigation3.ui.NavDisplay
 import com.example.videodownloader.data.AndroidVideoMetadataExtractor
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.HttpMediaProbeClient
+import com.example.videodownloader.ui.books.BooksScreen
+import com.example.videodownloader.ui.books.BooksViewModel
 import com.example.videodownloader.ui.browser.BrowserScreen
 import com.example.videodownloader.ui.browser.BrowserViewModel
 import com.example.videodownloader.ui.browser.rememberBrowserWebViewHolder
+import com.example.videodownloader.ui.cinema.CinemaScreen
+import com.example.videodownloader.ui.cinema.CinemaViewModel
 import com.example.videodownloader.ui.main.MainScreen
 import com.example.videodownloader.ui.main.MainScreenViewModel
 import com.example.videodownloader.ui.main.openMediaItem
@@ -55,6 +62,8 @@ import kotlinx.coroutines.launch
 private enum class AppTab(val label: String) {
   DOWNLOADER("Downloader"),
   MUSIC("Music"),
+  MOVIES("Movies"),
+  BOOKS("Books"),
   BROWSER("Browser"),
 }
 
@@ -122,6 +131,19 @@ private fun VideoDownloaderShell(
       repository = app.repository,
       settings = app.preferences,
       initialEngineState = app.initState,
+    )
+  }
+  val cinemaViewModel: CinemaViewModel = viewModel {
+    CinemaViewModel(
+      repository = app.repository,
+      settings = app.preferences,
+      initialEngineState = app.initState,
+    )
+  }
+  val booksViewModel: BooksViewModel = viewModel {
+    BooksViewModel(
+      repository = app.repository,
+      settings = app.preferences,
     )
   }
   val webViewHolder = rememberBrowserWebViewHolder()
@@ -204,9 +226,17 @@ private fun VideoDownloaderShell(
             snackbarHostState.showSnackbar(
               message =
                 if (wasPaused) {
-                  "Added ${action.optionsList.size} tracks (paused)"
+                  if (action.optionsList.size == 1) {
+                    "Added to queue (paused)"
+                  } else {
+                    "Added ${action.optionsList.size} items (paused)"
+                  }
                 } else {
-                  "Queued ${action.optionsList.size} tracks"
+                  if (action.optionsList.size == 1) {
+                    "Added to download queue"
+                  } else {
+                    "Queued ${action.optionsList.size} items"
+                  }
                 },
               actionLabel = "View",
               withDismissAction = true,
@@ -282,7 +312,7 @@ private fun VideoDownloaderShell(
             Icon(Icons.Default.Download, contentDescription = AppTab.DOWNLOADER.label)
           }
         },
-        label = { Text(AppTab.DOWNLOADER.label) },
+        label = { Text(AppTab.DOWNLOADER.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
       NavigationBarItem(
         selected = selectedTab == AppTab.MUSIC,
@@ -290,7 +320,23 @@ private fun VideoDownloaderShell(
         icon = {
           Icon(Icons.Default.MusicNote, contentDescription = AppTab.MUSIC.label)
         },
-        label = { Text(AppTab.MUSIC.label) },
+        label = { Text(AppTab.MUSIC.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+      )
+      NavigationBarItem(
+        selected = selectedTab == AppTab.MOVIES,
+        onClick = { selectedTab = AppTab.MOVIES },
+        icon = {
+          Icon(Icons.Default.Movie, contentDescription = AppTab.MOVIES.label)
+        },
+        label = { Text(AppTab.MOVIES.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+      )
+      NavigationBarItem(
+        selected = selectedTab == AppTab.BOOKS,
+        onClick = { selectedTab = AppTab.BOOKS },
+        icon = {
+          Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = AppTab.BOOKS.label)
+        },
+        label = { Text(AppTab.BOOKS.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
       NavigationBarItem(
         selected = selectedTab == AppTab.BROWSER,
@@ -306,7 +352,7 @@ private fun VideoDownloaderShell(
             Icon(Icons.Default.Language, contentDescription = AppTab.BROWSER.label)
           }
         },
-        label = { Text(AppTab.BROWSER.label) },
+        label = { Text(AppTab.BROWSER.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
     }
   }
@@ -350,6 +396,58 @@ private fun VideoDownloaderShell(
         },
         onEnqueueDownloadAll = { optionsList ->
           launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
+        },
+        isQueueDownloading = mainState.isDownloading,
+        isQueuePaused = mainState.isPaused,
+        activeTrackLabel = activeOrPaused?.options?.let { it.customTitle ?: it.url },
+        queueProgressPercent = mainState.progressPercent,
+        queueStatusMessage = mainState.statusMessage,
+        queueErrorMessage = mainState.errorMessage,
+        onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
+      )
+    }
+
+    AppTab.MOVIES -> {
+      val activeOrPaused = mainState.activeTask ?: mainState.pausedTask?.task
+      CinemaScreen(
+        viewModel = cinemaViewModel,
+        snackbarHostState = snackbarHostState,
+        bottomBar = bottomBar,
+        onEnqueueDownload = { options ->
+          launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
+        },
+        onEnqueueDownloadAll = { optionsList ->
+          launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
+        },
+        onOpenInBrowser = { targetUrl ->
+          browserViewModel.openUrl(targetUrl)
+          selectedTab = AppTab.BROWSER
+        },
+        isQueueDownloading = mainState.isDownloading,
+        isQueuePaused = mainState.isPaused,
+        activeTrackLabel = activeOrPaused?.options?.let { it.customTitle ?: it.url },
+        queueProgressPercent = mainState.progressPercent,
+        queueStatusMessage = mainState.statusMessage,
+        queueErrorMessage = mainState.errorMessage,
+        onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
+      )
+    }
+
+    AppTab.BOOKS -> {
+      val activeOrPaused = mainState.activeTask ?: mainState.pausedTask?.task
+      BooksScreen(
+        viewModel = booksViewModel,
+        snackbarHostState = snackbarHostState,
+        bottomBar = bottomBar,
+        onEnqueueDownload = { options ->
+          launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
+        },
+        onEnqueueDownloadAll = { optionsList ->
+          launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
+        },
+        onOpenInBrowser = { targetUrl ->
+          browserViewModel.openUrl(targetUrl)
+          selectedTab = AppTab.BROWSER
         },
         isQueueDownloading = mainState.isDownloading,
         isQueuePaused = mainState.isPaused,

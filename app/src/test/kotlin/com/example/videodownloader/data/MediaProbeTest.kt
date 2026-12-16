@@ -87,6 +87,28 @@ class MediaProbeTest {
       ex.sendResponseHeaders(200, body.size.toLong())
       ex.responseBody.use { it.write(body) }
     }
+    server.createContext("/book.epub") { ex ->
+      val body = ByteArray(16 * 1024) { 0x50 }
+      ex.responseHeaders.add("Content-Type", "application/epub+zip")
+      ex.responseHeaders.add("Content-Disposition", "attachment; filename=\"VerifiedBook.epub\"")
+      ex.responseHeaders.add("Content-Length", body.size.toString())
+      if (ex.requestMethod.equals("HEAD", ignoreCase = true)) {
+        ex.sendResponseHeaders(200, -1)
+      } else {
+        ex.sendResponseHeaders(200, body.size.toLong())
+        ex.responseBody.use { it.write(body) }
+      }
+    }
+    server.createContext("/fake_doc.pdf") { ex ->
+      val body = "<html><body>Please login</body></html>".toByteArray()
+      ex.responseHeaders.add("Content-Type", "text/html")
+      if (ex.requestMethod.equals("HEAD", ignoreCase = true)) {
+        ex.sendResponseHeaders(200, -1)
+      } else {
+        ex.sendResponseHeaders(200, body.size.toLong())
+        ex.responseBody.use { it.write(body) }
+      }
+    }
     server.start()
     baseUrl = "http://127.0.0.1:${server.address.port}"
   }
@@ -166,5 +188,25 @@ class MediaProbeTest {
         DetectedMedia("$baseUrl/real.mp4", DetectedMediaType.VIDEO, "real.mp4", "127.0.0.1"),
       )
     assertTrue(rejected is ProbeOutcome.Rejected)
+  }
+
+  @Test
+  fun verifiesValidBookDocumentAndRejectsHtmlErrorPage() = runTest {
+    val probeClient = HttpMediaProbeClient()
+
+    val validBook =
+      probeClient.probe(
+        DetectedMedia("$baseUrl/book.epub", DetectedMediaType.DOCUMENT, "book.epub", "127.0.0.1"),
+      ) as ProbeOutcome.Verified
+    assertEquals(DetectedMediaType.DOCUMENT, validBook.media.type)
+    assertEquals("VerifiedBook.epub", validBook.media.fileName)
+    assertEquals("epub", validBook.media.extensionHint)
+    assertEquals(16L * 1024L, validBook.media.fileSizeBytes)
+
+    val htmlFake =
+      probeClient.probe(
+        DetectedMedia("$baseUrl/fake_doc.pdf", DetectedMediaType.DOCUMENT, "fake_doc.pdf", "127.0.0.1"),
+      )
+    assertTrue(htmlFake is ProbeOutcome.Rejected)
   }
 }

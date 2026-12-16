@@ -63,6 +63,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.videodownloader.data.AudiobookChapter
 import com.example.videodownloader.data.BookCategory
 import com.example.videodownloader.data.BookFormat
 import com.example.videodownloader.data.BookMetadataClient
@@ -86,7 +88,12 @@ import com.example.videodownloader.data.MangaChapter
 import com.example.videodownloader.data.MangaChapterLanguageFilter
 import com.example.videodownloader.data.MediaBookmarkCodec
 import com.example.videodownloader.data.SavedMediaKind
+import com.example.videodownloader.data.formatFileSize
+import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.BookmarksSectionCard
+import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
+import com.example.videodownloader.ui.common.ExpandableSourceSelector
+import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.QueueStatusSummaryCard
 import com.example.videodownloader.ui.common.loadRemoteImageBitmap
 import com.example.videodownloader.ui.common.readClipboardTextOrNull
@@ -113,6 +120,7 @@ fun BooksScreen(
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   var bookmarksExpanded by remember { mutableStateOf(false) }
+  var formatExpanded by rememberSaveable { mutableStateOf(false) }
 
   LaunchedEffect(Unit) {
     viewModel.syncBookmarks()
@@ -129,7 +137,7 @@ fun BooksScreen(
       TopAppBar(
         title = {
           Text(
-            text = "Books & Manga",
+            text = "Books, Manga & Audio",
             modifier = Modifier.padding(start = 8.dp),
           )
         },
@@ -166,8 +174,8 @@ fun BooksScreen(
           value = state.queryInput,
           onValueChange = viewModel::onQueryChanged,
           modifier = Modifier.fillMaxWidth(),
-          label = { Text("Book, author, or manga title") },
-          placeholder = { Text("e.g. Sherlock Holmes, Война и мир, Chainsaw Man") },
+          label = { Text("Book, manga, author, or audiobook") },
+          placeholder = { Text("e.g. Sherlock Holmes, Chainsaw Man, Dostoevsky") },
           singleLine = true,
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
           keyboardActions =
@@ -201,40 +209,52 @@ fun BooksScreen(
       }
 
       item {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          BookCategory.entries.forEach { category ->
-            FilterChip(
-              selected = state.selectedCategory == category,
-              onClick = { viewModel.onCategorySelected(category) },
-              label = { Text(category.label) },
-            )
+        val showFormatPicker =
+          state.selectedCategory != BookCategory.AUDIOBOOKS && state.selectedSource != BookSource.LIBRIVOX
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            BookCategory.entries.forEach { category ->
+              FilterChip(
+                selected = state.selectedCategory == category,
+                onClick = { viewModel.onCategorySelected(category) },
+                label = { Text(category.label) },
+              )
+            }
+            if (showFormatPicker) {
+              ExpandableToggleChip(
+                label = "Format: ${state.selectedFormat.label}",
+                selected = true,
+                expanded = formatExpanded,
+                onClick = { formatExpanded = !formatExpanded },
+                contentDescription =
+                  if (formatExpanded) "Hide format options" else "Show format options",
+              )
+            }
           }
-          BookFormat.entries.forEach { format ->
-            FilterChip(
-              selected = state.selectedFormat == format,
-              onClick = { viewModel.onFormatSelected(format) },
-              label = { Text(format.label) },
-            )
+
+          ExpandableOptionsFlowRow(visible = formatExpanded && showFormatPicker) {
+            BookFormat.entries.forEach { format ->
+              FilterChip(
+                selected = state.selectedFormat == format,
+                onClick = { viewModel.onFormatSelected(format) },
+                label = { Text(format.label) },
+              )
+            }
           }
         }
       }
 
       item {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          BookSource.entries.forEach { source ->
-            FilterChip(
-              selected = state.selectedSource == source,
-              onClick = { viewModel.onSourceSelected(source) },
-              label = { Text("Source: ${source.label}") },
-            )
-          }
-        }
+        ExpandableSourceSelector(
+          autoSource = BookSource.AUTO,
+          additionalSources = remember { BookSource.entries.filter { it != BookSource.AUTO } },
+          selectedSource = state.selectedSource,
+          labelOf = { it.label },
+          onSourceSelected = viewModel::onSourceSelected,
+        )
       }
 
       item {
@@ -324,20 +344,23 @@ fun BooksScreen(
       if (state.bookmarks.isNotEmpty() || !state.updateStatusMessage.isNullOrBlank()) {
         item {
           BookmarksSectionCard(
-            title = "Read later",
+            title = "Read & listen later",
             bookmarks = state.bookmarks,
             expanded = bookmarksExpanded || state.results.isEmpty() || totalBookmarkUpdates > 0,
             onToggleExpanded = { bookmarksExpanded = !bookmarksExpanded },
             isCheckingUpdates = state.isCheckingUpdates,
             updateStatusMessage = state.updateStatusMessage,
-            canCheckUpdates = state.bookmarks.any { it.kind == SavedMediaKind.MANGA },
+            canCheckUpdates =
+              state.bookmarks.any {
+                it.kind == SavedMediaKind.MANGA || it.kind == SavedMediaKind.AUDIOBOOK
+              },
             onCheckUpdates = viewModel::checkBookmarksForUpdates,
             onOpenBookmark = { bookmark ->
               val searchItem = viewModel.toBookSearchResult(bookmark)
-              if (bookmark.kind == SavedMediaKind.MANGA) {
-                viewModel.openMangaChapters(searchItem)
-              } else {
-                onEnqueueDownload(viewModel.buildBookDownloadOptions(searchItem))
+              when (bookmark.kind) {
+                SavedMediaKind.AUDIOBOOK -> viewModel.openAudiobookChapters(searchItem)
+                SavedMediaKind.MANGA -> viewModel.openMangaChapters(searchItem)
+                else -> onEnqueueDownload(viewModel.buildBookDownloadOptions(searchItem))
               }
             },
             onOpenInBrowser = { bookmark -> onOpenInBrowser(bookmark.webUrl) },
@@ -354,13 +377,13 @@ fun BooksScreen(
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Text(
-                text = "Download public books & manga chapters",
+                text = "Download books, manga & audiobooks",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
               )
               Text(
                 text =
-                  "Search Archive.org and Open Library for PDF/EPUB books, or MangaDex for manga chapters packed cleanly into PDF or CBZ inside Download/VideoDownloader.",
+                  "Search Archive.org and Open Library for PDF/EPUB books, MangaDex for manga chapters/volumes, and LibriVox / Archive Audio for MP3/M4B audiobooks.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -432,10 +455,10 @@ fun BooksScreen(
             isBookmarked = isSaved,
             onToggleBookmark = { viewModel.toggleBookmark(item) },
             onPrimaryAction = {
-              if (item.hasDownloadableChapters) {
-                viewModel.openMangaChapters(item)
-              } else {
-                onEnqueueDownload(viewModel.buildBookDownloadOptions(item))
+              when {
+                item.isAudiobook -> viewModel.openAudiobookChapters(item)
+                item.hasDownloadableChapters -> viewModel.openMangaChapters(item)
+                else -> onEnqueueDownload(viewModel.buildBookDownloadOptions(item))
               }
             },
             onOpenInBrowser = { onOpenInBrowser(item.webUrl) },
@@ -480,6 +503,34 @@ fun BooksScreen(
       },
     )
   }
+
+  state.selectedAudiobook?.let { audiobook ->
+    AudiobookChaptersSheet(
+      book = audiobook,
+      isLoading = state.isLoadingAudioChapters,
+      error = state.audioChaptersError,
+      chapters = state.audioChapters,
+      selectedUrls = state.selectedAudioChapterUrls,
+      onDismiss = viewModel::dismissAudioChaptersSheet,
+      onToggleChapter = viewModel::toggleAudioChapterSelection,
+      onSelectAll = viewModel::selectAllAudioChapters,
+      onClearAll = viewModel::clearAudioChapterSelection,
+      onDownloadSingle = { chapter ->
+        onEnqueueDownload(viewModel.buildAudioChapterDownloadOptions(audiobook.title, chapter))
+      },
+      onDownloadSelected = {
+        val list = viewModel.buildSelectedAudioChaptersDownloadOptions()
+        viewModel.dismissAudioChaptersSheet()
+        if (list.isNotEmpty()) {
+          onEnqueueDownloadAll(list)
+        }
+      },
+      onOpenInBrowser = {
+        viewModel.dismissAudioChaptersSheet()
+        onOpenInBrowser(audiobook.webUrl)
+      },
+    )
+  }
 }
 
 @Composable
@@ -519,7 +570,11 @@ private fun BookResultCard(
             item.author?.takeIf { it.isNotBlank() }?.let(::add)
             item.year?.takeIf { it.isNotBlank() }?.let(::add)
             item.language?.takeIf { it.isNotBlank() }?.let { add(it.uppercase()) }
-            if (item.hasDownloadableChapters) add("Chapters")
+            if (item.isAudiobook) {
+              add("Audiobook")
+            } else if (item.hasDownloadableChapters) {
+              add("Chapters")
+            }
             add(item.sourceLabel)
           }
         Text(
@@ -762,6 +817,144 @@ private fun MangaChaptersSheet(
                 "Download ($selectedVisibleCount)"
               },
             )
+          }
+        }
+      }
+      Spacer(modifier = Modifier.height(12.dp))
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AudiobookChaptersSheet(
+  book: BookSearchResult,
+  isLoading: Boolean,
+  error: String?,
+  chapters: List<AudiobookChapter>,
+  selectedUrls: Set<String>,
+  onDismiss: () -> Unit,
+  onToggleChapter: (String) -> Unit,
+  onSelectAll: () -> Unit,
+  onClearAll: () -> Unit,
+  onDownloadSingle: (AudiobookChapter) -> Unit,
+  onDownloadSelected: () -> Unit,
+  onOpenInBrowser: () -> Unit,
+) {
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Text(
+        text = book.title,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = listOfNotNull(book.author, book.sourceLabel, "Audio chapters").joinToString(" • "),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+
+      when {
+        isLoading -> {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            Spacer(modifier = Modifier.width(10.dp))
+            Text("Loading audiobook chapters...")
+          }
+        }
+        !error.isNullOrBlank() -> {
+          Text(
+            text = error,
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          OutlinedButton(onClick = onOpenInBrowser) {
+            Text("Open in Browser")
+          }
+        }
+        else -> {
+          val selectedCount = chapters.count { it.downloadUrl in selectedUrls }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "${chapters.size} chapters ($selectedCount selected)",
+              style = MaterialTheme.typography.labelLarge,
+            )
+            Row {
+              TextButton(onClick = onSelectAll) { Text("All") }
+              TextButton(onClick = onClearAll) { Text("Clear") }
+            }
+          }
+          HorizontalDivider()
+          LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            items(chapters, key = { "${it.id}_${it.downloadUrl}" }) { chapter ->
+              val meta =
+                listOfNotNull(
+                  chapter.formatLabel,
+                  chapter.durationSeconds?.takeIf { it > 0 }?.let { formatTimecode(it.toLong()) },
+                  chapter.sizeBytes?.takeIf { it > 0L }?.let(::formatFileSize),
+                  chapter.reader,
+                ).joinToString(" • ")
+
+              Row(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleChapter(chapter.downloadUrl) }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Checkbox(
+                  checked = chapter.downloadUrl in selectedUrls,
+                  onCheckedChange = { onToggleChapter(chapter.downloadUrl) },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "${chapter.sectionNumber}. ${chapter.title}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  if (meta.isNotBlank()) {
+                    Text(
+                      text = meta,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+                IconButton(onClick = { onDownloadSingle(chapter) }) {
+                  Icon(
+                    Icons.Default.Download,
+                    contentDescription = "Download ${chapter.title}",
+                  )
+                }
+              }
+            }
+          }
+          Button(
+            onClick = onDownloadSelected,
+            enabled = selectedCount > 0,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("Download ($selectedCount)")
           }
         }
       }

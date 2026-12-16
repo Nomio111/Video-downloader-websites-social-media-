@@ -53,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +74,9 @@ import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.MusicSearchResult
 import com.example.videodownloader.data.MusicSource
 import com.example.videodownloader.data.formatTimecode
+import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
+import com.example.videodownloader.ui.common.ExpandableSourceSelector
+import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.QueueStatusSummaryCard
 import com.example.videodownloader.ui.common.loadRemoteImageBitmap
 import com.example.videodownloader.ui.common.readClipboardTextOrNull
@@ -97,6 +101,7 @@ fun MusicScreen(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
+  var bitrateExpanded by rememberSaveable { mutableStateOf(false) }
 
   LaunchedEffect(Unit) {
     viewModel.syncPreferences()
@@ -168,38 +173,44 @@ fun MusicScreen(
       }
 
       item {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          AudioFormat.entries.forEach { format ->
-            FilterChip(
-              selected = state.selectedAudioFormat == format,
-              onClick = { viewModel.onAudioFormatSelected(format) },
-              label = { Text(format.label) },
-            )
-          }
-          FilterChip(
-            selected = state.embedLyrics,
-            onClick = { viewModel.onEmbedLyricsChanged(!state.embedLyrics) },
-            leadingIcon = {
-              Icon(
-                Icons.Default.Lyrics,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-              )
-            },
-            label = { Text("Lyrics") },
-          )
-        }
-      }
-
-      if (state.selectedAudioFormat != AudioFormat.FLAC) {
-        item {
+        val showBitratePicker = state.selectedAudioFormat != AudioFormat.FLAC
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
+            AudioFormat.entries.forEach { format ->
+              FilterChip(
+                selected = state.selectedAudioFormat == format,
+                onClick = { viewModel.onAudioFormatSelected(format) },
+                label = { Text(format.label) },
+              )
+            }
+            FilterChip(
+              selected = state.embedLyrics,
+              onClick = { viewModel.onEmbedLyricsChanged(!state.embedLyrics) },
+              leadingIcon = {
+                Icon(
+                  Icons.Default.Lyrics,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+              },
+              label = { Text("Lyrics") },
+            )
+            if (showBitratePicker) {
+              ExpandableToggleChip(
+                label = "Bitrate: ${state.selectedBitrate.label}",
+                selected = true,
+                expanded = bitrateExpanded,
+                onClick = { bitrateExpanded = !bitrateExpanded },
+                contentDescription =
+                  if (bitrateExpanded) "Hide bitrate options" else "Show bitrate options",
+              )
+            }
+          }
+
+          ExpandableOptionsFlowRow(visible = bitrateExpanded && showBitratePicker) {
             AudioBitrate.entries.forEach { bitrate ->
               FilterChip(
                 selected = state.selectedBitrate == bitrate,
@@ -212,18 +223,13 @@ fun MusicScreen(
       }
 
       item {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          MusicSource.entries.forEach { source ->
-            FilterChip(
-              selected = state.selectedSource == source,
-              onClick = { viewModel.onMusicSourceSelected(source) },
-              label = { Text("Source: ${source.label}") },
-            )
-          }
-        }
+        ExpandableSourceSelector(
+          autoSource = MusicSource.AUTO,
+          additionalSources = remember { MusicSource.entries.filter { it != MusicSource.AUTO } },
+          selectedSource = state.selectedSource,
+          labelOf = { it.label },
+          onSourceSelected = viewModel::onMusicSourceSelected,
+        )
       }
 
       item {

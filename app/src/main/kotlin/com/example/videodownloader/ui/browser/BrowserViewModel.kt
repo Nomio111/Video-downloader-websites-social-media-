@@ -4,9 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.videodownloader.data.AdClassifier
 import com.example.videodownloader.data.BrowserAdBlocker
+import com.example.videodownloader.data.BrowserCaptureFilter
 import com.example.videodownloader.data.BrowserHistoryCodec
 import com.example.videodownloader.data.BrowserHistoryItem
 import com.example.videodownloader.data.DetectedMedia
+import com.example.videodownloader.data.DetectedMediaType
 import com.example.videodownloader.data.HttpMediaProbeClient
 import com.example.videodownloader.data.MediaProbeClient
 import com.example.videodownloader.data.MediaSniffer
@@ -33,6 +35,11 @@ data class DetectedEmbedFrame(
 sealed interface DownloadTriggerOutcome {
   data class Captured(val media: DetectedMedia) : DownloadTriggerOutcome
 
+  data class FilteredOut(
+    val type: DetectedMediaType,
+    val activeFilter: BrowserCaptureFilter,
+  ) : DownloadTriggerOutcome
+
   data object BlockedAd : DownloadTriggerOutcome
 
   data object Unsupported : DownloadTriggerOutcome
@@ -49,7 +56,10 @@ data class BrowserUiState(
   val isDesktopMode: Boolean = false,
   val isAdBlockEnabled: Boolean = true,
   val blockedAdsCount: Int = 0,
+  val captureFilter: BrowserCaptureFilter = BrowserCaptureFilter.ALL,
   val isProbingMedia: Boolean = false,
+  val allCapturedMedia: List<DetectedMedia> = emptyList(),
+  val allDetectedEmbeds: List<DetectedEmbedFrame> = emptyList(),
   val detectedMedia: List<DetectedMedia> = emptyList(),
   val suspectedAds: List<SuspectedAdMedia> = emptyList(),
   val detectedEmbeds: List<DetectedEmbedFrame> = emptyList(),
@@ -86,6 +96,7 @@ class BrowserViewModel(
     MutableStateFlow(
       BrowserUiState(
         isAdBlockEnabled = settingsStore?.isBrowserAdBlockEnabled() ?: true,
+        captureFilter = settingsStore?.getBrowserCaptureFilter() ?: BrowserCaptureFilter.ALL,
         quickSites = customSites + builtInQuickSites,
         historyItems = settingsStore?.getBrowserHistory().orEmpty(),
       ),
@@ -159,8 +170,11 @@ class BrowserViewModel(
         loadProgress = 5,
         blockedAdsCount = 0,
         isProbingMedia = false,
+        allCapturedMedia = emptyList(),
+        allDetectedEmbeds = emptyList(),
         detectedMedia = emptyList(),
         suspectedAds = emptyList(),
+        detectedEmbeds = emptyList(),
         pendingNavigationUrl = normalized,
         blockedPopupUrl = null,
       )
@@ -182,6 +196,8 @@ class BrowserViewModel(
         loadProgress = 0,
         blockedAdsCount = 0,
         isProbingMedia = false,
+        allCapturedMedia = emptyList(),
+        allDetectedEmbeds = emptyList(),
         detectedMedia = emptyList(),
         suspectedAds = emptyList(),
         detectedEmbeds = emptyList(),
@@ -205,6 +221,8 @@ class BrowserViewModel(
         loadProgress = 10,
         blockedAdsCount = if (urlChanged) 0 else current.blockedAdsCount,
         isProbingMedia = if (urlChanged) false else current.isProbingMedia,
+        allCapturedMedia = if (urlChanged) emptyList() else current.allCapturedMedia,
+        allDetectedEmbeds = if (urlChanged) emptyList() else current.allDetectedEmbeds,
         detectedMedia = if (urlChanged) emptyList() else current.detectedMedia,
         suspectedAds = if (urlChanged) emptyList() else current.suspectedAds,
         detectedEmbeds = if (urlChanged) emptyList() else current.detectedEmbeds,
@@ -293,6 +311,8 @@ class BrowserViewModel(
         pageTitle = snapshot.pageTitle,
       ) ?: return
 
+    if (!candidate.type.matchesCaptureFilter(snapshot.captureFilter)) return
+
     submitCandidatesForVerification(listOf(candidate))
   }
 
@@ -318,6 +338,13 @@ class BrowserViewModel(
         userAgent = userAgent,
       ) ?: return DownloadTriggerOutcome.Unsupported
 
+    if (!candidate.type.matchesCaptureFilter(snapshot.captureFilter)) {
+      return DownloadTriggerOutcome.FilteredOut(
+        type = candidate.type,
+        activeFilter = snapshot.captureFilter,
+      )
+    }
+
     synchronized(probeLock) {
       if (candidate.url in suppressedChildUrls) {
         return DownloadTriggerOutcome.Unsupported
@@ -326,13 +353,8 @@ class BrowserViewModel(
     }
 
     _uiState.update { current ->
-      val combinedPool = current.detectedMedia + current.suspectedAds.map { it.media }
-      val merged = MediaSniffer.mergeCandidate(combinedPool, candidate)
-      val classified = AdClassifier.classify(merged)
-      current.copy(
-        detectedMedia = classified.mainMedia,
-        suspectedAds = classified.suspectedAds,
-      )
+      val merged = MediaSniffer.mergeCandidate(current.allCapturedMedia, candidate)
+      current.withCapturedPools(allMedia = merged)
     }
 
     return DownloadTriggerOutcome.Captured(candidate)
@@ -364,9 +386,13 @@ class BrowserViewModel(
 
     if (discoveredEmbeds.isNotEmpty()) {
       _uiState.update { current ->
-        val existingUrls = current.detectedEmbeds.mapTo(HashSet()) { it.url }
+        val existingUrls = current.allDetectedEmbeds.mapTo(HashSet()) { it.url }
         val appended = discoveredEmbeds.filter { it.url !in existingUrls }
-        if (appended.isEmpty()) current else current.copy(detectedEmbeds = current.detectedEmbeds + appended)
+        if (appended.isEmpty()) {
+          current
+        } else {
+          current.withCapturedPools(allEmbeds = current.allDetectedEmbeds + appended)
+        }
       }
     }
 
@@ -379,44 +405,79 @@ class BrowserViewModel(
         pageTitle = pageTitle ?: _uiState.value.pageTitle,
         userAgent = userAgent,
       )
-    if (detected.isEmpty()) return
+    val activeFilter = _uiState.value.captureFilter
+    val matchingDetected = detected.filter { it.type.matchesCaptureFilter(activeFilter) }
+    if (matchingDetected.isEmpty()) return
 
     // Enrich any already-verified stream immediately with DOM width/height/duration/ad cues,
     // and probe any newly seen DOM candidates before displaying them.
     _uiState.update { current ->
-      val combinedPool = current.detectedMedia + current.suspectedAds.map { it.media }
-      var updated = combinedPool
+      var updated = current.allCapturedMedia
       var changed = false
-      detected.forEach { candidate ->
+      matchingDetected.forEach { candidate ->
         if (updated.any { it.url == candidate.url }) {
           updated = MediaSniffer.mergeCandidate(updated, candidate)
           changed = true
         }
       }
       if (changed) {
-        val classified = AdClassifier.classify(updated)
-        current.copy(
-          detectedMedia = classified.mainMedia,
-          suspectedAds = classified.suspectedAds,
-        )
+        current.withCapturedPools(allMedia = updated)
       } else {
         current
       }
     }
 
-    submitCandidatesForVerification(detected)
+    submitCandidatesForVerification(matchingDetected)
+  }
+
+  fun setCaptureFilter(filter: BrowserCaptureFilter) {
+    settingsStore?.setBrowserCaptureFilter(filter)
+    _uiState.update { current ->
+      if (current.captureFilter == filter) {
+        current
+      } else {
+        current.withCapturedPools(captureFilter = filter)
+      }
+    }
   }
 
   fun clearDetectedMedia() {
     resetProbeSession()
     _uiState.update {
       it.copy(
+        allCapturedMedia = emptyList(),
+        allDetectedEmbeds = emptyList(),
         detectedMedia = emptyList(),
         suspectedAds = emptyList(),
         detectedEmbeds = emptyList(),
         isProbingMedia = false,
       )
     }
+  }
+
+  private fun BrowserUiState.withCapturedPools(
+    allMedia: List<DetectedMedia> = this.allCapturedMedia,
+    allEmbeds: List<DetectedEmbedFrame> = this.allDetectedEmbeds,
+    captureFilter: BrowserCaptureFilter = this.captureFilter,
+    isProbingMedia: Boolean = this.isProbingMedia,
+  ): BrowserUiState {
+    val matchingMedia = allMedia.filter { it.type.matchesCaptureFilter(captureFilter) }
+    val classified = AdClassifier.classify(matchingMedia)
+    val visibleEmbeds =
+      if (captureFilter == BrowserCaptureFilter.ALL || captureFilter == BrowserCaptureFilter.VIDEO) {
+        allEmbeds
+      } else {
+        emptyList()
+      }
+    return copy(
+      captureFilter = captureFilter,
+      allCapturedMedia = allMedia,
+      allDetectedEmbeds = allEmbeds,
+      detectedMedia = classified.mainMedia,
+      suspectedAds = classified.suspectedAds,
+      detectedEmbeds = visibleEmbeds,
+      isProbingMedia = isProbingMedia,
+    )
   }
 
   fun toggleDesktopMode() {
@@ -561,8 +622,7 @@ class BrowserViewModel(
         }
 
         _uiState.update { current ->
-          val combinedPool = current.detectedMedia + current.suspectedAds.map { it.media }
-          val filteredExisting = combinedPool.filterNot { it.url in currentSuppressed }
+          val filteredExisting = current.allCapturedMedia.filterNot { it.url in currentSuppressed }
           val merged =
             if (acceptVerified != null) {
               val withFreshTitle =
@@ -575,10 +635,8 @@ class BrowserViewModel(
             } else {
               filteredExisting
             }
-          val classified = AdClassifier.classify(merged)
-          current.copy(
-            detectedMedia = classified.mainMedia,
-            suspectedAds = classified.suspectedAds,
+          current.withCapturedPools(
+            allMedia = merged,
             isProbingMedia = stillProbing,
           )
         }

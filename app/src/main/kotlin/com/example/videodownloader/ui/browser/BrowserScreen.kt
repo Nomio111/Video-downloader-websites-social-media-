@@ -93,6 +93,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,6 +118,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.BrowserCaptureFilter
 import com.example.videodownloader.data.DetectedMedia
 import com.example.videodownloader.data.DetectedMediaType
 import com.example.videodownloader.data.DownloadHttpHeaders
@@ -128,6 +130,8 @@ import com.example.videodownloader.data.SuspectedAdMedia
 import com.example.videodownloader.data.UrlParser
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.formatFileSize
+import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
+import com.example.videodownloader.ui.common.ExpandableToggleChip
 import kotlinx.coroutines.delay
 
 private const val DESKTOP_USER_AGENT =
@@ -196,6 +200,7 @@ fun BrowserScreen(
   onQualitySelected: (VideoQuality) -> Unit,
   onAudioFormatSelected: (AudioFormat) -> Unit,
   onEnqueueDownload: (DownloadRequestOptions) -> Unit,
+  onEnqueueDownloadAll: (List<DownloadRequestOptions>) -> Unit = {},
   onShowMessage: (String) -> Unit,
   onExitBrowserToDownloads: () -> Unit,
   modifier: Modifier = Modifier,
@@ -270,6 +275,16 @@ fun BrowserScreen(
     if (!state.isOnStartPage && !state.isLoading && state.currentUrl != null) {
       delay(1400L)
       runDomScan()
+    }
+  }
+
+  var previousCaptureFilter by remember { mutableStateOf(state.captureFilter) }
+  LaunchedEffect(state.captureFilter) {
+    if (previousCaptureFilter != state.captureFilter) {
+      previousCaptureFilter = state.captureFilter
+      if (!state.isOnStartPage && state.currentUrl != null) {
+        runDomScan()
+      }
     }
   }
 
@@ -356,6 +371,8 @@ fun BrowserScreen(
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         if (state.isOnStartPage) {
           BrowserStartPage(
+            captureFilter = state.captureFilter,
+            onCaptureFilterSelected = viewModel::setCaptureFilter,
             quickSites = state.quickSites,
             historyItems = state.historyItems,
             onSiteClick = { site ->
@@ -413,11 +430,17 @@ fun BrowserScreen(
               ) {
                 DownloadTriggerOutcome.BlockedAd ->
                   onShowMessage("Blocked ad redirect to ${formatHistoryHost(url)}")
+                is DownloadTriggerOutcome.FilteredOut ->
+                  onShowMessage(
+                    "Skipped ${outcome.type.badge} (capture filter: ${outcome.activeFilter.label})",
+                  )
                 DownloadTriggerOutcome.Unsupported ->
-                  onShowMessage("Unsupported download link (supported: video, audio, EPUB, PDF, FB2, CBZ)")
+                  onShowMessage("Unsupported download link (supported: video, audio/MP3/M4B, EPUB, PDF, FB2, CBZ)")
                 is DownloadTriggerOutcome.Captured -> {
                   val captured = outcome.media
-                  if (captured.type == DetectedMediaType.DOCUMENT) {
+                  if (captured.type == DetectedMediaType.DOCUMENT ||
+                    captured.type == DetectedMediaType.AUDIO
+                  ) {
                     val options =
                       buildDetectedDownloadOptions(
                         media = captured,
@@ -435,7 +458,13 @@ fun BrowserScreen(
                         embedLyrics = embedLyrics,
                       )
                     onEnqueueDownload(options)
-                    onShowMessage("Downloading document: ${captured.title ?: captured.fileName}")
+                    val prefixLabel =
+                      if (captured.type == DetectedMediaType.AUDIO) {
+                        "Downloading audio"
+                      } else {
+                        "Downloading document"
+                      }
+                    onShowMessage("$prefixLabel: ${captured.title ?: captured.fileName}")
                   } else {
                     showDetectedSheet = true
                   }
@@ -450,62 +479,142 @@ fun BrowserScreen(
     if (!state.isOnStartPage && !isInFullscreenVideo) {
       val count = state.detectedMedia.size
       val hasDocuments = state.detectedMedia.any { it.type == DetectedMediaType.DOCUMENT }
-      val hasVideos = state.detectedMedia.any { it.type != DetectedMediaType.DOCUMENT }
+      val hasAudio = state.detectedMedia.any { it.type == DetectedMediaType.AUDIO }
+      val hasVideos =
+        state.detectedMedia.any {
+          it.type != DetectedMediaType.DOCUMENT && it.type != DetectedMediaType.AUDIO
+        }
       val adsCount = state.suspectedAds.size
       val embedsCount = state.detectedEmbeds.size
-      ExtendedFloatingActionButton(
-        onClick = {
-          runDomScan()
-          showDetectedSheet = true
-        },
-        containerColor =
-          if (count > 0 || embedsCount > 0) {
-            MaterialTheme.colorScheme.primary
-          } else {
-            MaterialTheme.colorScheme.secondaryContainer
-          },
-        contentColor =
-          if (count > 0 || embedsCount > 0) {
-            MaterialTheme.colorScheme.onPrimary
-          } else {
-            MaterialTheme.colorScheme.onSecondaryContainer
-          },
+      var showCaptureMenu by remember { mutableStateOf(false) }
+
+      Row(
         modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-        icon = {
-          if (count == 0 && adsCount == 0 && embedsCount == 0 && state.isProbingMedia) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-          } else {
-            val badgeCount =
-              when {
-                count > 0 -> count
-                embedsCount > 0 -> embedsCount
-                else -> adsCount
-              }
-            BadgedBox(
-              badge = {
-                if (badgeCount > 0) {
-                  Badge { Text(badgeCount.toString()) }
-                }
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box {
+          Surface(
+            onClick = { showCaptureMenu = true },
+            shape = RoundedCornerShape(16.dp),
+            color =
+              if (state.captureFilter != BrowserCaptureFilter.ALL) {
+                MaterialTheme.colorScheme.tertiaryContainer
+              } else {
+                MaterialTheme.colorScheme.secondaryContainer
               },
+            contentColor =
+              if (state.captureFilter != BrowserCaptureFilter.ALL) {
+                MaterialTheme.colorScheme.onTertiaryContainer
+              } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+              },
+            tonalElevation = 4.dp,
+            shadowElevation = 4.dp,
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              Icon(Icons.Default.Download, contentDescription = null)
+              Text(
+                text = state.captureFilter.label,
+                style = MaterialTheme.typography.labelLarge,
+              )
+              Icon(
+                imageVector = Icons.Default.ExpandMore,
+                contentDescription = "Choose what to capture",
+                modifier = Modifier.size(18.dp),
+              )
             }
           }
-        },
-        text = {
-          Text(
-            when {
-              count > 0 && hasDocuments && hasVideos -> "Media ($count)"
-              count > 0 && hasDocuments -> "Books ($count)"
-              count > 0 -> "Videos ($count)"
-              embedsCount > 0 -> "Players ($embedsCount)"
-              adsCount > 0 -> "Short / Ads ($adsCount)"
-              state.isProbingMedia -> "Checking..."
-              else -> "Download"
+          DropdownMenu(
+            expanded = showCaptureMenu,
+            onDismissRequest = { showCaptureMenu = false },
+          ) {
+            BrowserCaptureFilter.entries.forEach { filter ->
+              DropdownMenuItem(
+                text = {
+                  Column {
+                    Text(filter.label)
+                    Text(
+                      text = filter.description,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                },
+                trailingIcon = {
+                  if (state.captureFilter == filter) {
+                    Icon(Icons.Default.Check, contentDescription = "Selected")
+                  }
+                },
+                onClick = {
+                  showCaptureMenu = false
+                  viewModel.setCaptureFilter(filter)
+                },
+              )
+            }
+          }
+        }
+
+        ExtendedFloatingActionButton(
+          onClick = {
+            runDomScan()
+            showDetectedSheet = true
+          },
+          containerColor =
+            if (count > 0 || embedsCount > 0) {
+              MaterialTheme.colorScheme.primary
+            } else {
+              MaterialTheme.colorScheme.secondaryContainer
             },
-          )
-        },
-      )
+          contentColor =
+            if (count > 0 || embedsCount > 0) {
+              MaterialTheme.colorScheme.onPrimary
+            } else {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            },
+          icon = {
+            if (count == 0 && adsCount == 0 && embedsCount == 0 && state.isProbingMedia) {
+              CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+              val badgeCount =
+                when {
+                  count > 0 -> count
+                  embedsCount > 0 -> embedsCount
+                  else -> adsCount
+                }
+              BadgedBox(
+                badge = {
+                  if (badgeCount > 0) {
+                    Badge { Text(badgeCount.toString()) }
+                  }
+                },
+              ) {
+                Icon(Icons.Default.Download, contentDescription = null)
+              }
+            }
+          },
+          text = {
+            Text(
+              when {
+                count > 0 && hasDocuments && !hasVideos && !hasAudio -> "Books ($count)"
+                count > 0 && hasAudio && !hasVideos && !hasDocuments -> "Audio ($count)"
+                count > 0 && (hasDocuments || hasAudio) -> "Media ($count)"
+                count > 0 -> "Videos ($count)"
+                embedsCount > 0 -> "Players ($embedsCount)"
+                adsCount > 0 -> "Short / Ads ($adsCount)"
+                state.isProbingMedia -> "Checking..."
+                state.captureFilter == BrowserCaptureFilter.AUDIO -> "Audio"
+                state.captureFilter == BrowserCaptureFilter.BOOKS -> "Books"
+                state.captureFilter == BrowserCaptureFilter.VIDEO -> "Video"
+                else -> "Download"
+              },
+            )
+          },
+        )
+      }
     }
   }
 
@@ -517,6 +626,8 @@ fun BrowserScreen(
       detectedMedia = state.detectedMedia,
       suspectedAds = state.suspectedAds,
       detectedEmbeds = state.detectedEmbeds,
+      captureFilter = state.captureFilter,
+      onCaptureFilterSelected = viewModel::setCaptureFilter,
       selectedQuality = selectedQuality,
       selectedAudioFormat = selectedAudioFormat,
       onQualitySelected = onQualitySelected,
@@ -543,6 +654,28 @@ fun BrowserScreen(
             embedLyrics = embedLyrics,
           )
         onEnqueueDownload(options)
+        showDetectedSheet = false
+      },
+      onDownloadAllAudio = { audioItems ->
+        val list =
+          audioItems.map { media ->
+            buildDetectedDownloadOptions(
+              media = media,
+              fallbackTitle = state.pageTitle,
+              fallbackUserAgent = webViewHolder.effectiveUserAgent(state.isDesktopMode),
+              quality = VideoQuality.AUDIO,
+              audioFormat = selectedAudioFormat,
+              audioBitrate = selectedAudioBitrate,
+              includeSubtitles = false,
+              timeRange = null,
+              removeSponsors = false,
+              embedAudioMetadata = false,
+              embedLyrics = false,
+            )
+          }
+        if (list.isNotEmpty()) {
+          onEnqueueDownloadAll(list)
+        }
         showDetectedSheet = false
       },
       onDownloadPageWithYtDlp = { pageUrl, timeRange ->
@@ -860,6 +993,8 @@ private fun BlockedPopupBanner(
 
 @Composable
 private fun BrowserStartPage(
+  captureFilter: BrowserCaptureFilter,
+  onCaptureFilterSelected: (BrowserCaptureFilter) -> Unit,
   quickSites: List<QuickSiteShortcut>,
   historyItems: List<BrowserHistoryItem>,
   onSiteClick: (QuickSiteShortcut) -> Unit,
@@ -877,6 +1012,13 @@ private fun BrowserStartPage(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
+    item(key = "capture_filter") {
+      BrowserCaptureFilterSelector(
+        selectedFilter = captureFilter,
+        onFilterSelected = onCaptureFilterSelected,
+      )
+    }
+
     item(key = "quick_sites_header") {
       Row(
         modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
@@ -1326,6 +1468,55 @@ private fun createConfiguredWebView(
   }
 }
 
+/**
+ * Expandable chip control letting users choose which media categories the browser should capture.
+ */
+@Composable
+internal fun BrowserCaptureFilterSelector(
+  selectedFilter: BrowserCaptureFilter,
+  onFilterSelected: (BrowserCaptureFilter) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var expanded by rememberSaveable { mutableStateOf(false) }
+
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      ExpandableToggleChip(
+        label = "Capture: ${selectedFilter.label}",
+        selected = true,
+        expanded = expanded,
+        onClick = { expanded = !expanded },
+        contentDescription =
+          if (expanded) "Hide capture filter options" else "Show capture filter options",
+      )
+      Text(
+        text = selectedFilter.description,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+    }
+
+    ExpandableOptionsFlowRow(visible = expanded) {
+      BrowserCaptureFilter.entries.forEach { filter ->
+        FilterChip(
+          selected = selectedFilter == filter,
+          onClick = { onFilterSelected(filter) },
+          label = { Text(filter.label) },
+        )
+      }
+    }
+  }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun DetectedVideosSheet(
@@ -1335,6 +1526,8 @@ private fun DetectedVideosSheet(
   detectedMedia: List<DetectedMedia>,
   suspectedAds: List<SuspectedAdMedia>,
   detectedEmbeds: List<DetectedEmbedFrame>,
+  captureFilter: BrowserCaptureFilter,
+  onCaptureFilterSelected: (BrowserCaptureFilter) -> Unit,
   selectedQuality: VideoQuality,
   selectedAudioFormat: AudioFormat,
   onQualitySelected: (VideoQuality) -> Unit,
@@ -1343,6 +1536,7 @@ private fun DetectedVideosSheet(
   onClearDetected: () -> Unit,
   onOpenEmbedFrame: (String) -> Unit,
   onDownloadDetected: (DetectedMedia, DownloadTimeRange?) -> Unit,
+  onDownloadAllAudio: (List<DetectedMedia>) -> Unit,
   onDownloadPageWithYtDlp: (String, DownloadTimeRange?) -> Unit,
   onCopyUrl: (String) -> Unit,
   onDismiss: () -> Unit,
@@ -1382,13 +1576,20 @@ private fun DetectedVideosSheet(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        val hasDocs = detectedMedia.any { it.type == DetectedMediaType.DOCUMENT }
+        val hasAudio = detectedMedia.any { it.type == DetectedMediaType.AUDIO }
+        val hasVideos =
+          detectedMedia.any {
+            it.type != DetectedMediaType.DOCUMENT && it.type != DetectedMediaType.AUDIO
+          }
         val sheetTitle =
           when {
-            detectedMedia.any { it.type == DetectedMediaType.DOCUMENT } &&
-              detectedMedia.any { it.type != DetectedMediaType.DOCUMENT } ->
-              "Media & books (${detectedMedia.size})"
-            detectedMedia.isNotEmpty() && detectedMedia.all { it.type == DetectedMediaType.DOCUMENT } ->
+            detectedMedia.isNotEmpty() && hasDocs && !hasVideos && !hasAudio ->
               "Books & docs (${detectedMedia.size})"
+            detectedMedia.isNotEmpty() && hasAudio && !hasVideos && !hasDocs ->
+              "Audiobooks & audio (${detectedMedia.size})"
+            detectedMedia.isNotEmpty() && (hasDocs || hasAudio) ->
+              "Media & books (${detectedMedia.size})"
             else -> "Videos on this page (${detectedMedia.size})"
           }
         Text(
@@ -1405,6 +1606,11 @@ private fun DetectedVideosSheet(
           TextButton(onClick = onClearDetected) { Text("Clear") }
         }
       }
+
+      BrowserCaptureFilterSelector(
+        selectedFilter = captureFilter,
+        onFilterSelected = onCaptureFilterSelected,
+      )
 
       FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1508,6 +1714,20 @@ private fun DetectedVideosSheet(
         )
       }
 
+      val audioItems = remember(detectedMedia) {
+        detectedMedia.filter { it.type == DetectedMediaType.AUDIO }
+      }
+      if (audioItems.size >= 2) {
+        FilledTonalButton(
+          onClick = { onDownloadAllAudio(audioItems) },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Download all audio chapters (${audioItems.size})")
+        }
+      }
+
       HorizontalDivider()
 
       LazyColumn(
@@ -1521,10 +1741,23 @@ private fun DetectedVideosSheet(
                 CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
               modifier = Modifier.fillMaxWidth(),
             ) {
+              val emptyHint =
+                when (captureFilter) {
+                  BrowserCaptureFilter.VIDEO ->
+                    "No playable video streams detected yet (capture filter: Video).\n" +
+                      "Tap Play in the player, switch the capture filter above, or extract via yt-dlp below."
+                  BrowserCaptureFilter.AUDIO ->
+                    "No audio files or chapters (MP3, M4B, OGG, FLAC...) detected yet (capture filter: Audio).\n" +
+                      "Tap Play on the audiobook/audio player, tap Rescan, or switch the capture filter above."
+                  BrowserCaptureFilter.BOOKS ->
+                    "No books or documents (PDF, EPUB, FB2, CBZ) detected yet (capture filter: Books).\n" +
+                      "Open a book page, tap Rescan, or switch the capture filter above."
+                  BrowserCaptureFilter.ALL ->
+                    "No playable streams, audio, or documents detected yet (tiny files and subtitle playlists are filtered out).\n" +
+                      "Tap Play on the video/audiobook (or Rescan to capture MP3/M4B/EPUB/PDF/FB2/CBZ links) — or extract the page directly with yt-dlp below."
+                }
               Text(
-                text =
-                  "No playable streams or documents detected yet (empty stubs, tiny files, and subtitle playlists are filtered out).\n" +
-                    "Tap Play on the video (or Rescan to capture EPUB/PDF/FB2/CBZ links) — or extract the page directly with yt-dlp below.",
+                text = emptyHint,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(12.dp),
               )
@@ -1732,15 +1965,16 @@ private fun DetectedMediaCard(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         val isDocument = media.type == DetectedMediaType.DOCUMENT
+        val isAudio = media.type == DetectedMediaType.AUDIO
         val badgeText =
-          if (isDocument) {
+          if (isDocument || isAudio) {
             media.extensionHint?.uppercase()?.takeIf { it.isNotBlank() } ?: media.type.badge
           } else {
             media.type.badge
           }
         Surface(
           color =
-            if (isDocument) {
+            if (isDocument || isAudio) {
               MaterialTheme.colorScheme.secondaryContainer
             } else {
               MaterialTheme.colorScheme.primaryContainer
@@ -1752,7 +1986,7 @@ private fun DetectedMediaCard(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color =
-              if (isDocument) {
+              if (isDocument || isAudio) {
                 MaterialTheme.colorScheme.onSecondaryContainer
               } else {
                 MaterialTheme.colorScheme.onPrimaryContainer
@@ -1866,9 +2100,10 @@ private fun buildDetectedDownloadOptions(
   embedLyrics: Boolean = true,
 ): DownloadRequestOptions {
   val isDocument = media.type == DetectedMediaType.DOCUMENT
+  val isAudio = media.type == DetectedMediaType.AUDIO
   val cookiesMap = collectBrowserCookies(media.url, media.pageUrl)
   val resolvedTitle =
-    if (isDocument) {
+    if (isDocument || isAudio) {
       media.title?.takeIf { it.isNotBlank() }
         ?: media.fileName.substringBeforeLast('.').takeIf { it.isNotBlank() }
         ?: fallbackTitle
@@ -1878,7 +2113,12 @@ private fun buildDetectedDownloadOptions(
 
   return DownloadRequestOptions(
     url = media.url,
-    quality = if (isDocument) VideoQuality.BEST else quality,
+    quality =
+      when {
+        isDocument -> VideoQuality.BEST
+        isAudio -> VideoQuality.AUDIO
+        else -> quality
+      },
     audioFormat = audioFormat,
     includeSubtitles = includeSubtitles,
     customTitle = resolvedTitle,
@@ -1890,13 +2130,14 @@ private fun buildDetectedDownloadOptions(
         userAgent = media.userAgent ?: fallbackUserAgent.takeIf { it.isNotBlank() },
         cookiesByUrl = cookiesMap,
       ),
-    allowDirectFallback = isDocument || media.isDirectVideoFile,
-    timeRange = if (isDocument) null else timeRange,
+    allowDirectFallback = isDocument || isAudio || media.isDirectVideoFile,
+    timeRange = if (isDocument || isAudio) null else timeRange,
     removeSponsors = removeSponsors,
-    embedAudioMetadata = embedAudioMetadata,
+    embedAudioMetadata = if (isAudio) false else embedAudioMetadata,
     audioBitrate = audioBitrate,
-    embedLyrics = embedLyrics,
+    embedLyrics = if (isAudio) false else embedLyrics,
     documentExtension = if (isDocument) media.extensionHint else null,
+    isDirectAudioFile = isAudio,
   )
 }
 

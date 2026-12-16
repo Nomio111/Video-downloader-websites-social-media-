@@ -64,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +88,9 @@ import com.example.videodownloader.data.MediaBookmarkCodec
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.BookmarksSectionCard
+import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
+import com.example.videodownloader.ui.common.ExpandableSourceSelector
+import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.QueueStatusSummaryCard
 import com.example.videodownloader.ui.common.loadRemoteImageBitmap
 import com.example.videodownloader.ui.common.readClipboardTextOrNull
@@ -115,6 +119,7 @@ fun CinemaScreen(
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   var bookmarksExpanded by remember { mutableStateOf(false) }
+  var qualityOptionsExpanded by rememberSaveable { mutableStateOf(false) }
 
   val bookmarkedIds = remember(state.bookmarks) { state.bookmarks.mapTo(HashSet()) { it.id } }
   val totalBookmarkUpdates = remember(state.bookmarks) { state.bookmarks.sumOf { it.newUpdatesCount } }
@@ -230,45 +235,75 @@ fun CinemaScreen(
       }
 
       item {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          cinemaVideoQualities.forEach { quality ->
+        val activeExtras =
+          buildList {
+            if (state.selectedQuality != VideoQuality.P720) add(state.selectedQuality.label)
+            if (state.includeSubtitles) add("Subtitles")
+          }
+        val toggleLabel =
+          if (activeExtras.isEmpty()) {
+            "More options"
+          } else {
+            "More options: ${activeExtras.joinToString(", ")}"
+          }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
             FilterChip(
-              selected = state.selectedQuality == quality,
-              onClick = { viewModel.onQualitySelected(quality) },
-              label = { Text(quality.label) },
+              selected = state.selectedQuality == VideoQuality.P720,
+              onClick = { viewModel.onQualitySelected(VideoQuality.P720) },
+              label = { Text("Quality: ${VideoQuality.P720.label}") },
+            )
+            ExpandableToggleChip(
+              label = toggleLabel,
+              selected = activeExtras.isNotEmpty(),
+              expanded = qualityOptionsExpanded,
+              onClick = { qualityOptionsExpanded = !qualityOptionsExpanded },
+              contentDescription =
+                if (qualityOptionsExpanded) {
+                  "Hide quality and subtitle options"
+                } else {
+                  "Show quality and subtitle options"
+                },
             )
           }
-          FilterChip(
-            selected = state.includeSubtitles,
-            onClick = { viewModel.onIncludeSubtitlesChanged(!state.includeSubtitles) },
-            leadingIcon = {
-              Icon(
-                Icons.Default.Subtitles,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-              )
-            },
-            label = { Text("Subtitles") },
-          )
+
+          ExpandableOptionsFlowRow(visible = qualityOptionsExpanded) {
+            cinemaVideoQualities
+              .filter { it != VideoQuality.P720 }
+              .forEach { quality ->
+                FilterChip(
+                  selected = state.selectedQuality == quality,
+                  onClick = { viewModel.onQualitySelected(quality) },
+                  label = { Text(quality.label) },
+                )
+              }
+            FilterChip(
+              selected = state.includeSubtitles,
+              onClick = { viewModel.onIncludeSubtitlesChanged(!state.includeSubtitles) },
+              leadingIcon = {
+                Icon(
+                  Icons.Default.Subtitles,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+              },
+              label = { Text("Subtitles") },
+            )
+          }
         }
       }
 
       item {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          CinemaSource.entries.forEach { source ->
-            FilterChip(
-              selected = state.selectedSource == source,
-              onClick = { viewModel.onSourceSelected(source) },
-              label = { Text("Source: ${source.label}") },
-            )
-          }
-        }
+        ExpandableSourceSelector(
+          autoSource = CinemaSource.AUTO,
+          additionalSources = remember { CinemaSource.entries.filter { it != CinemaSource.AUTO } },
+          selectedSource = state.selectedSource,
+          labelOf = { it.label },
+          onSourceSelected = viewModel::onSourceSelected,
+        )
       }
 
       item {

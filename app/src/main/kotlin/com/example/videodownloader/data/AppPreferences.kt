@@ -30,6 +30,9 @@ interface SettingsStore {
   fun isBrowserAdBlockEnabled(): Boolean = true
   fun setBrowserAdBlockEnabled(enabled: Boolean) = Unit
 
+  fun getBrowserCaptureFilter(): BrowserCaptureFilter = BrowserCaptureFilter.ALL
+  fun setBrowserCaptureFilter(filter: BrowserCaptureFilter) = Unit
+
   fun isAutoCheckAppUpdatesEnabled(): Boolean = true
   fun setAutoCheckAppUpdatesEnabled(enabled: Boolean) = Unit
 
@@ -231,6 +234,15 @@ class AppPreferences(context: Context) : SettingsStore {
     prefs.edit().putBoolean(KEY_BROWSER_AD_BLOCK, enabled).apply()
   }
 
+  override fun getBrowserCaptureFilter(): BrowserCaptureFilter {
+    val raw = prefs.getString(KEY_BROWSER_CAPTURE_FILTER, BrowserCaptureFilter.ALL.name)
+    return BrowserCaptureFilter.entries.firstOrNull { it.name == raw } ?: BrowserCaptureFilter.ALL
+  }
+
+  override fun setBrowserCaptureFilter(filter: BrowserCaptureFilter) {
+    prefs.edit().putString(KEY_BROWSER_CAPTURE_FILTER, filter.name).apply()
+  }
+
   override fun isAutoCheckAppUpdatesEnabled(): Boolean =
     prefs.getBoolean(KEY_AUTO_CHECK_APP_UPDATES, true)
 
@@ -420,6 +432,7 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_CUSTOM_SITES = "custom_quick_sites"
     const val KEY_BROWSER_HISTORY = "browser_history"
     const val KEY_BROWSER_AD_BLOCK = "browser_ad_block"
+    const val KEY_BROWSER_CAPTURE_FILTER = "browser_capture_filter"
     const val KEY_AUTO_CHECK_APP_UPDATES = "auto_check_app_updates"
     const val KEY_LAST_APP_UPDATE_CHECK_MS = "last_app_update_check_ms"
     const val KEY_SKIPPED_APP_UPDATE_TAG = "skipped_app_update_tag"

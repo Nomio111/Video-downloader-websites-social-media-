@@ -41,6 +41,7 @@ class HttpMediaProbeClient(
           DetectedMediaType.HLS -> probeHls(candidate)
           DetectedMediaType.DASH -> probeDash(candidate)
           DetectedMediaType.VIDEO -> probeProgressiveVideo(candidate)
+          DetectedMediaType.AUDIO -> probeAudio(candidate)
           DetectedMediaType.DOCUMENT -> probeDocument(candidate)
         }
       }.getOrElse { err ->
@@ -232,7 +233,35 @@ class HttpMediaProbeClient(
     return ProbeOutcome.Verified(media = enriched)
   }
 
-  private fun probeDocument(candidate: DetectedMedia): ProbeOutcome {
+  private fun probeDocument(candidate: DetectedMedia): ProbeOutcome =
+    probeBinaryCandidate(
+      candidate = candidate,
+      minBytes = MIN_DOCUMENT_SIZE_BYTES,
+      rejectMime = ::isHtmlOrNonDocumentMime,
+      allowedDispositionExts = setOf("pdf", "epub", "fb2", "cbz"),
+      label = "Document",
+    )
+
+  private fun probeAudio(candidate: DetectedMedia): ProbeOutcome {
+    if (candidate.durationSeconds != null && candidate.durationSeconds in 1..2) {
+      return ProbeOutcome.Rejected("Short UI audio clip (${candidate.durationSeconds}s)")
+    }
+    return probeBinaryCandidate(
+      candidate = candidate,
+      minBytes = MIN_AUDIO_SIZE_BYTES,
+      rejectMime = ::isHtmlOrNonAudioMime,
+      allowedDispositionExts = setOf("mp3", "m4b", "m4a", "ogg", "oga", "opus", "flac", "aac", "wav"),
+      label = "Audio",
+    )
+  }
+
+  private fun probeBinaryCandidate(
+    candidate: DetectedMedia,
+    minBytes: Long,
+    rejectMime: (String) -> Boolean,
+    allowedDispositionExts: Set<String>,
+    label: String,
+  ): ProbeOutcome {
     val head = openFollowedConnection(candidate, sendByteRange = false, method = "HEAD")
     val probe =
       if (head != null && head.statusCode in 200..299) {
@@ -249,7 +278,7 @@ class HttpMediaProbeClient(
       }
 
     if (probe == null) {
-      return ProbeOutcome.Rejected("Unreachable document URL")
+      return ProbeOutcome.Rejected("Unreachable $label URL")
     }
 
     try {
@@ -258,19 +287,19 @@ class HttpMediaProbeClient(
         return ProbeOutcome.Rejected("HTTP $code")
       }
       val ct = probe.contentType.lowercase()
-      if (isHtmlOrNonDocumentMime(ct)) {
-        return ProbeOutcome.Rejected("Non-document Content-Type ($ct)")
+      if (rejectMime(ct)) {
+        return ProbeOutcome.Rejected("Non-$label Content-Type ($ct)")
       }
       val totalBytes =
         parseContentRangeTotal(probe.contentRange)
           ?: probe.contentLength.takeIf { it >= 0L }
-      if (totalBytes != null && totalBytes < MIN_DOCUMENT_SIZE_BYTES) {
-        return ProbeOutcome.Rejected("Document too small (${totalBytes} B)")
+      if (totalBytes != null && totalBytes < minBytes) {
+        return ProbeOutcome.Rejected("$label too small (${totalBytes} B)")
       }
       val dispName =
         MediaSniffer.parseContentDispositionFileName(probe.contentDisposition)
       val dispExt =
-        dispName?.substringAfterLast('.', "")?.lowercase()?.takeIf { it in setOf("pdf", "epub", "fb2", "cbz") }
+        dispName?.substringAfterLast('.', "")?.lowercase()?.takeIf { it in allowedDispositionExts }
       return ProbeOutcome.Verified(
         media =
           candidate.copy(
@@ -435,8 +464,19 @@ class HttpMediaProbeClient(
       contentType == "application/xhtml+xml"
   }
 
+  private fun isHtmlOrNonAudioMime(contentType: String): Boolean {
+    if (contentType.isBlank()) return false
+    return contentType.startsWith("text/") ||
+      contentType.startsWith("image/") ||
+      contentType == "application/json" ||
+      contentType == "application/javascript" ||
+      contentType == "application/xml" ||
+      contentType == "application/xhtml+xml"
+  }
+
   companion object {
     const val MIN_VIDEO_SIZE_BYTES = 250 * 1024L
+    const val MIN_AUDIO_SIZE_BYTES = 64 * 1024L
     const val MIN_DOCUMENT_SIZE_BYTES = 2 * 1024L
     const val MIN_HLS_DURATION_SECONDS = 3
     private const val MAX_REDIRECTS = 5

@@ -1,6 +1,7 @@
 package com.example.videodownloader.ui.browser
 
 import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.BrowserCaptureFilter
 import com.example.videodownloader.data.BrowserHistoryCodec
 import com.example.videodownloader.data.BrowserHistoryItem
 import com.example.videodownloader.data.DetectedMedia
@@ -395,12 +396,111 @@ class BrowserViewModelTest {
       )
     assertEquals(DownloadTriggerOutcome.Unsupported, unsupportedOutcome)
   }
+
+  @Test
+  fun captureFilterPersistsAndBlocksUnwantedNetworkDomAndDownloads() = runTest {
+    val probedUrls = mutableListOf<String>()
+    val fakeProbe =
+      object : MediaProbeClient {
+        override suspend fun probe(candidate: DetectedMedia): ProbeOutcome {
+          probedUrls += candidate.url
+          return ProbeOutcome.Verified(candidate.copy(fileSizeBytes = 2_500_000L))
+        }
+      }
+    val store = FakeBrowserSettingsStore()
+    val vm = BrowserViewModel(mediaProbeClient = fakeProbe, settingsStore = store)
+    assertEquals(BrowserCaptureFilter.ALL, vm.uiState.value.captureFilter)
+
+    vm.setCaptureFilter(BrowserCaptureFilter.AUDIO)
+    assertEquals(BrowserCaptureFilter.AUDIO, store.getBrowserCaptureFilter())
+    assertEquals(BrowserCaptureFilter.AUDIO, vm.uiState.value.captureFilter)
+
+    vm.onPageStarted("https://audiobooks.example.com/book")
+    vm.onNetworkRequestCaptured("https://cdn.example.com/trailer.mp4", "GET", emptyMap())
+    vm.onNetworkRequestCaptured("https://cdn.example.com/chapter1.mp3", "GET", emptyMap())
+
+    val domJs =
+      """[{"kind":"iframe","url":"https://player.example.com/e/1","width":640,"height":360},{"kind":"media","url":"https://cdn.example.com/teaser.m3u8","mime":"application/vnd.apple.mpegurl"},{"kind":"media","url":"https://cdn.example.com/book.epub","mime":"application/epub+zip"},{"kind":"media","url":"https://cdn.example.com/chapter2.m4b","mime":"audio/mp4"}]"""
+    vm.onDomScanResult(
+      rawJsResult = domJs,
+      pageUrl = "https://audiobooks.example.com/book",
+      pageTitle = "Audio Novel",
+      userAgent = "UA",
+    )
+    advanceUntilIdle()
+
+    assertEquals(
+      listOf("https://cdn.example.com/chapter1.mp3", "https://cdn.example.com/chapter2.m4b"),
+      probedUrls,
+    )
+    assertEquals(
+      setOf("https://cdn.example.com/chapter1.mp3", "https://cdn.example.com/chapter2.m4b"),
+      vm.uiState.value.detectedMedia.map { it.url }.toSet(),
+    )
+    assertTrue(vm.uiState.value.detectedEmbeds.isEmpty())
+
+    val filteredDocOutcome =
+      vm.onDownloadTriggered(
+        url = "https://books.example.com/novel.epub",
+        userAgent = null,
+        contentDisposition = null,
+        mimeType = "application/epub+zip",
+        contentLengthBytes = 350_000L,
+      )
+    assertEquals(
+      DownloadTriggerOutcome.FilteredOut(DetectedMediaType.DOCUMENT, BrowserCaptureFilter.AUDIO),
+      filteredDocOutcome,
+    )
+  }
+
+  @Test
+  fun switchingCaptureFilterUpdatesVisibleMediaAndEmbedsWithoutLosingCapturedItems() = runTest {
+    val fakeProbe =
+      object : MediaProbeClient {
+        override suspend fun probe(candidate: DetectedMedia): ProbeOutcome =
+          ProbeOutcome.Verified(candidate.copy(fileSizeBytes = 12_000_000L, durationSeconds = 600))
+      }
+    val vm = BrowserViewModel(mediaProbeClient = fakeProbe)
+    vm.onPageStarted("https://mixed.example.com/page")
+
+    vm.onNetworkRequestCaptured("https://cdn.example.com/movie.m3u8", "GET", emptyMap())
+    vm.onNetworkRequestCaptured("https://cdn.example.com/track.mp3", "GET", emptyMap())
+    val domJs =
+      """[{"kind":"iframe","url":"https://player.example.com/v/99","width":800,"height":450},{"kind":"media","url":"https://cdn.example.com/manual.pdf","mime":"application/pdf"}]"""
+    vm.onDomScanResult(
+      rawJsResult = domJs,
+      pageUrl = "https://mixed.example.com/page",
+      pageTitle = "Mixed Page",
+      userAgent = null,
+    )
+    advanceUntilIdle()
+
+    assertEquals(3, vm.uiState.value.detectedMedia.size)
+    assertEquals(1, vm.uiState.value.detectedEmbeds.size)
+
+    vm.setCaptureFilter(BrowserCaptureFilter.BOOKS)
+    assertEquals(listOf("https://cdn.example.com/manual.pdf"), vm.uiState.value.detectedMedia.map { it.url })
+    assertTrue(vm.uiState.value.detectedEmbeds.isEmpty())
+
+    vm.setCaptureFilter(BrowserCaptureFilter.AUDIO)
+    assertEquals(listOf("https://cdn.example.com/track.mp3"), vm.uiState.value.detectedMedia.map { it.url })
+    assertTrue(vm.uiState.value.detectedEmbeds.isEmpty())
+
+    vm.setCaptureFilter(BrowserCaptureFilter.VIDEO)
+    assertEquals(listOf("https://cdn.example.com/movie.m3u8"), vm.uiState.value.detectedMedia.map { it.url })
+    assertEquals(1, vm.uiState.value.detectedEmbeds.size)
+
+    vm.setCaptureFilter(BrowserCaptureFilter.ALL)
+    assertEquals(3, vm.uiState.value.detectedMedia.size)
+    assertEquals(1, vm.uiState.value.detectedEmbeds.size)
+  }
 }
 
 private class FakeBrowserSettingsStore : SettingsStore {
   private var customSites: List<QuickSiteShortcut> = emptyList()
   private var browserHistory: List<BrowserHistoryItem> = emptyList()
   private var adBlockEnabled: Boolean = true
+  private var captureFilter: BrowserCaptureFilter = BrowserCaptureFilter.ALL
 
   override fun getSelectedQuality(): VideoQuality = VideoQuality.P720
   override fun setSelectedQuality(quality: VideoQuality) = Unit
@@ -420,4 +520,6 @@ private class FakeBrowserSettingsStore : SettingsStore {
   override fun setBrowserHistory(history: List<BrowserHistoryItem>) { browserHistory = history }
   override fun isBrowserAdBlockEnabled(): Boolean = adBlockEnabled
   override fun setBrowserAdBlockEnabled(enabled: Boolean) { adBlockEnabled = enabled }
+  override fun getBrowserCaptureFilter(): BrowserCaptureFilter = captureFilter
+  override fun setBrowserCaptureFilter(filter: BrowserCaptureFilter) { captureFilter = filter }
 }

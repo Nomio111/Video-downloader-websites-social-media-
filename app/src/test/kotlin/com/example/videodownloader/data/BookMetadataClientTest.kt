@@ -195,4 +195,79 @@ class BookMetadataClientTest {
     assertEquals(listOf("ch1", "ch2"), BookJsonParser.extractMangaBundleChapterIds(bundleUrl))
     assertTrue(BookJsonParser.isBookOrMangaTarget(bundleUrl))
   }
+
+  @Test
+  fun parseLibriVoxAndArchiveOrgAudiobooksAndDeduplicatesChapterFiles() {
+    val libriJson =
+      """
+      {
+        "books": [
+          {
+            "id": "52",
+            "title": "The Adventures of Sherlock Holmes",
+            "copyright_year": "1892",
+            "language": "English",
+            "url_librivox": "https://librivox.org/the-adventures-of-sherlock-holmes/",
+            "url_zip_file": "https://www.archive.org/download/adventures_holmes_librivox/adventures_holmes_64kb_mp3.zip",
+            "authors": [{"first_name": "Arthur Conan", "last_name": "Doyle"}],
+            "sections": [
+              {
+                "id": "102",
+                "section_number": "2",
+                "title": "The Red-Headed League",
+                "listen_url": "https://www.archive.org/download/adventures_holmes_librivox/holmes_02.mp3",
+                "playtime": "1420",
+                "readers": [{"display_name": "David Clarke"}]
+              },
+              {
+                "id": "101",
+                "section_number": "1",
+                "title": "A Scandal in Bohemia",
+                "listen_url": "https://www.archive.org/download/adventures_holmes_librivox/holmes_01.mp3",
+                "playtime": "1310"
+              }
+            ]
+          }
+        ]
+      }
+      """.trimIndent()
+
+    val books = BookJsonParser.parseLibriVoxSearchJson(libriJson)
+    assertEquals(1, books.size)
+    assertEquals("Arthur Conan Doyle", books[0].author)
+    assertTrue(books[0].isAudiobook)
+    assertTrue(books[0].hasDownloadableChapters)
+    assertEquals("librivox://52", books[0].targetUrl)
+    assertEquals("https://archive.org/services/img/adventures_holmes_librivox", books[0].thumbnailUrl)
+
+    val sections = BookJsonParser.parseLibriVoxSectionsJson(libriJson)
+    assertEquals(2, sections.size)
+    assertEquals(1, sections[0].sectionNumber)
+    assertEquals("A Scandal in Bohemia", sections[0].title)
+    assertEquals(1310, sections[0].durationSeconds)
+    assertEquals(2, sections[1].sectionNumber)
+    assertEquals("David Clarke", sections[1].reader)
+
+    val archiveAudioFilesJson =
+      """
+      {
+        "result": [
+          {"name": "holmes_02_64kb.mp3", "format": "64Kbps MP3", "track": "2", "length": "14:20", "size": "6900000"},
+          {"name": "holmes_02.mp3", "format": "VBR MP3", "track": "2", "title": "Chapter 2", "length": "14:20", "size": "13800000"},
+          {"name": "holmes_01.mp3", "format": "VBR MP3", "track": "1", "title": "Chapter 1", "length": "850", "size": "11000000"},
+          {"name": "holmes_01.ogg", "format": "Ogg Vorbis", "track": "1"}
+        ]
+      }
+      """.trimIndent()
+
+    val iaChapters = BookJsonParser.selectArchiveAudioChapters(archiveAudioFilesJson, "adventures_holmes_librivox")
+    assertEquals(2, iaChapters.size)
+    assertEquals(1, iaChapters[0].sectionNumber)
+    assertEquals("Chapter 1", iaChapters[0].title)
+    assertEquals("https://archive.org/download/adventures_holmes_librivox/holmes_01.mp3", iaChapters[0].downloadUrl)
+    assertEquals(850, iaChapters[0].durationSeconds)
+    assertEquals(2, iaChapters[1].sectionNumber)
+    assertEquals("https://archive.org/download/adventures_holmes_librivox/holmes_02.mp3", iaChapters[1].downloadUrl)
+    assertEquals(860, iaChapters[1].durationSeconds)
+  }
 }

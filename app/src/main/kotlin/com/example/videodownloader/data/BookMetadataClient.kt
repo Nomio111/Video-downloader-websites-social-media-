@@ -22,6 +22,8 @@ data class MangaPageSet(
  */
 object BookJsonParser {
   const val ARCHIVE_BOOK_PREFIX = "archivebook://"
+  const val ARCHIVE_AUDIOBOOK_PREFIX = "archiveaudio://"
+  const val LIBRIVOX_PREFIX = "librivox://"
   const val MANGADEX_PREFIX = "mangadex://"
   const val MANGADEX_CHAPTER_PREFIX = "mangadexchapter://"
   const val MANGADEX_BUNDLE_PREFIX = "mangabundle://"
@@ -353,6 +355,256 @@ object BookJsonParser {
     return trimmed.substring(DIRECT_BOOK_DOC_PREFIX.length).trim().takeIf(::isHttpUrl)
   }
 
+  fun extractLibriVoxId(rawUrl: String?): String? {
+    val trimmed = rawUrl?.trim().orEmpty()
+    if (!trimmed.startsWith(LIBRIVOX_PREFIX, ignoreCase = true)) return null
+    return trimmed.substring(LIBRIVOX_PREFIX.length).trim().takeIf { it.isNotEmpty() }
+  }
+
+  fun extractArchiveAudiobookId(rawUrl: String?): String? {
+    val trimmed = rawUrl?.trim().orEmpty()
+    if (!trimmed.startsWith(ARCHIVE_AUDIOBOOK_PREFIX, ignoreCase = true)) return null
+    return trimmed.substring(ARCHIVE_AUDIOBOOK_PREFIX.length).trim().takeIf { it.isNotEmpty() }
+  }
+
+  fun parseLibriVoxSearchJson(jsonText: String): List<BookSearchResult> {
+    val root = parseObj(jsonText) ?: return emptyList()
+    val books = root.array("books")
+    return books.mapNotNull { node ->
+      val obj = node as? PlaylistJsonParser.JsonValue.Obj ?: return@mapNotNull null
+      val id =
+        obj.string("id")?.trim()?.takeIf { it.isNotEmpty() }
+          ?: obj.long("id")?.toString()
+          ?: return@mapNotNull null
+      val title = obj.string("title")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+      val authorNames =
+        obj.array("authors").mapNotNull { aNode ->
+          val a = aNode as? PlaylistJsonParser.JsonValue.Obj ?: return@mapNotNull null
+          val first = a.string("first_name")?.trim().orEmpty()
+          val last = a.string("last_name")?.trim().orEmpty()
+          listOf(first, last).filter { it.isNotEmpty() }.joinToString(" ").takeIf { it.isNotEmpty() }
+        }.joinToString(", ").takeIf { it.isNotEmpty() }
+      val year =
+        obj.string("copyright_year")?.trim()?.takeIf { it.isNotEmpty() && it != "0" }
+          ?: obj.int("copyright_year")?.takeIf { it > 0 }?.toString()
+      val language = obj.string("language")?.trim()?.takeIf { it.isNotEmpty() }
+      val webUrl = obj.string("url_librivox")?.trim()?.takeIf(::isHttpUrl) ?: "https://librivox.org/"
+      val archiveIaId =
+        listOfNotNull(obj.string("url_zip_file"), obj.string("url_iarchive"))
+          .firstNotNullOfOrNull(::extractArchiveIdentifierFromUrl)
+      val coverUrl = archiveIaId?.let { "https://archive.org/services/img/$it" }
+
+      BookSearchResult(
+        id = "lv_$id",
+        title = title,
+        author = authorNames,
+        year = year,
+        language = language,
+        isManga = false,
+        isAudiobook = true,
+        hasDownloadableChapters = true,
+        thumbnailUrl = coverUrl,
+        targetUrl = "$LIBRIVOX_PREFIX$id",
+        webUrl = webUrl,
+        sourceLabel = "LibriVox",
+      )
+    }
+  }
+
+  fun parseLibriVoxSectionsJson(jsonText: String): List<AudiobookChapter> {
+    val root = parseObj(jsonText) ?: return emptyList()
+    val bookObj =
+      root.array("books").firstOrNull() as? PlaylistJsonParser.JsonValue.Obj
+        ?: return emptyList()
+    val sectionNodes =
+      bookObj.array("sections").ifEmpty {
+        bookObj.obj("sections")?.fields?.values?.toList().orEmpty()
+      }
+    val parsed =
+      sectionNodes.mapIndexedNotNull { idx, node ->
+        val obj = node as? PlaylistJsonParser.JsonValue.Obj ?: return@mapIndexedNotNull null
+        val url = obj.string("listen_url")?.trim()?.takeIf(::isHttpUrl) ?: return@mapIndexedNotNull null
+        val secNum =
+          obj.string("section_number")?.trim()?.toIntOrNull()
+            ?: obj.int("section_number")
+            ?: (idx + 1)
+        val id =
+          obj.string("id")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: obj.long("id")?.toString()
+            ?: "sec_$secNum"
+        val title =
+          obj.string("title")?.trim()?.takeIf { it.isNotEmpty() } ?: "Chapter $secNum"
+        val playtime =
+          obj.string("playtime")?.trim()?.toIntOrNull()
+            ?: obj.int("playtime")?.takeIf { it > 0 }
+        val reader =
+          obj.array("readers")
+            .firstOrNull()
+            ?.let { it as? PlaylistJsonParser.JsonValue.Obj }
+            ?.string("display_name")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val ext =
+          url.substringBefore('?').substringAfterLast('.', "mp3")
+            .lowercase(Locale.US)
+            .takeIf { it in setOf("mp3", "m4b", "m4a", "ogg") }
+            ?: "mp3"
+        AudiobookChapter(
+          id = id,
+          sectionNumber = secNum,
+          title = title,
+          downloadUrl = url,
+          durationSeconds = playtime,
+          formatLabel = ext.uppercase(Locale.US),
+          reader = reader,
+        )
+      }
+    return parsed.sortedBy { it.sectionNumber }
+  }
+
+  fun parseArchiveOrgAudiobooksJson(jsonText: String): List<BookSearchResult> {
+    val root = parseObj(jsonText) ?: return emptyList()
+    val docs = root.obj("response")?.array("docs").orEmpty()
+    return docs.mapNotNull { node ->
+      val obj = node as? PlaylistJsonParser.JsonValue.Obj ?: return@mapNotNull null
+      val id = obj.string("identifier")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+      val title = firstTextField(obj, "title") ?: id
+      val creator = allTextField(obj, "creator")
+      val year =
+        obj.string("year")?.trim()?.takeIf { it.isNotEmpty() }
+          ?: obj.int("year")?.toString()
+      BookSearchResult(
+        id = "archive_audio_$id",
+        title = title,
+        author = creator,
+        year = year,
+        language = firstTextField(obj, "language"),
+        isManga = false,
+        isAudiobook = true,
+        hasDownloadableChapters = true,
+        thumbnailUrl = "https://archive.org/services/img/$id",
+        targetUrl = "$ARCHIVE_AUDIOBOOK_PREFIX$id",
+        webUrl = "https://archive.org/details/$id",
+        sourceLabel = "Archive Audio",
+      )
+    }
+  }
+
+  fun selectArchiveAudioChapters(
+    metadataFilesJson: String,
+    identifier: String,
+  ): List<AudiobookChapter> {
+    val root = parseObj(metadataFilesJson) ?: return emptyList()
+    val files = root.array("result")
+    data class Candidate(
+      val stemKey: String,
+      val trackNum: Int?,
+      val name: String,
+      val title: String,
+      val ext: String,
+      val durationSec: Int?,
+      val sizeBytes: Long?,
+      val priority: Int,
+    )
+
+    val audioExts = setOf("m4b", "mp3", "m4a", "flac", "ogg", "oga", "opus")
+    val candidates =
+      files.mapNotNull { node ->
+        val obj = node as? PlaylistJsonParser.JsonValue.Obj ?: return@mapNotNull null
+        val name = obj.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val isPrivate = obj.string("private")?.equals("true", ignoreCase = true) == true ||
+          obj.bool("private") == true
+        if (isPrivate) return@mapNotNull null
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        if (ext !in audioExts) return@mapNotNull null
+
+        val format = obj.string("format").orEmpty().lowercase(Locale.US)
+        val rawStem = name.substringBeforeLast('.')
+        val stemKey =
+          rawStem
+            .replace(Regex("""_(?:64|128|192|320)kb$""", RegexOption.IGNORE_CASE), "")
+            .replace("_vbr", "", ignoreCase = true)
+            .lowercase(Locale.US)
+
+        val priority =
+          when {
+            ext == "m4b" -> 6
+            ext == "mp3" && (format.contains("vbr") || !rawStem.endsWith("_64kb", ignoreCase = true)) -> 5
+            ext == "mp3" -> 4
+            ext == "m4a" -> 3
+            ext == "flac" -> 2
+            else -> 1
+          }
+        val trackNum =
+          obj.string("track")?.substringBefore('/')?.trim()?.toIntOrNull()
+            ?: obj.int("track")
+        val durationSec =
+          parseDurationField(obj.string("length"))
+            ?: obj.double("length")?.toInt()?.takeIf { it > 0 }
+        val sizeBytes =
+          obj.string("size")?.trim()?.toLongOrNull()
+            ?: obj.long("size")?.takeIf { it > 0L }
+        val cleanTitle =
+          obj.string("title")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: rawStem.substringAfterLast('/').replace('_', ' ')
+        Candidate(
+          stemKey = stemKey,
+          trackNum = trackNum,
+          name = name,
+          title = cleanTitle,
+          ext = ext,
+          durationSec = durationSec,
+          sizeBytes = sizeBytes,
+          priority = priority,
+        )
+      }
+
+    val deduplicated =
+      candidates
+        .groupBy { it.stemKey }
+        .values
+        .map { group -> group.maxBy { it.priority } }
+        .sortedWith(compareBy<Candidate>({ it.trackNum ?: Int.MAX_VALUE }, { it.name.lowercase(Locale.US) }))
+
+    return deduplicated.mapIndexed { idx, c ->
+      val encodedPath = encodeArchiveFilePath(c.name)
+      AudiobookChapter(
+        id = "ia_ch_${idx}_${c.name}",
+        sectionNumber = c.trackNum ?: (idx + 1),
+        title = c.title,
+        downloadUrl = "https://archive.org/download/$identifier/$encodedPath",
+        durationSeconds = c.durationSec,
+        formatLabel = c.ext.uppercase(Locale.US),
+        sizeBytes = c.sizeBytes,
+      )
+    }
+  }
+
+  private fun parseDurationField(raw: String?): Int? {
+    val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (text.contains(':')) {
+      val parts = text.split(':').mapNotNull { it.trim().toIntOrNull() }
+      return when (parts.size) {
+        3 -> (parts[0] * 3600 + parts[1] * 60 + parts[2]).takeIf { it > 0 }
+        2 -> (parts[0] * 60 + parts[1]).takeIf { it > 0 }
+        else -> null
+      }
+    }
+    return text.toDoubleOrNull()?.toInt()?.takeIf { it > 0 }
+  }
+
+  private fun extractArchiveIdentifierFromUrl(url: String): String? {
+    val lower = url.lowercase(Locale.US)
+    val idx = lower.indexOf("archive.org/")
+    if (idx < 0) return null
+    val after = url.substring(idx + "archive.org/".length).trimStart('/')
+    val parts = after.split('/').filter { it.isNotBlank() }
+    if (parts.size >= 2 && (parts[0] == "download" || parts[0] == "details")) {
+      return parts[1]
+    }
+    return null
+  }
+
   fun isBookOrMangaTarget(rawUrl: String?, documentExtension: String? = null): Boolean {
     if (!documentExtension.isNullOrBlank()) return true
     if (extractArchiveBookId(rawUrl) != null) return true
@@ -438,6 +690,52 @@ object BookMetadataClient {
     return BookJsonParser.parseArchiveOrgBooksJson(json)
   }
 
+  fun searchArchiveOrgAudiobooks(query: String): List<BookSearchResult> {
+    val clean = query.trim()
+    if (clean.isEmpty()) return emptyList()
+    val lucene =
+      "($clean) AND mediatype:(audio) AND NOT collection:(etree) AND " +
+        "(format:(\"VBR MP3\") OR format:(MP3) OR format:(M4B) OR format:(\"64Kbps MP3\"))"
+    val url =
+      "https://archive.org/advancedsearch.php?q=${URLEncoder.encode(lucene, "UTF-8")}" +
+        "&fl[]=identifier,title,creator,year,language,format&sort[]=downloads+desc&rows=15&page=1&output=json"
+    val json = fetchJsonText(url) ?: return emptyList()
+    return BookJsonParser.parseArchiveOrgAudiobooksJson(json)
+  }
+
+  fun searchLibriVox(query: String): List<BookSearchResult> {
+    val clean = query.trim()
+    if (clean.isEmpty()) return emptyList()
+    val enc = URLEncoder.encode(clean, "UTF-8")
+    val byTitleUrl = "https://librivox.org/api/feed/audiobooks/?title=$enc&extended=1&format=json&limit=20"
+    val byTitle =
+      fetchJsonText(byTitleUrl)?.let(BookJsonParser::parseLibriVoxSearchJson).orEmpty()
+    if (byTitle.isNotEmpty()) return byTitle
+
+    val authorTerm = clean.substringAfterLast(' ').trim()
+    if (authorTerm.length < 3) return emptyList()
+    val byAuthorUrl =
+      "https://librivox.org/api/feed/audiobooks/?author=${URLEncoder.encode(authorTerm, "UTF-8")}&extended=1&format=json&limit=20"
+    return fetchJsonText(byAuthorUrl)?.let(BookJsonParser::parseLibriVoxSearchJson).orEmpty()
+  }
+
+  fun fetchLibriVoxChapters(bookId: String): List<AudiobookChapter> {
+    val cleanId = bookId.trim()
+    if (cleanId.isEmpty()) return emptyList()
+    val url =
+      "https://librivox.org/api/feed/audiobooks/?id=${URLEncoder.encode(cleanId, "UTF-8")}&extended=1&format=json"
+    val json = fetchJsonText(url) ?: return emptyList()
+    return BookJsonParser.parseLibriVoxSectionsJson(json)
+  }
+
+  fun fetchArchiveOrgAudioChapters(identifier: String): List<AudiobookChapter> {
+    val cleanId = identifier.trim()
+    if (cleanId.isEmpty()) return emptyList()
+    val url = "https://archive.org/metadata/$cleanId/files"
+    val json = fetchJsonText(url) ?: return emptyList()
+    return BookJsonParser.selectArchiveAudioChapters(json, cleanId)
+  }
+
   fun searchOpenLibrary(query: String): List<BookSearchResult> {
     val clean = query.trim()
     if (clean.isEmpty()) return emptyList()
@@ -514,6 +812,7 @@ object BookMetadataClient {
       when (category) {
         BookCategory.MANGA -> " читать мангу скачать"
         BookCategory.BOOKS -> " читать книгу скачать epub pdf fb2"
+        BookCategory.AUDIOBOOKS -> " аудиокнига слушать скачать mp3"
         BookCategory.ALL -> " читать книгу мангу"
       }
     val fullQuery =

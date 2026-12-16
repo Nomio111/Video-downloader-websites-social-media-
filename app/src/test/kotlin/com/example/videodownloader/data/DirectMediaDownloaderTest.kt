@@ -68,6 +68,12 @@ class DirectMediaDownloaderTest {
         }
       }
     }
+    server.createContext("/book_ch01.m4b") { ex ->
+      val audioBytes = ByteArray(1024) { 0x41 }
+      ex.responseHeaders.add("Content-Type", "audio/mp4")
+      ex.sendResponseHeaders(200, audioBytes.size.toLong())
+      ex.responseBody.use { it.write(audioBytes) }
+    }
     server.start()
   }
 
@@ -122,5 +128,29 @@ class DirectMediaDownloaderTest {
     assertEquals(payload.size.toLong(), finalFile.length())
     assertArrayEquals(payload, finalFile.readBytes())
     assertTrue(tempDir.listFiles()?.none { it.name.endsWith(".direct.part") } == true)
+  }
+
+  @Test
+  fun downloadsDirectAudiobookFilePreservingM4bExtension() {
+    val url = "http://127.0.0.1:${server.address.port}/book_ch01.m4b"
+    val options =
+      DownloadRequestOptions(
+        url = url,
+        quality = VideoQuality.AUDIO,
+        customTitle = "Dune - 01 Chapter",
+        allowDirectFallback = true,
+        isDirectAudioFile = true,
+      )
+    val result =
+      DirectMediaDownloader.download(
+        options = options,
+        outputDir = tempDir,
+        isPaused = { false },
+        isCancelled = { false },
+        activeConnectionRef = AtomicReference(null),
+        onProgress = {},
+      )
+    assertEquals("Dune_-_01_Chapter.m4b", result.name)
+    assertEquals(1024L, result.length())
   }
 }

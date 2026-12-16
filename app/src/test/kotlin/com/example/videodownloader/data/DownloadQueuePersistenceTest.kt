@@ -67,6 +67,7 @@ class DownloadQueuePersistenceTest {
             preferredMusicSource = MusicSource.SOUNDCLOUD,
             preferredBookFormat = BookFormat.CBZ,
             documentExtension = "fb2",
+            isDirectAudioFile = true,
           ),
       )
     val input =

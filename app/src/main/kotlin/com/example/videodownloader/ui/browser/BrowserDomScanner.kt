@@ -93,6 +93,19 @@ object BrowserDomScanner {
         if (t.indexOf('epub') >= 0 || t.indexOf('pdf') >= 0 || t.indexOf('fictionbook') >= 0 || t.indexOf('comicbook') >= 0) return t;
         return '';
       }
+      function inferAudioMime(url, attrType) {
+        var lower = String(url || '').toLowerCase();
+        var pathOnly = lower.split('?')[0].split('#')[0];
+        if (/\.mp3$/.test(pathOnly) || /(?:^|[&?])(?:format|type|ext)=mp3(?:&|$)/.test(lower)) return 'audio/mpeg';
+        if (/\.m4b$/.test(pathOnly) || /\.m4a$/.test(pathOnly)) return 'audio/mp4';
+        if (/\.ogg$/.test(pathOnly) || /\.oga$/.test(pathOnly) || /\.opus$/.test(pathOnly)) return 'audio/ogg';
+        if (/\.flac$/.test(pathOnly)) return 'audio/flac';
+        if (/\.aac$/.test(pathOnly)) return 'audio/aac';
+        if (/\.wav$/.test(pathOnly)) return 'audio/wav';
+        var t = String(attrType || '').toLowerCase();
+        if (t.indexOf('audio/') === 0) return t;
+        return '';
+      }
       function addEmbed(url, w, h, baseUri) {
         var resolved = resolveHttpUrl(url, baseUri);
         if (!resolved || seenFrames[resolved]) return;
@@ -149,6 +162,22 @@ object BrowserDomScanner {
           }
         }
 
+        var audios = root.querySelectorAll('audio');
+        for (var ai = 0; ai < audios.length && results.length < 60; ai++) {
+          var a = audios[ai];
+          var adur = a.duration || 0;
+          var aTitle = (a.getAttribute('title') || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+          var aAd = hasAdMarker(a);
+          addMedia(a.currentSrc, 'audio/mpeg', 0, 0, adur, false, aAd, baseUri, aTitle);
+          addMedia(a.src, 'audio/mpeg', 0, 0, adur, false, aAd, baseUri, aTitle);
+          addMedia(a.getAttribute('data-src'), 'audio/mpeg', 0, 0, adur, false, aAd, baseUri, aTitle);
+          var asources = a.querySelectorAll('source');
+          for (var aj = 0; aj < asources.length; aj++) {
+            var asrc = asources[aj];
+            addMedia(asrc.src || asrc.getAttribute('data-src') || '', asrc.type || 'audio/mpeg', 0, 0, adur, false, aAd, baseUri, aTitle);
+          }
+        }
+
         if (typeof root.querySelectorAll === 'function') {
           var metas = root.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]');
           for (var m = 0; m < metas.length && results.length < 60; m++) {
@@ -158,12 +187,12 @@ object BrowserDomScanner {
           var links = root.querySelectorAll('a[href]');
           var linkLimit = Math.min(links.length, 300);
           for (var li = 0; li < linkLimit && results.length < 60; li++) {
-            var a = links[li];
-            var href = a.href || a.getAttribute('href') || '';
-            var docMime = inferDocumentMime(href, a.getAttribute('type'));
-            if (docMime) {
-              var labelText = (a.textContent || a.getAttribute('title') || a.getAttribute('download') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-              addMedia(href, docMime, 0, 0, 0, false, hasAdMarker(a), baseUri, labelText);
+            var aEl = links[li];
+            var href = aEl.href || aEl.getAttribute('href') || '';
+            var docOrAudioMime = inferDocumentMime(href, aEl.getAttribute('type')) || inferAudioMime(href, aEl.getAttribute('type'));
+            if (docOrAudioMime) {
+              var labelText = (aEl.textContent || aEl.getAttribute('title') || aEl.getAttribute('download') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+              addMedia(href, docOrAudioMime, 0, 0, 0, false, hasAdMarker(aEl), baseUri, labelText);
             }
           }
 

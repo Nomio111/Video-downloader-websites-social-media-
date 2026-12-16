@@ -117,4 +117,30 @@ class AdClassifierTest {
     assertTrue(result.suspectedAds.isEmpty())
     assertTrue(smallEpub in result.mainMedia)
   }
+
+  @Test
+  fun audioAndAudiobookChaptersAreNeverClassifiedAsSuspectedAds() {
+    val shortIntroAudio =
+      DetectedMedia(
+        url = "https://audiobooks.example.com/ch01.mp3",
+        type = DetectedMediaType.AUDIO,
+        fileName = "ch01.mp3",
+        host = "audiobooks.example.com",
+        durationSeconds = 25,
+        fileSizeBytes = 120_000L,
+        extensionHint = "mp3",
+      )
+    val hugeVideo =
+      DetectedMedia(
+        url = "https://cdn.example.com/movie.mp4",
+        type = DetectedMediaType.VIDEO,
+        fileName = "movie.mp4",
+        host = "cdn.example.com",
+        fileSizeBytes = 150L * 1024L * 1024L,
+      )
+
+    val result = AdClassifier.classify(listOf(shortIntroAudio, hugeVideo))
+    assertTrue(result.suspectedAds.isEmpty())
+    assertTrue(shortIntroAudio in result.mainMedia)
+  }
 }

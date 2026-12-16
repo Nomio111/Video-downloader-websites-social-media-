@@ -481,6 +481,9 @@ private fun VideoDownloaderShell(
           onEnqueueDownload = { options ->
             launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
           },
+          onEnqueueDownloadAll = { optionsList ->
+            launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
+          },
           onShowMessage = { msg ->
             scope.launch {
               snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)

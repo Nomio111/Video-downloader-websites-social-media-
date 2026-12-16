@@ -87,10 +87,10 @@ object MediaBookmarkCodec {
     nowMs: Long = System.currentTimeMillis(),
   ): MediaBookmark {
     val kind =
-      if (item.hasDownloadableChapters || item.isManga) {
-        SavedMediaKind.MANGA
-      } else {
-        SavedMediaKind.BOOK
+      when {
+        item.isAudiobook -> SavedMediaKind.AUDIOBOOK
+        item.hasDownloadableChapters || item.isManga -> SavedMediaKind.MANGA
+        else -> SavedMediaKind.BOOK
       }
     val subtitle =
       listOfNotNull(item.author, item.year, item.sourceLabel)
@@ -112,6 +112,21 @@ object MediaBookmarkCodec {
       latestReleaseLabel = latestChapter,
       lastCheckedAtMs = if (knownChapters.isNotEmpty()) nowMs else 0L,
       addedAtMs = nowMs,
+    )
+  }
+
+  fun forAudiobook(
+    item: BookSearchResult,
+    knownChapters: List<AudiobookChapter> = emptyList(),
+    nowMs: Long = System.currentTimeMillis(),
+  ): MediaBookmark {
+    val base = forBookOrManga(item.copy(isAudiobook = true), emptyList(), nowMs)
+    val latest = latestAudiobookChapterLabel(knownChapters)
+    return base.copy(
+      kind = SavedMediaKind.AUDIOBOOK,
+      lastKnownCount = knownChapters.size,
+      latestReleaseLabel = latest,
+      lastCheckedAtMs = if (knownChapters.isNotEmpty()) nowMs else 0L,
     )
   }
 
@@ -148,57 +163,60 @@ object MediaBookmarkCodec {
     bookmark: MediaBookmark,
     chapters: List<MangaChapter>,
     checkedAtMs: Long = System.currentTimeMillis(),
-  ): MediaBookmark {
-    if (chapters.isEmpty()) {
-      return bookmark.copy(lastCheckedAtMs = checkedAtMs)
-    }
-    val latestLabel = latestMangaChapterLabel(chapters)
-    if (bookmark.lastKnownCount <= 0) {
-      return bookmark.copy(
-        lastKnownCount = chapters.size,
-        latestReleaseLabel = latestLabel ?: bookmark.latestReleaseLabel,
-        newUpdatesCount = 0,
-        latestUpdateLabel = null,
-        lastCheckedAtMs = checkedAtMs,
-      )
-    }
-    val delta = chapters.size - bookmark.lastKnownCount
-    val labelChanged =
-      !latestLabel.isNullOrBlank() &&
-        !bookmark.latestReleaseLabel.isNullOrBlank() &&
-        latestLabel != bookmark.latestReleaseLabel
-    val nextNewCount =
-      when {
-        delta > 0 -> delta
-        labelChanged -> bookmark.newUpdatesCount.coerceAtLeast(1)
-        else -> 0
-      }
-    return bookmark.copy(
-      newUpdatesCount = nextNewCount,
-      latestUpdateLabel = if (nextNewCount > 0) latestLabel else null,
-      lastCheckedAtMs = checkedAtMs,
+  ): MediaBookmark =
+    applyFeedUpdate(
+      bookmark = bookmark,
+      itemCount = chapters.size,
+      latestLabel = latestMangaChapterLabel(chapters),
+      checkedAtMs = checkedAtMs,
     )
-  }
+
+  fun applyAudiobookFeedUpdate(
+    bookmark: MediaBookmark,
+    chapters: List<AudiobookChapter>,
+    checkedAtMs: Long = System.currentTimeMillis(),
+  ): MediaBookmark =
+    applyFeedUpdate(
+      bookmark = bookmark,
+      itemCount = chapters.size,
+      latestLabel = latestAudiobookChapterLabel(chapters),
+      checkedAtMs = checkedAtMs,
+    )
 
   fun applyCinemaSeriesUpdate(
     bookmark: MediaBookmark,
     episodes: List<CinemaSearchResult>,
     checkedAtMs: Long = System.currentTimeMillis(),
+  ): MediaBookmark =
+    applyFeedUpdate(
+      bookmark = bookmark,
+      itemCount = episodes.size,
+      latestLabel = latestCinemaEpisodeLabel(episodes),
+      checkedAtMs = checkedAtMs,
+    )
+
+  fun latestAudiobookChapterLabel(chapters: List<AudiobookChapter>): String? =
+    chapters.lastOrNull()?.let { ch -> "Ch. ${ch.sectionNumber}: ${ch.title}" }
+
+  private fun applyFeedUpdate(
+    bookmark: MediaBookmark,
+    itemCount: Int,
+    latestLabel: String?,
+    checkedAtMs: Long,
   ): MediaBookmark {
-    if (episodes.isEmpty()) {
+    if (itemCount <= 0) {
       return bookmark.copy(lastCheckedAtMs = checkedAtMs)
     }
-    val latestLabel = latestCinemaEpisodeLabel(episodes)
     if (bookmark.lastKnownCount <= 0) {
       return bookmark.copy(
-        lastKnownCount = episodes.size,
+        lastKnownCount = itemCount,
         latestReleaseLabel = latestLabel ?: bookmark.latestReleaseLabel,
         newUpdatesCount = 0,
         latestUpdateLabel = null,
         lastCheckedAtMs = checkedAtMs,
       )
     }
-    val delta = episodes.size - bookmark.lastKnownCount
+    val delta = itemCount - bookmark.lastKnownCount
     val labelChanged =
       !latestLabel.isNullOrBlank() &&
         !bookmark.latestReleaseLabel.isNullOrBlank() &&

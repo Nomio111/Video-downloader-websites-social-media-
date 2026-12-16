@@ -88,6 +88,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -129,6 +130,8 @@ import com.example.videodownloader.data.VideoPreviewInfo
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.data.formatTimecode
+import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
+import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -531,6 +534,7 @@ internal fun MainScreenContent(
 ) {
   var showSettingsSheet by remember { mutableStateOf(false) }
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
+  var moreQualitiesExpanded by rememberSaveable { mutableStateOf(false) }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -721,23 +725,50 @@ internal fun MainScreenContent(
       }
 
       item {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          VideoQuality.entries.forEach { quality ->
-            val approxBytes = activePreview?.estimatedSizesByQuality?.get(quality)
-            val chipLabel =
-              if (approxBytes != null && approxBytes > 0L) {
-                "${quality.label} • ~${formatFileSize(approxBytes)}"
-              } else {
-                quality.label
-              }
+        val labelFor: (VideoQuality) -> String = { quality ->
+          val approxBytes = activePreview?.estimatedSizesByQuality?.get(quality)
+          if (approxBytes != null && approxBytes > 0L) {
+            "${quality.label} • ~${formatFileSize(approxBytes)}"
+          } else {
+            quality.label
+          }
+        }
+        val moreLabel =
+          if (state.selectedQuality.isAudioOnly) {
+            "More"
+          } else {
+            "More (${labelFor(state.selectedQuality)})"
+          }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
             FilterChip(
-              selected = state.selectedQuality == quality,
-              onClick = { onQualitySelected(quality) },
-              label = { Text(chipLabel) },
+              selected = state.selectedQuality == VideoQuality.AUDIO,
+              onClick = { onQualitySelected(VideoQuality.AUDIO) },
+              label = { Text(labelFor(VideoQuality.AUDIO)) },
             )
+            ExpandableToggleChip(
+              label = moreLabel,
+              selected = !state.selectedQuality.isAudioOnly,
+              expanded = moreQualitiesExpanded,
+              onClick = { moreQualitiesExpanded = !moreQualitiesExpanded },
+              contentDescription =
+                if (moreQualitiesExpanded) "Hide video qualities" else "Show video qualities",
+            )
+          }
+
+          ExpandableOptionsFlowRow(visible = moreQualitiesExpanded) {
+            VideoQuality.entries
+              .filterNot { it.isAudioOnly }
+              .forEach { quality ->
+                FilterChip(
+                  selected = state.selectedQuality == quality,
+                  onClick = { onQualitySelected(quality) },
+                  label = { Text(labelFor(quality)) },
+                )
+              }
           }
         }
       }

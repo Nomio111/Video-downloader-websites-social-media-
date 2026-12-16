@@ -11,7 +11,12 @@ object QualityAdvisor {
     media: DetectedMedia,
     selectedQuality: VideoQuality,
   ): QualityNotice? {
-    if (selectedQuality.isAudioOnly || media.type == DetectedMediaType.DOCUMENT) return null
+    if (selectedQuality.isAudioOnly ||
+      media.type == DetectedMediaType.DOCUMENT ||
+      media.type == DetectedMediaType.AUDIO
+    ) {
+      return null
+    }
 
     if (media.isAdaptive) {
       val heights = media.availableHeights.filter { it > 0 }.distinct().sorted()
@@ -68,7 +73,9 @@ object QualityAdvisor {
   ): Boolean {
     if (selectedQuality.isAudioOnly) return false
     return items.any { item ->
-      item.type != DetectedMediaType.DOCUMENT && evaluate(item, selectedQuality)?.isWarning == true
+      item.type != DetectedMediaType.DOCUMENT &&
+        item.type != DetectedMediaType.AUDIO &&
+        evaluate(item, selectedQuality)?.isWarning == true
     }
   }
 }

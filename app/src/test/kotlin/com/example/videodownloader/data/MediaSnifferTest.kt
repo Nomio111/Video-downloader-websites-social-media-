@@ -296,4 +296,48 @@ class MediaSnifferTest {
     assertEquals(DetectedMediaType.DOCUMENT, cbz!!.type)
     assertEquals("cbz", cbz.extensionHint)
   }
+
+  @Test
+  fun detectsAudiobookTracksFromNetworkDomAndDownloadTrigger() {
+    val netMp3 =
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.audiobooks.org/books/dune_01.mp3",
+        method = "GET",
+        headers = mapOf("Referer" to "https://audiobooks.org/dune"),
+        pageUrl = "https://audiobooks.org/dune",
+        pageTitle = "Dune Audiobook",
+      )
+    assertNotNull(netMp3)
+    assertEquals(DetectedMediaType.AUDIO, netMp3!!.type)
+    assertEquals("mp3", netMp3.extensionHint)
+
+    val domAudio =
+      MediaSniffer.fromDomCandidate(
+        url = "https://cdn.audiobooks.org/player/stream?id=7",
+        mimeType = "audio/mpeg",
+        pageUrl = "https://audiobooks.org/dune",
+        pageTitle = "Dune Audiobook",
+        durationSeconds = 950,
+        linkTitle = "Chapter 1: Caladan",
+      )
+    assertNotNull(domAudio)
+    assertEquals(DetectedMediaType.AUDIO, domAudio!!.type)
+    assertEquals("Chapter 1: Caladan", domAudio.title)
+    assertEquals(950, domAudio.durationSeconds)
+
+    val triggeredM4b =
+      MediaSniffer.fromDownloadTrigger(
+        url = "https://audiobooks.org/get?file=9",
+        mimeType = "application/octet-stream",
+        contentDisposition = "attachment; filename=\"Sherlock_Holmes.m4b\"",
+        contentLengthBytes = 42_000_000L,
+        pageUrl = "https://audiobooks.org/sherlock",
+        pageTitle = "Sherlock",
+        userAgent = "BrowserUA",
+      )
+    assertNotNull(triggeredM4b)
+    assertEquals(DetectedMediaType.AUDIO, triggeredM4b!!.type)
+    assertEquals("m4b", triggeredM4b.extensionHint)
+    assertEquals("Sherlock_Holmes.m4b", triggeredM4b.fileName)
+  }
 }

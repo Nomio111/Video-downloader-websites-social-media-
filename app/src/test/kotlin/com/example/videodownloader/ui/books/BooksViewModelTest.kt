@@ -2,6 +2,7 @@ package com.example.videodownloader.ui.books
 
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.AudiobookChapter
 import com.example.videodownloader.data.BookCategory
 import com.example.videodownloader.data.BookFormat
 import com.example.videodownloader.data.BookSearchCollection
@@ -181,11 +182,62 @@ class BooksViewModelTest {
     assertEquals(0, seenBookmark.newUpdatesCount)
     assertEquals(4, seenBookmark.lastKnownCount)
   }
+
+  @Test
+  fun audiobookChaptersBatchSelectionAndBookmarksWork() = runTest {
+    val audiobook =
+      BookSearchResult(
+        id = "lv_52",
+        title = "Sherlock Holmes",
+        author = "Arthur Conan Doyle",
+        isManga = false,
+        isAudiobook = true,
+        hasDownloadableChapters = true,
+        targetUrl = "librivox://52",
+        webUrl = "https://librivox.org/52",
+        sourceLabel = "LibriVox",
+      )
+    val ch1 = AudiobookChapter("a1", 1, "Scandal in Bohemia", "https://archive.org/ch1.mp3", 900, "MP3")
+    val ch2 = AudiobookChapter("a2", 2, "Red-Headed League", "https://archive.org/ch2.mp3", 950, "MP3")
+
+    val repo =
+      FakeBooksRepo(
+        collection = BookSearchCollection(listOf(audiobook)),
+        chaptersToReturn = emptyList(),
+        audiobookChaptersToReturn = listOf(ch1, ch2),
+      )
+    val settings = FakeBooksSettingsStore()
+    val vm = BooksViewModel(repo, settings, timeProvider = { 5000L })
+
+    vm.onCategorySelected(BookCategory.AUDIOBOOKS)
+    vm.openAudiobookChapters(audiobook)
+    advanceUntilIdle()
+
+    assertEquals(2, vm.uiState.value.audioChapters.size)
+    vm.selectAllAudioChapters()
+    val batch = vm.buildSelectedAudioChaptersDownloadOptions()
+    assertEquals(2, batch.size)
+    assertEquals("https://archive.org/ch1.mp3", batch[0].url)
+    assertEquals(VideoQuality.AUDIO, batch[0].quality)
+    assertTrue(batch[0].isDirectAudioFile)
+    assertEquals("Sherlock Holmes - 01 Scandal in Bohemia", batch[0].customTitle)
+
+    vm.toggleBookmark(audiobook)
+    assertEquals(1, vm.uiState.value.bookmarks.size)
+    assertEquals(2, vm.uiState.value.bookmarks.single().lastKnownCount)
+
+    val ch3 = AudiobookChapter("a3", 3, "Case of Identity", "https://archive.org/ch3.mp3", 800, "MP3")
+    repo.audiobookChaptersToReturn = listOf(ch1, ch2, ch3)
+    vm.checkBookmarksForUpdates()
+    advanceUntilIdle()
+    assertEquals(1, vm.uiState.value.bookmarks.single().newUpdatesCount)
+  }
 }
 
 private class FakeBooksRepo(
   private val collection: BookSearchCollection,
   var chaptersToReturn: List<MangaChapter>,
+  var audiobookChaptersToReturn: List<AudiobookChapter> = emptyList(),
 ) : VideoRepository {
   var lastCategory: BookCategory? = null
   var lastSource: BookSource? = null
@@ -209,6 +261,9 @@ private class FakeBooksRepo(
   }
 
   override suspend fun fetchMangaChapters(mangaId: String): List<MangaChapter> = chaptersToReturn
+
+  override suspend fun fetchAudiobookChapters(book: BookSearchResult): List<AudiobookChapter> =
+    audiobookChaptersToReturn
 }
 
 private class FakeBooksSettingsStore : SettingsStore {

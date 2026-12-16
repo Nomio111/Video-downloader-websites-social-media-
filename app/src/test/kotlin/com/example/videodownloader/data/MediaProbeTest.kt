@@ -109,6 +109,29 @@ class MediaProbeTest {
         ex.responseBody.use { it.write(body) }
       }
     }
+    server.createContext("/chapter01.mp3") { ex ->
+      val body = ByteArray(128 * 1024) { 0x49 }
+      ex.responseHeaders.add("Content-Type", "audio/mpeg")
+      ex.responseHeaders.add("Content-Disposition", "attachment; filename=\"Dune_Ch1.mp3\"")
+      ex.responseHeaders.add("Content-Length", body.size.toString())
+      if (ex.requestMethod.equals("HEAD", ignoreCase = true)) {
+        ex.sendResponseHeaders(200, -1)
+      } else {
+        ex.sendResponseHeaders(200, body.size.toLong())
+        ex.responseBody.use { it.write(body) }
+      }
+    }
+    server.createContext("/click.mp3") { ex ->
+      val body = ByteArray(4 * 1024) { 0x01 }
+      ex.responseHeaders.add("Content-Type", "audio/mpeg")
+      ex.responseHeaders.add("Content-Length", body.size.toString())
+      if (ex.requestMethod.equals("HEAD", ignoreCase = true)) {
+        ex.sendResponseHeaders(200, -1)
+      } else {
+        ex.sendResponseHeaders(200, body.size.toLong())
+        ex.responseBody.use { it.write(body) }
+      }
+    }
     server.start()
     baseUrl = "http://127.0.0.1:${server.address.port}"
   }
@@ -208,5 +231,25 @@ class MediaProbeTest {
         DetectedMedia("$baseUrl/fake_doc.pdf", DetectedMediaType.DOCUMENT, "fake_doc.pdf", "127.0.0.1"),
       )
     assertTrue(htmlFake is ProbeOutcome.Rejected)
+  }
+
+  @Test
+  fun verifiesAudiobookAudioTracksAndRejectsTinyUiSounds() = runTest {
+    val probeClient = HttpMediaProbeClient()
+
+    val validAudio =
+      probeClient.probe(
+        DetectedMedia("$baseUrl/chapter01.mp3", DetectedMediaType.AUDIO, "chapter01.mp3", "127.0.0.1"),
+      ) as ProbeOutcome.Verified
+    assertEquals(DetectedMediaType.AUDIO, validAudio.media.type)
+    assertEquals("Dune_Ch1.mp3", validAudio.media.fileName)
+    assertEquals("mp3", validAudio.media.extensionHint)
+    assertEquals(128L * 1024L, validAudio.media.fileSizeBytes)
+
+    val tinyUiSound =
+      probeClient.probe(
+        DetectedMedia("$baseUrl/click.mp3", DetectedMediaType.AUDIO, "click.mp3", "127.0.0.1"),
+      )
+    assertTrue(tinyUiSound is ProbeOutcome.Rejected)
   }
 }

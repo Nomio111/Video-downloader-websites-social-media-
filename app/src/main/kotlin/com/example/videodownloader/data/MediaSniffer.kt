@@ -6,7 +6,18 @@ enum class DetectedMediaType(val badge: String) {
   HLS("HLS"),
   DASH("DASH"),
   VIDEO("VIDEO"),
+  AUDIO("AUDIO"),
   DOCUMENT("DOC"),
+  ;
+
+  /** Returns whether this detected item belongs under the user's selected browser capture filter. */
+  fun matchesCaptureFilter(filter: BrowserCaptureFilter): Boolean =
+    when (filter) {
+      BrowserCaptureFilter.ALL -> true
+      BrowserCaptureFilter.VIDEO -> this == HLS || this == DASH || this == VIDEO
+      BrowserCaptureFilter.AUDIO -> this == AUDIO
+      BrowserCaptureFilter.BOOKS -> this == DOCUMENT
+    }
 }
 
 data class DetectedMedia(
@@ -33,6 +44,9 @@ data class DetectedMedia(
   val isDirectVideoFile: Boolean
     get() = type == DetectedMediaType.VIDEO
 
+  val isDirectAudioFile: Boolean
+    get() = type == DetectedMediaType.AUDIO
+
   val qualityLabel: String?
     get() = height?.takeIf { it > 0 }?.let { "${it}p" }
 }
@@ -40,6 +54,7 @@ data class DetectedMedia(
 /** Classifies and deduplicates video/stream URLs captured from WebView network requests and DOM. */
 object MediaSniffer {
   private val videoExtensions = setOf("mp4", "m4v", "webm", "mov", "mkv", "flv", "3gp")
+  private val audioExtensions = setOf("mp3", "m4b", "m4a", "ogg", "oga", "opus", "flac", "aac", "wav")
   private val hlsExtensions = setOf("m3u8", "m3u")
   private val dashExtensions = setOf("mpd")
   private val documentExtensions = setOf("pdf", "epub", "fb2", "cbz")
@@ -50,7 +65,6 @@ object MediaSniffer {
       "m4s",
       "cmfv",
       "cmfa",
-      "aac",
       "vtt",
       "srt",
       "ass",
@@ -131,6 +145,7 @@ object MediaSniffer {
         ext in hlsExtensions -> DetectedMediaType.HLS
         ext in dashExtensions -> DetectedMediaType.DASH
         ext in videoExtensions -> DetectedMediaType.VIDEO
+        ext in audioExtensions -> DetectedMediaType.AUDIO
         ext in documentExtensions -> DetectedMediaType.DOCUMENT
         else -> inferTypeFromQuery(query)
       } ?: return null
@@ -182,19 +197,20 @@ object MediaSniffer {
     if (durationSeconds != null && durationSeconds in 1..2) return null
 
     val normalizedMime = mimeType?.trim()?.lowercase().orEmpty()
-    if (normalizedMime.startsWith("audio/") || normalizedMime.startsWith("image/")) return null
+    if (normalizedMime.startsWith("image/")) return null
 
     val type =
       when {
         normalizedMime.contains("mpegurl") || ext in hlsExtensions -> DetectedMediaType.HLS
         normalizedMime.contains("dash+xml") || ext in dashExtensions -> DetectedMediaType.DASH
         ext in documentExtensions || isDocumentMime(normalizedMime) -> DetectedMediaType.DOCUMENT
+        ext in audioExtensions || isAudioMime(normalizedMime) -> DetectedMediaType.AUDIO
         else -> DetectedMediaType.VIDEO
       }
 
     val cleanLinkTitle = linkTitle?.trim()?.takeIf { it.isNotEmpty() }
     val resolvedTitle =
-      if (type == DetectedMediaType.DOCUMENT) {
+      if (type == DetectedMediaType.DOCUMENT || type == DetectedMediaType.AUDIO) {
         cleanLinkTitle ?: pageTitle?.trim()?.takeIf { it.isNotEmpty() }
       } else {
         pageTitle?.trim()?.takeIf { it.isNotEmpty() } ?: cleanLinkTitle
@@ -245,6 +261,8 @@ object MediaSniffer {
       when {
         effectiveExt in documentExtensions || isDocumentMime(normalizedMime) ->
           DetectedMediaType.DOCUMENT
+        effectiveExt in audioExtensions || isAudioMime(normalizedMime) ->
+          DetectedMediaType.AUDIO
         effectiveExt in videoExtensions || normalizedMime.startsWith("video/") ->
           DetectedMediaType.VIDEO
         effectiveExt in hlsExtensions || normalizedMime.contains("mpegurl") ->
@@ -344,6 +362,7 @@ object MediaSniffer {
           DetectedMediaType.HLS -> 3
           DetectedMediaType.DASH -> 3
           DetectedMediaType.DOCUMENT -> 2
+          DetectedMediaType.AUDIO -> 2
           DetectedMediaType.VIDEO -> 1
         }
       }
@@ -399,6 +418,9 @@ object MediaSniffer {
         value.contains("video%2f") ||
           value.contains("video/") ||
           value in videoExtensions -> return DetectedMediaType.VIDEO
+        value.contains("audio%2f") ||
+          value.contains("audio/") ||
+          value in audioExtensions -> return DetectedMediaType.AUDIO
         value in documentExtensions ||
           value.contains("pdf") ||
           value.contains("epub") ||
@@ -418,6 +440,7 @@ object MediaSniffer {
       DetectedMediaType.HLS -> "stream.m3u8"
       DetectedMediaType.DASH -> "stream.mpd"
       DetectedMediaType.VIDEO -> "video.${ext ?: "mp4"}"
+      DetectedMediaType.AUDIO -> "audio.${ext ?: "mp3"}"
       DetectedMediaType.DOCUMENT -> "document.${ext ?: "pdf"}"
     }
   }
@@ -427,8 +450,12 @@ object MediaSniffer {
       DetectedMediaType.HLS -> "m3u8"
       DetectedMediaType.DASH -> "mpd"
       DetectedMediaType.VIDEO -> "mp4"
+      DetectedMediaType.AUDIO -> extensionFromMime(mimeType) ?: "mp3"
       DetectedMediaType.DOCUMENT -> extensionFromMime(mimeType) ?: "pdf"
     }
+
+  private fun isAudioMime(mime: String): Boolean =
+    mime.startsWith("audio/") || mime == "application/ogg"
 
   private fun isDocumentMime(mime: String): Boolean =
     mime.contains("application/pdf") ||
@@ -443,6 +470,14 @@ object MediaSniffer {
       mime.contains("pdf") -> "pdf"
       mime.contains("fictionbook") -> "fb2"
       mime.contains("comicbook") || mime.contains("cbz") -> "cbz"
+      mime.contains("mpeg") -> "mp3"
+      mime.contains("m4b") -> "m4b"
+      mime.contains("mp4") || mime.contains("m4a") -> "m4a"
+      mime.contains("opus") -> "opus"
+      mime.contains("ogg") -> "ogg"
+      mime.contains("flac") -> "flac"
+      mime.contains("aac") -> "aac"
+      mime.contains("wav") -> "wav"
       else -> null
     }
 

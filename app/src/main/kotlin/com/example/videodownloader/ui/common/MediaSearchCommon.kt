@@ -4,9 +4,12 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +39,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -272,6 +280,7 @@ fun BookmarksSectionCard(
           val countText =
             when {
               b.lastKnownCount > 0 && b.kind == SavedMediaKind.MANGA -> "${b.lastKnownCount} ch."
+              b.lastKnownCount > 0 && b.kind == SavedMediaKind.AUDIOBOOK -> "${b.lastKnownCount} ch."
               b.lastKnownCount > 0 && b.kind == SavedMediaKind.MOVIE -> "${b.lastKnownCount} ep."
               else -> null
             }
@@ -351,6 +360,111 @@ fun BookmarksSectionCard(
             }
           }
         }
+      }
+    }
+  }
+}
+
+/**
+ * Renders a filter chip with an expand/collapse chevron for compact collapsible option pickers.
+ */
+@Composable
+fun ExpandableToggleChip(
+  label: String,
+  selected: Boolean,
+  expanded: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  contentDescription: String? = null,
+) {
+  FilterChip(
+    modifier = modifier,
+    selected = selected,
+    onClick = onClick,
+    trailingIcon = {
+      Icon(
+        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+        contentDescription = contentDescription ?: if (expanded) "Hide options" else "Show options",
+        modifier = Modifier.size(18.dp),
+      )
+    },
+    label = { Text(label) },
+  )
+}
+
+/**
+ * Animates a wrapped grid of secondary option chips beneath a collapsible toggle row.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ExpandableOptionsFlowRow(
+  visible: Boolean,
+  modifier: Modifier = Modifier,
+  content: @Composable () -> Unit,
+) {
+  AnimatedVisibility(visible = visible, modifier = modifier) {
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      content()
+    }
+  }
+}
+
+/**
+ * Keeps the default `Source: Auto` chip pinned in place while collapsing additional source chips
+ * into an expandable panel right underneath so search screens stay compact.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun <T> ExpandableSourceSelector(
+  autoSource: T,
+  additionalSources: List<T>,
+  selectedSource: T,
+  labelOf: (T) -> String,
+  onSourceSelected: (T) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var expanded by rememberSaveable { mutableStateOf(false) }
+  val isAdditionalSelected = selectedSource != autoSource
+
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      FilterChip(
+        selected = selectedSource == autoSource,
+        onClick = { onSourceSelected(autoSource) },
+        label = { Text("Source: ${labelOf(autoSource)}") },
+      )
+      if (additionalSources.isNotEmpty()) {
+        ExpandableToggleChip(
+          label =
+            if (isAdditionalSelected) {
+              "More sources: ${labelOf(selectedSource)}"
+            } else {
+              "More sources (${additionalSources.size})"
+            },
+          selected = isAdditionalSelected,
+          expanded = expanded,
+          onClick = { expanded = !expanded },
+          contentDescription = if (expanded) "Hide additional sources" else "Show additional sources",
+        )
+      }
+    }
+
+    ExpandableOptionsFlowRow(visible = expanded && additionalSources.isNotEmpty()) {
+      additionalSources.forEach { source ->
+        FilterChip(
+          selected = selectedSource == source,
+          onClick = { onSourceSelected(source) },
+          label = { Text(labelOf(source)) },
+        )
       }
     }
   }

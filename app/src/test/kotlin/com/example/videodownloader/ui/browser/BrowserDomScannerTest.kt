@@ -34,6 +34,8 @@ class BrowserDomScannerTest {
     assertTrue(script.contains("iframe, frame"))
     assertTrue(script.contains("walkRoot(childDoc"))
     assertTrue(script.contains("inferDocumentMime"))
+    assertTrue(script.contains("inferAudioMime"))
+    assertTrue(script.contains("querySelectorAll('audio')"))
     assertTrue(script.contains("epub"))
     assertTrue(script.contains("fb2"))
     assertTrue(script.contains("cbz"))
@@ -43,11 +45,12 @@ class BrowserDomScannerTest {
   fun convertsScannedDocumentAnchorCandidatesWithTitle() {
     val pageUrl = "https://books.example.com/item/1"
     val rawJsResult =
-      """"[{\"kind\":\"media\",\"url\":\"https://books.example.com/dl/crime.epub\",\"mime\":\"application/epub+zip\",\"width\":0,\"height\":0,\"duration\":0,\"autoLoopMuted\":0,\"adHint\":0,\"title\":\"Crime and Punishment EPUB\"}]""""
+      """"[{\"kind\":\"media\",\"url\":\"https://books.example.com/dl/crime.epub\",\"mime\":\"application/epub+zip\",\"width\":0,\"height\":0,\"duration\":0,\"autoLoopMuted\":0,\"adHint\":0,\"title\":\"Crime and Punishment EPUB\"},{\"kind\":\"media\",\"url\":\"https://books.example.com/audio/ch01.mp3\",\"mime\":\"audio/mpeg\",\"width\":0,\"height\":0,\"duration\":740,\"autoLoopMuted\":0,\"adHint\":0,\"title\":\"Глава 1\"}]""""
 
     val output = BrowserDomScanner.parseScanOutput(rawJsResult, pageUrl)
-    assertEquals(1, output.media.size)
-    assertEquals("Crime and Punishment EPUB", output.media.single().title)
+    assertEquals(2, output.media.size)
+    assertEquals("Crime and Punishment EPUB", output.media[0].title)
+    assertEquals("Глава 1", output.media[1].title)
 
     val detected =
       BrowserDomScanner.toDetectedMedia(
@@ -56,8 +59,10 @@ class BrowserDomScannerTest {
         pageTitle = "Catalog Page",
         userAgent = "TestUA",
       )
-    assertEquals(1, detected.size)
-    assertEquals("Crime and Punishment EPUB", detected.single().title)
-    assertEquals("epub", detected.single().extensionHint)
+    assertEquals(2, detected.size)
+    assertEquals("Crime and Punishment EPUB", detected[0].title)
+    assertEquals("epub", detected[0].extensionHint)
+    assertEquals("Глава 1", detected[1].title)
+    assertEquals("mp3", detected[1].extensionHint)
   }
 }

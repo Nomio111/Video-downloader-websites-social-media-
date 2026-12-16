@@ -96,5 +96,26 @@ class MediaBookmarkCodecTest {
     val animeUpdated = MediaBookmarkCodec.applyCinemaSeriesUpdate(animeBookmark, listOf(animeEp1, animeEp2), checkedAtMs = 500L)
     assertEquals(1, animeUpdated.newUpdatesCount)
     assertEquals("Магическая битва 2 серия", animeUpdated.latestUpdateLabel)
+
+    val audioBook =
+      BookSearchResult(
+        id = "lv_10",
+        title = "Преступление и наказание",
+        author = "Фёдор Достоевский",
+        isAudiobook = true,
+        hasDownloadableChapters = true,
+        targetUrl = "librivox://10",
+        webUrl = "https://librivox.org/10",
+        sourceLabel = "LibriVox",
+      )
+    val a1 = AudiobookChapter("1", 1, "Part 1", "https://archive.org/1.mp3", 900, "MP3")
+    val a2 = AudiobookChapter("2", 2, "Part 2", "https://archive.org/2.mp3", 920, "MP3")
+    val abBookmark = MediaBookmarkCodec.forAudiobook(audioBook, listOf(a1), nowMs = 100L)
+    assertEquals(SavedMediaKind.AUDIOBOOK, abBookmark.kind)
+    val abRoundTrip = MediaBookmarkCodec.decode(MediaBookmarkCodec.encode(listOf(abBookmark)))
+    assertEquals(listOf(abBookmark), abRoundTrip)
+    val abUpdated = MediaBookmarkCodec.applyAudiobookFeedUpdate(abBookmark, listOf(a1, a2), checkedAtMs = 600L)
+    assertEquals(1, abUpdated.newUpdatesCount)
+    assertEquals("Ch. 2: Part 2", abUpdated.latestUpdateLabel)
   }
 }

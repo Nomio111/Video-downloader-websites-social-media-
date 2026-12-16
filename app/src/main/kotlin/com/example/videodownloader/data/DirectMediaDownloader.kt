@@ -81,7 +81,14 @@ object DirectMediaDownloader {
             existingPartFile
           } else {
             existingBytes = 0L
-            val resolvedName = resolveFileName(currentUrl, nextConn, options.customTitle, contentType)
+            val resolvedName =
+              resolveFileName(
+                finalUrl = currentUrl,
+                conn = nextConn,
+                customTitle = options.customTitle,
+                contentType = contentType,
+                isDirectAudioFile = options.isDirectAudioFile,
+              )
             File(outputDir, "$resolvedName$PART_SUFFIX")
           }
 
@@ -245,6 +252,7 @@ object DirectMediaDownloader {
     conn: HttpURLConnection,
     customTitle: String?,
     contentType: String,
+    isDirectAudioFile: Boolean = false,
   ): String {
     val disposition = conn.getHeaderField("Content-Disposition").orEmpty()
     val dispName =
@@ -258,23 +266,37 @@ object DirectMediaDownloader {
         .getOrNull()
         ?.takeIf { it.isNotBlank() }
 
+    val supportedExts =
+      setOf(
+        "mp4", "m4v", "webm", "mov", "mkv", "3gp", "flv",
+        "mp3", "m4b", "m4a", "ogg", "oga", "opus", "flac", "aac", "wav",
+      )
     val extFromUrl =
       (dispName ?: urlSegment)?.substringAfterLast('.', "")?.lowercase()?.takeIf {
-        it in setOf("mp4", "m4v", "webm", "mov", "mkv", "3gp", "flv")
+        it in supportedExts
       }
     val ext =
       extFromUrl
         ?: when {
+          contentType.contains("mpeg") -> "mp3"
+          contentType.contains("m4b") -> "m4b"
+          contentType.contains("mp4") || contentType.contains("m4a") -> if (isDirectAudioFile) "m4a" else "mp4"
+          contentType.contains("opus") -> "opus"
+          contentType.contains("ogg") -> "ogg"
+          contentType.contains("flac") -> "flac"
+          contentType.contains("aac") -> "aac"
+          contentType.contains("wav") -> "wav"
           contentType.contains("webm") -> "webm"
           contentType.contains("quicktime") -> "mov"
           contentType.contains("matroska") -> "mkv"
+          isDirectAudioFile -> "mp3"
           else -> "mp4"
         }
 
     val baseTitle =
       MediaSniffer.sanitizeFileTitle(customTitle)
         ?: MediaSniffer.sanitizeFileTitle((dispName ?: urlSegment)?.substringBeforeLast('.'))
-        ?: "video_${System.currentTimeMillis()}"
+        ?: if (isDirectAudioFile) "audio_${System.currentTimeMillis()}" else "video_${System.currentTimeMillis()}"
 
     val safeBase = baseTitle.replace(' ', '_')
     return "$safeBase.$ext"

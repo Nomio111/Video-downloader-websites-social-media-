@@ -87,8 +87,12 @@ class YoutubeDlVideoRepository(
 
         val isBookDownload =
           BookJsonParser.isBookOrMangaTarget(effectiveOptions.url, effectiveOptions.documentExtension)
-        val enrichedBookOptions =
-          if (isBookDownload &&
+        val isDirectAudioDownload =
+          !isBookDownload &&
+            effectiveOptions.isDirectAudioFile &&
+            effectiveOptions.timeRange == null
+        val enrichedDirectOptions =
+          if ((isBookDownload || isDirectAudioDownload) &&
             effectiveOptions.headers?.cookiesByUrl.isNullOrEmpty() &&
             settingsStore?.isUseBrowserCookiesEnabled() != false
           ) {
@@ -110,16 +114,27 @@ class YoutubeDlVideoRepository(
             jobCookiesFile = jobCookiesFile,
           )
         val outputFile =
-          if (isBookDownload) {
+          if (isBookDownload || isDirectAudioDownload) {
             try {
-              BookDocumentDownloader.download(
-                options = enrichedBookOptions,
-                outputDir = jobDir,
-                isPaused = { control.pausedFlag.get() },
-                isCancelled = { control.cancelledFlag.get() },
-                activeConnectionRef = control.directConnRef,
-                onProgress = { progress -> trySend(DownloadEvent.Progress(progress)) },
-              )
+              if (isBookDownload) {
+                BookDocumentDownloader.download(
+                  options = enrichedDirectOptions,
+                  outputDir = jobDir,
+                  isPaused = { control.pausedFlag.get() },
+                  isCancelled = { control.cancelledFlag.get() },
+                  activeConnectionRef = control.directConnRef,
+                  onProgress = { progress -> trySend(DownloadEvent.Progress(progress)) },
+                )
+              } else {
+                DirectMediaDownloader.download(
+                  options = enrichedDirectOptions,
+                  outputDir = jobDir,
+                  isPaused = { control.pausedFlag.get() },
+                  isCancelled = { control.cancelledFlag.get() },
+                  activeConnectionRef = control.directConnRef,
+                  onProgress = { progress -> trySend(DownloadEvent.Progress(progress)) },
+                )
+              }
             } catch (paused: DownloadPausedException) {
               keepJobDirOnPause = true
               throw paused
@@ -729,7 +744,18 @@ class YoutubeDlVideoRepository(
       val combined =
         when (source) {
           BookSource.MANGADEX -> BookMetadataClient.searchMangaDex(trimmed)
-          BookSource.ARCHIVE -> BookMetadataClient.searchArchiveOrgBooks(trimmed)
+          BookSource.LIBRIVOX -> BookMetadataClient.searchLibriVox(trimmed)
+          BookSource.ARCHIVE ->
+            when (category) {
+              BookCategory.AUDIOBOOKS -> BookMetadataClient.searchArchiveOrgAudiobooks(trimmed)
+              BookCategory.BOOKS, BookCategory.MANGA -> BookMetadataClient.searchArchiveOrgBooks(trimmed)
+              BookCategory.ALL ->
+                coroutineScope {
+                  val booksDef = async { BookMetadataClient.searchArchiveOrgBooks(trimmed) }
+                  val audioDef = async { BookMetadataClient.searchArchiveOrgAudiobooks(trimmed) }
+                  booksDef.await() + audioDef.await()
+                }
+            }
           BookSource.OPEN_LIBRARY -> BookMetadataClient.searchOpenLibrary(trimmed)
           BookSource.AUTO ->
             coroutineScope {
@@ -746,11 +772,17 @@ class YoutubeDlVideoRepository(
                   val base = archiveDeferred.await() + openLibDeferred.await()
                   if (base.size >= 3) base else base + BookMetadataClient.searchGutendex(trimmed)
                 }
+                BookCategory.AUDIOBOOKS -> {
+                  val libriDeferred = async { BookMetadataClient.searchLibriVox(trimmed) }
+                  val iaAudioDeferred = async { BookMetadataClient.searchArchiveOrgAudiobooks(trimmed) }
+                  libriDeferred.await() + iaAudioDeferred.await()
+                }
                 BookCategory.ALL -> {
                   val mangaDeferred = async { BookMetadataClient.searchMangaDex(trimmed) }
                   val archiveDeferred = async { BookMetadataClient.searchArchiveOrgBooks(trimmed) }
                   val openLibDeferred = async { BookMetadataClient.searchOpenLibrary(trimmed) }
-                  mangaDeferred.await() + archiveDeferred.await() + openLibDeferred.await()
+                  val libriDeferred = async { BookMetadataClient.searchLibriVox(trimmed) }
+                  mangaDeferred.await() + archiveDeferred.await() + openLibDeferred.await() + libriDeferred.await()
                 }
               }
             }
@@ -759,7 +791,8 @@ class YoutubeDlVideoRepository(
       val filtered =
         when (category) {
           BookCategory.MANGA -> combined.filter { it.isManga || it.sourceLabel == "MangaDex" }
-          BookCategory.BOOKS -> combined.filterNot { it.sourceLabel == "MangaDex" }
+          BookCategory.BOOKS -> combined.filter { !it.isManga && !it.isAudiobook && it.sourceLabel != "MangaDex" }
+          BookCategory.AUDIOBOOKS -> combined.filter { it.isAudiobook }
           BookCategory.ALL -> combined
         }.distinctBy { it.targetUrl }
 
@@ -769,6 +802,19 @@ class YoutubeDlVideoRepository(
   override suspend fun fetchMangaChapters(mangaId: String): List<MangaChapter> =
     withContext(Dispatchers.IO) {
       BookMetadataClient.fetchMangaDexChapters(mangaId)
+    }
+
+  override suspend fun fetchAudiobookChapters(book: BookSearchResult): List<AudiobookChapter> =
+    withContext(Dispatchers.IO) {
+      val lvId = BookJsonParser.extractLibriVoxId(book.targetUrl)
+      if (lvId != null) {
+        return@withContext BookMetadataClient.fetchLibriVoxChapters(lvId)
+      }
+      val iaId = BookJsonParser.extractArchiveAudiobookId(book.targetUrl)
+      if (iaId != null) {
+        return@withContext BookMetadataClient.fetchArchiveOrgAudioChapters(iaId)
+      }
+      emptyList()
     }
 
   private fun prepareCookiesFileForTarget(
@@ -1542,9 +1588,13 @@ class YoutubeDlVideoRepository(
   private fun guessMimeType(ext: String): String =
     when (ext.lowercase()) {
       "m4a" -> "audio/mp4"
+      "m4b" -> "audio/mp4"
       "mp3" -> "audio/mpeg"
       "opus" -> "audio/ogg"
+      "ogg", "oga" -> "audio/ogg"
       "flac" -> "audio/flac"
+      "aac" -> "audio/aac"
+      "wav" -> "audio/wav"
       "pdf" -> "application/pdf"
       "epub" -> "application/epub+zip"
       "cbz" -> "application/vnd.comicbook+zip"

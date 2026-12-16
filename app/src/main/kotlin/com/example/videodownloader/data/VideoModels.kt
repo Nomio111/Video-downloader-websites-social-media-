@@ -61,6 +61,7 @@ enum class BookCategory(val label: String) {
   ALL("All"),
   BOOKS("Books"),
   MANGA("Manga"),
+  AUDIOBOOKS("Audiobooks"),
 }
 
 enum class BookFormat(val label: String, val extension: String) {
@@ -72,8 +73,16 @@ enum class BookFormat(val label: String, val extension: String) {
 enum class BookSource(val label: String) {
   AUTO("Auto"),
   MANGADEX("MangaDex"),
+  LIBRIVOX("LibriVox"),
   ARCHIVE("Archive.org"),
   OPEN_LIBRARY("Open Library"),
+}
+
+enum class BrowserCaptureFilter(val label: String, val description: String) {
+  ALL("All", "Videos, audio & books"),
+  VIDEO("Video", "HLS, DASH & video files"),
+  AUDIO("Audio", "MP3, M4B, OGG, FLAC..."),
+  BOOKS("Books", "PDF, EPUB, FB2, CBZ"),
 }
 
 enum class EngineUpdateChannel(val label: String) {
@@ -179,6 +188,7 @@ data class BookSearchResult(
   val year: String? = null,
   val language: String? = null,
   val isManga: Boolean = false,
+  val isAudiobook: Boolean = false,
   val hasDownloadableChapters: Boolean = false,
   val thumbnailUrl: String? = null,
   val targetUrl: String,
@@ -200,6 +210,17 @@ data class MangaChapter(
   val downloadSpec: String,
 )
 
+data class AudiobookChapter(
+  val id: String,
+  val sectionNumber: Int,
+  val title: String,
+  val downloadUrl: String,
+  val durationSeconds: Int? = null,
+  val formatLabel: String? = null,
+  val sizeBytes: Long? = null,
+  val reader: String? = null,
+)
+
 enum class MangaChapterLanguageFilter(val label: String, val code: String?) {
   ALL("All", null),
   RU("RU", "RU"),
@@ -209,6 +230,7 @@ enum class MangaChapterLanguageFilter(val label: String, val code: String?) {
 enum class SavedMediaKind {
   MANGA,
   BOOK,
+  AUDIOBOOK,
   MOVIE,
 }
 
@@ -249,6 +271,7 @@ data class DownloadRequestOptions(
   val preferredMusicSource: MusicSource = MusicSource.AUTO,
   val preferredBookFormat: BookFormat = BookFormat.PDF,
   val documentExtension: String? = null,
+  val isDirectAudioFile: Boolean = false,
 )
 
 data class QueuedDownloadTask(
@@ -386,6 +409,8 @@ interface VideoRepository {
   ): BookSearchCollection = BookSearchCollection()
 
   suspend fun fetchMangaChapters(mangaId: String): List<MangaChapter> = emptyList()
+
+  suspend fun fetchAudiobookChapters(book: BookSearchResult): List<AudiobookChapter> = emptyList()
 
   fun cancelBookSearch() = Unit
 

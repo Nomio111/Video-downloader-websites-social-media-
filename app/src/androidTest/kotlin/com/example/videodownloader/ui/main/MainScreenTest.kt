@@ -62,9 +62,32 @@ class MainScreenTest {
   fun downloadButton_isDisplayed() {
     setScreenContent(MainUiState(engineInitState = EngineInitState.Ready))
     composeTestRule.onNodeWithText("Download").assertExists()
-    composeTestRule.onNodeWithText("720p").assertExists()
+    composeTestRule.onNodeWithText("Audio only").assertExists()
+    composeTestRule.onNodeWithText("More (720p)").assertExists()
+    composeTestRule.onNodeWithText("720p").assertDoesNotExist()
     composeTestRule.onNodeWithText("Subtitles (EN/RU)").assertExists()
     composeTestRule.onNodeWithText("Skip YT sponsors").assertDoesNotExist()
+
+    composeTestRule.onNodeWithText("More (720p)").performClick()
+    composeTestRule.onNodeWithText("720p").assertExists()
+    composeTestRule.onNodeWithText("1080p").assertExists()
+  }
+
+  @Test
+  fun audioOnlySelectionShowsPlainMoreToggleUntilExpanded() {
+    setScreenContent(
+      MainUiState(
+        engineInitState = EngineInitState.Ready,
+        selectedQuality = VideoQuality.AUDIO,
+      ),
+    )
+    composeTestRule.onNodeWithText("Audio only").assertExists()
+    composeTestRule.onNodeWithText("More").assertExists()
+    composeTestRule.onNodeWithText("720p").assertDoesNotExist()
+
+    composeTestRule.onNodeWithText("More").performClick()
+    composeTestRule.onNodeWithText("Best MP4").assertExists()
+    composeTestRule.onNodeWithText("720p").assertExists()
   }
 
   @Test

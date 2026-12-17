@@ -9,6 +9,7 @@ import com.example.videodownloader.data.BookSearchCollection
 import com.example.videodownloader.data.BookSearchResult
 import com.example.videodownloader.data.BookSource
 import com.example.videodownloader.data.DownloadEvent
+import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.EngineUpdateStatus
@@ -231,6 +232,9 @@ class BooksViewModelTest {
     vm.checkBookmarksForUpdates()
     advanceUntilIdle()
     assertEquals(1, vm.uiState.value.bookmarks.single().newUpdatesCount)
+
+    assertEquals(DownloadOrigin.BOOKS, vm.buildBookDownloadOptions(audiobook).origin)
+    assertEquals(DownloadOrigin.BOOKS, vm.buildAudioChapterDownloadOptions(audiobook.title, ch1).origin)
   }
 }
 

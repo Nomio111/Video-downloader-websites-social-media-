@@ -23,7 +23,7 @@ class ExpandableSourceSelectorTest {
   @get:Rule val composeTestRule = createAndroidComposeRule<ComponentActivity>()
 
   @Test
-  fun keepsAutoVisibleAndExpandsAdditionalSourcesOnClick() {
+  fun expandsAllSourcesIncludingAutoFromSingleSourceChip() {
     var selected by mutableStateOf(BookSource.AUTO)
 
     composeTestRule.setContent {
@@ -37,18 +37,20 @@ class ExpandableSourceSelectorTest {
     }
 
     composeTestRule.onNodeWithText("Source: Auto").assertExists()
-    composeTestRule.onNodeWithText("More sources (4)").assertExists()
+    composeTestRule.onNodeWithText("Auto").assertDoesNotExist()
     composeTestRule.onNodeWithText("LibriVox").assertDoesNotExist()
 
-    composeTestRule.onNodeWithText("More sources (4)").performClick()
+    composeTestRule.onNodeWithText("Source: Auto").performClick()
+    composeTestRule.onNodeWithText("Auto").assertExists()
     composeTestRule.onNodeWithText("MangaDex").assertExists()
     composeTestRule.onNodeWithText("LibriVox").performClick()
 
     assertEquals(BookSource.LIBRIVOX, selected)
-    composeTestRule.onNodeWithText("More sources: LibriVox").assertExists()
+    composeTestRule.onNodeWithText("Source: LibriVox").assertExists()
 
-    composeTestRule.onNodeWithText("Source: Auto").performClick()
+    composeTestRule.onNodeWithText("Auto").performClick()
     assertEquals(BookSource.AUTO, selected)
+    composeTestRule.onNodeWithText("Source: Auto").assertExists()
   }
 
   @Test

@@ -8,6 +8,7 @@ import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DownloadEvent
 import com.example.videodownloader.data.DownloadHttpHeaders
+import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadProgress
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.DownloadTimeRange
@@ -17,13 +18,16 @@ import com.example.videodownloader.data.EngineUpdateStatus
 import com.example.videodownloader.data.FileDownloadQueueStore
 import com.example.videodownloader.data.NetworkConnectivityMonitor
 import com.example.videodownloader.data.NetworkTransportStatus
+import com.example.videodownloader.data.PausedDownloadTask
 import com.example.videodownloader.data.PlaylistEntry
 import com.example.videodownloader.data.PlaylistInfo
+import com.example.videodownloader.data.QueuedDownloadTask
 import com.example.videodownloader.data.SettingsStore
 import com.example.videodownloader.data.VideoPreviewInfo
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.VideoRepository
 import com.example.videodownloader.data.formatDownloadError
+import com.example.videodownloader.queueSummaryFor
 import com.example.videodownloader.service.DownloadQueueManager
 import java.io.File
 import java.net.SocketTimeoutException
@@ -1375,6 +1379,69 @@ class MainScreenViewModelTest {
     job2.cancel()
     scope1.cancel()
     scope2.cancel()
+  }
+
+  @Test
+  fun queueSummaryForScopesActivePausedAndErrorStateToOriginTab() {
+    val musicTask =
+      QueuedDownloadTask(
+        id = "m1",
+        options =
+          DownloadRequestOptions(
+            url = "https://soundcloud.com/artist/track",
+            quality = VideoQuality.AUDIO,
+            customTitle = "Artist - Track",
+            origin = DownloadOrigin.MUSIC,
+          ),
+      )
+
+    val activeMusicState =
+      MainUiState(
+        isDownloading = true,
+        activeTask = musicTask,
+        progressPercent = 42f,
+        statusMessage = "Downloading audio...",
+      )
+    val musicSummary = activeMusicState.queueSummaryFor(DownloadOrigin.MUSIC)
+    assertTrue(musicSummary.isDownloading)
+    assertFalse(musicSummary.isPaused)
+    assertEquals("Artist - Track", musicSummary.activeTrackLabel)
+    assertEquals(42f, musicSummary.progressPercent, 0.01f)
+    assertEquals("Downloading audio...", musicSummary.statusMessage)
+
+    val moviesSummary = activeMusicState.queueSummaryFor(DownloadOrigin.MOVIES)
+    assertFalse(moviesSummary.isDownloading)
+    assertFalse(moviesSummary.isPaused)
+    assertNull(moviesSummary.activeTrackLabel)
+    assertNull(moviesSummary.statusMessage)
+    assertNull(moviesSummary.errorMessage)
+
+    val booksSummary = activeMusicState.queueSummaryFor(DownloadOrigin.BOOKS)
+    assertFalse(booksSummary.isDownloading)
+    assertFalse(booksSummary.isPaused)
+    assertNull(booksSummary.activeTrackLabel)
+    assertNull(booksSummary.statusMessage)
+    assertNull(booksSummary.errorMessage)
+
+    val pausedMusicState =
+      MainUiState(
+        isPaused = true,
+        pausedTask = PausedDownloadTask(task = musicTask, progressPercent = 55f, etaSeconds = 12L, statusMessage = "Paused"),
+        progressPercent = 55f,
+        statusMessage = "Paused",
+      )
+    assertTrue(pausedMusicState.queueSummaryFor(DownloadOrigin.MUSIC).isPaused)
+    assertFalse(pausedMusicState.queueSummaryFor(DownloadOrigin.MOVIES).isPaused)
+    assertFalse(pausedMusicState.queueSummaryFor(DownloadOrigin.BOOKS).isPaused)
+
+    val failedMusicState =
+      MainUiState(
+        errorMessage = "HTTP 403",
+        lastFailedOrigin = DownloadOrigin.MUSIC,
+      )
+    assertEquals("HTTP 403", failedMusicState.queueSummaryFor(DownloadOrigin.MUSIC).errorMessage)
+    assertNull(failedMusicState.queueSummaryFor(DownloadOrigin.MOVIES).errorMessage)
+    assertNull(failedMusicState.queueSummaryFor(DownloadOrigin.BOOKS).errorMessage)
   }
 }
 

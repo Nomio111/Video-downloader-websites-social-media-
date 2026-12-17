@@ -65,6 +65,7 @@ object MediaSniffer {
       "m4s",
       "cmfv",
       "cmfa",
+      "aac",
       "vtt",
       "srt",
       "ass",
@@ -109,9 +110,14 @@ object MediaSniffer {
     )
 
   private val segmentNameRegex =
-    Regex("""(?:^|[/_-])(?:seg|segment|chunk|frag|fragment|part|slice)[_-]?\d+(?:\.|$)""", RegexOption.IGNORE_CASE)
+    Regex(
+      """(?:^|[/_-])(?:seg|segment|chunk|frag|fragment|part|slice)(?:[_-]?[a-z]+\d*)*[_-]?\d+(?:[_-][a-z0-9]+)*(?:\.|$)""",
+      RegexOption.IGNORE_CASE,
+    )
   private val initSegmentRegex =
-    Regex("""(?:^|/)init(?:[_.-].*)?\.(?:mp4|m4v|webm|m4s|cmfv)$""", RegexOption.IGNORE_CASE)
+    Regex("""(?:^|/)init(?:[_.-].*)?\.(?:mp4|m4v|m4a|webm|m4s|cmfv|cmfa|aac)$""", RegexOption.IGNORE_CASE)
+  private val midStreamByteRangeRegex =
+    Regex("""bytes\s*=\s*([1-9]\d*)-""", RegexOption.IGNORE_CASE)
   private val rangeQueryRegex = Regex("""(?:^|&)(?:range|bytestart|byteend|sq)=""", RegexOption.IGNORE_CASE)
   private val mimeOrFormatQueryRegex =
     Regex(
@@ -138,6 +144,7 @@ object MediaSniffer {
 
     if (ext in ignoredExtensions) return null
     if (isSegmentOrRangeUrl(path, query)) return null
+    if (isMidStreamRangeRequest(headers)) return null
     if (obviousJunkUrlRegex.containsMatchIn(url)) return null
 
     val type =
@@ -204,6 +211,7 @@ object MediaSniffer {
         normalizedMime.contains("mpegurl") || ext in hlsExtensions -> DetectedMediaType.HLS
         normalizedMime.contains("dash+xml") || ext in dashExtensions -> DetectedMediaType.DASH
         ext in documentExtensions || isDocumentMime(normalizedMime) -> DetectedMediaType.DOCUMENT
+        normalizedMime.startsWith("video/") || ext in videoExtensions -> DetectedMediaType.VIDEO
         ext in audioExtensions || isAudioMime(normalizedMime) -> DetectedMediaType.AUDIO
         else -> DetectedMediaType.VIDEO
       }
@@ -406,6 +414,11 @@ object MediaSniffer {
     if (initSegmentRegex.containsMatchIn(path)) return true
     if (segmentNameRegex.containsMatchIn(path)) return true
     return false
+  }
+
+  private fun isMidStreamRangeRequest(headers: Map<String, String>): Boolean {
+    val rangeHeader = findHeaderIgnoreCase(headers, "Range") ?: return false
+    return midStreamByteRangeRegex.containsMatchIn(rangeHeader)
   }
 
   private fun inferTypeFromQuery(query: String): DetectedMediaType? {

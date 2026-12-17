@@ -398,21 +398,22 @@ class BrowserViewModelTest {
   }
 
   @Test
-  fun captureFilterPersistsAndBlocksUnwantedNetworkDomAndDownloads() = runTest {
+  fun captureFilterBlocksUnwantedProbesAndReplaysDeferredVideoStreamsOnSwitch() = runTest {
     val probedUrls = mutableListOf<String>()
     val fakeProbe =
       object : MediaProbeClient {
         override suspend fun probe(candidate: DetectedMedia): ProbeOutcome {
           probedUrls += candidate.url
-          return ProbeOutcome.Verified(candidate.copy(fileSizeBytes = 2_500_000L))
+          return ProbeOutcome.Verified(candidate.copy(fileSizeBytes = 12_000_000L, durationSeconds = 180))
         }
       }
     val store = FakeBrowserSettingsStore()
     val vm = BrowserViewModel(mediaProbeClient = fakeProbe, settingsStore = store)
     assertEquals(BrowserCaptureFilter.ALL, vm.uiState.value.captureFilter)
 
+    // AUDIO / BOOKS filter applies for the session without locking future cold launches out of video capture.
     vm.setCaptureFilter(BrowserCaptureFilter.AUDIO)
-    assertEquals(BrowserCaptureFilter.AUDIO, store.getBrowserCaptureFilter())
+    assertEquals(BrowserCaptureFilter.ALL, store.getBrowserCaptureFilter())
     assertEquals(BrowserCaptureFilter.AUDIO, vm.uiState.value.captureFilter)
 
     vm.onPageStarted("https://audiobooks.example.com/book")
@@ -451,6 +452,18 @@ class BrowserViewModelTest {
       DownloadTriggerOutcome.FilteredOut(DetectedMediaType.DOCUMENT, BrowserCaptureFilter.AUDIO),
       filteredDocOutcome,
     )
+
+    // Switching to VIDEO replays the deferred network video stream without requiring page reload.
+    vm.setCaptureFilter(BrowserCaptureFilter.VIDEO)
+    advanceUntilIdle()
+    assertEquals(BrowserCaptureFilter.VIDEO, store.getBrowserCaptureFilter())
+    assertEquals(listOf("https://cdn.example.com/trailer.mp4"), vm.uiState.value.detectedMedia.map { it.url })
+    assertEquals(1, vm.uiState.value.detectedEmbeds.size)
+
+    // A restarted ViewModel with stored AUDIO/BOOKS recovers cleanly to ALL; stored VIDEO stays VIDEO.
+    store.setBrowserCaptureFilter(BrowserCaptureFilter.BOOKS)
+    val restartedVm = BrowserViewModel(mediaProbeClient = fakeProbe, settingsStore = store)
+    assertEquals(BrowserCaptureFilter.ALL, restartedVm.uiState.value.captureFilter)
   }
 
   @Test

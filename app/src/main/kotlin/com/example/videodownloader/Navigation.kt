@@ -43,6 +43,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.example.videodownloader.data.AndroidVideoMetadataExtractor
+import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.HttpMediaProbeClient
 import com.example.videodownloader.ui.books.BooksScreen
@@ -54,6 +55,7 @@ import com.example.videodownloader.ui.cinema.CinemaScreen
 import com.example.videodownloader.ui.cinema.CinemaViewModel
 import com.example.videodownloader.ui.main.MainScreen
 import com.example.videodownloader.ui.main.MainScreenViewModel
+import com.example.videodownloader.ui.main.MainUiState
 import com.example.videodownloader.ui.main.openMediaItem
 import com.example.videodownloader.ui.music.MusicScreen
 import com.example.videodownloader.ui.music.MusicViewModel
@@ -386,7 +388,7 @@ private fun VideoDownloaderShell(
     }
 
     AppTab.MUSIC -> {
-      val activeOrPaused = mainState.activeTask ?: mainState.pausedTask?.task
+      val queueSummary = mainState.queueSummaryFor(DownloadOrigin.MUSIC)
       MusicScreen(
         viewModel = musicViewModel,
         snackbarHostState = snackbarHostState,
@@ -397,18 +399,18 @@ private fun VideoDownloaderShell(
         onEnqueueDownloadAll = { optionsList ->
           launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
         },
-        isQueueDownloading = mainState.isDownloading,
-        isQueuePaused = mainState.isPaused,
-        activeTrackLabel = activeOrPaused?.options?.let { it.customTitle ?: it.url },
-        queueProgressPercent = mainState.progressPercent,
-        queueStatusMessage = mainState.statusMessage,
-        queueErrorMessage = mainState.errorMessage,
+        isQueueDownloading = queueSummary.isDownloading,
+        isQueuePaused = queueSummary.isPaused,
+        activeTrackLabel = queueSummary.activeTrackLabel,
+        queueProgressPercent = queueSummary.progressPercent,
+        queueStatusMessage = queueSummary.statusMessage,
+        queueErrorMessage = queueSummary.errorMessage,
         onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
       )
     }
 
     AppTab.MOVIES -> {
-      val activeOrPaused = mainState.activeTask ?: mainState.pausedTask?.task
+      val queueSummary = mainState.queueSummaryFor(DownloadOrigin.MOVIES)
       CinemaScreen(
         viewModel = cinemaViewModel,
         snackbarHostState = snackbarHostState,
@@ -423,18 +425,18 @@ private fun VideoDownloaderShell(
           browserViewModel.openUrl(targetUrl)
           selectedTab = AppTab.BROWSER
         },
-        isQueueDownloading = mainState.isDownloading,
-        isQueuePaused = mainState.isPaused,
-        activeTrackLabel = activeOrPaused?.options?.let { it.customTitle ?: it.url },
-        queueProgressPercent = mainState.progressPercent,
-        queueStatusMessage = mainState.statusMessage,
-        queueErrorMessage = mainState.errorMessage,
+        isQueueDownloading = queueSummary.isDownloading,
+        isQueuePaused = queueSummary.isPaused,
+        activeTrackLabel = queueSummary.activeTrackLabel,
+        queueProgressPercent = queueSummary.progressPercent,
+        queueStatusMessage = queueSummary.statusMessage,
+        queueErrorMessage = queueSummary.errorMessage,
         onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
       )
     }
 
     AppTab.BOOKS -> {
-      val activeOrPaused = mainState.activeTask ?: mainState.pausedTask?.task
+      val queueSummary = mainState.queueSummaryFor(DownloadOrigin.BOOKS)
       BooksScreen(
         viewModel = booksViewModel,
         snackbarHostState = snackbarHostState,
@@ -449,12 +451,12 @@ private fun VideoDownloaderShell(
           browserViewModel.openUrl(targetUrl)
           selectedTab = AppTab.BROWSER
         },
-        isQueueDownloading = mainState.isDownloading,
-        isQueuePaused = mainState.isPaused,
-        activeTrackLabel = activeOrPaused?.options?.let { it.customTitle ?: it.url },
-        queueProgressPercent = mainState.progressPercent,
-        queueStatusMessage = mainState.statusMessage,
-        queueErrorMessage = mainState.errorMessage,
+        isQueueDownloading = queueSummary.isDownloading,
+        isQueuePaused = queueSummary.isPaused,
+        activeTrackLabel = queueSummary.activeTrackLabel,
+        queueProgressPercent = queueSummary.progressPercent,
+        queueStatusMessage = queueSummary.statusMessage,
+        queueErrorMessage = queueSummary.errorMessage,
         onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
       )
     }
@@ -495,4 +497,27 @@ private fun VideoDownloaderShell(
       }
     }
   }
+}
+
+internal data class TabQueueSummaryState(
+  val isDownloading: Boolean,
+  val isPaused: Boolean,
+  val activeTrackLabel: String?,
+  val progressPercent: Float,
+  val statusMessage: String?,
+  val errorMessage: String?,
+)
+
+internal fun MainUiState.queueSummaryFor(origin: DownloadOrigin): TabQueueSummaryState {
+  val activeOrPaused = activeTask ?: pausedTask?.task
+  val matchesActive = activeOrPaused?.options?.origin == origin
+  val matchesError = lastFailedOrigin == origin
+  return TabQueueSummaryState(
+    isDownloading = matchesActive && isDownloading,
+    isPaused = matchesActive && isPaused,
+    activeTrackLabel = if (matchesActive) activeOrPaused.options.let { it.customTitle ?: it.url } else null,
+    progressPercent = if (matchesActive) progressPercent else 0f,
+    statusMessage = if (matchesActive) statusMessage else null,
+    errorMessage = if (matchesError) errorMessage else null,
+  )
 }

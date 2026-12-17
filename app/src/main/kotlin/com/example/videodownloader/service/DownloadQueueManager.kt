@@ -2,6 +2,7 @@ package com.example.videodownloader.service
 
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.DownloadEvent
+import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadPausedException
 import com.example.videodownloader.data.DownloadQueueStore
 import com.example.videodownloader.data.DownloadRequestOptions
@@ -39,6 +40,7 @@ data class DownloadQueueState(
   val statusMessage: String? = null,
   val errorMessage: String? = null,
   val lastFailedUrl: String? = null,
+  val lastFailedOrigin: DownloadOrigin? = null,
   val completedBannerItem: DownloadedItem? = null,
 ) {
   val isDownloading: Boolean
@@ -111,6 +113,7 @@ class DownloadQueueManager(
             queuedTasks = current.queuedTasks + newTasks,
             errorMessage = null,
             lastFailedUrl = null,
+            lastFailedOrigin = null,
             statusMessage =
               when {
                 current.pausedTask?.waitingForWifi == true ->
@@ -139,6 +142,7 @@ class DownloadQueueManager(
             statusMessage = "Waiting for Wi-Fi",
             errorMessage = null,
             lastFailedUrl = null,
+            lastFailedOrigin = null,
           )
         }
         else -> {
@@ -147,6 +151,7 @@ class DownloadQueueManager(
             queuedTasks = current.queuedTasks + newTasks,
             errorMessage = null,
             lastFailedUrl = null,
+            lastFailedOrigin = null,
             statusMessage =
               when {
                 current.activeTask == null && newTasks.size == 1 -> "Preparing download..."
@@ -230,6 +235,7 @@ class DownloadQueueManager(
         statusMessage = "Resuming download...",
         errorMessage = null,
         lastFailedUrl = null,
+        lastFailedOrigin = null,
       )
     }
     onStartForegroundService()
@@ -254,6 +260,7 @@ class DownloadQueueManager(
         statusMessage = "Download cancelled",
         errorMessage = null,
         lastFailedUrl = null,
+        lastFailedOrigin = null,
       )
     }
     if (_state.value.queuedTasks.isNotEmpty() && !isBlockedByWifiOnly()) {
@@ -314,7 +321,7 @@ class DownloadQueueManager(
   }
 
   fun clearError() {
-    updateState { it.copy(errorMessage = null, lastFailedUrl = null) }
+    updateState { it.copy(errorMessage = null, lastFailedUrl = null, lastFailedOrigin = null) }
   }
 
   private fun observeNetworkChanges() {
@@ -478,6 +485,7 @@ class DownloadQueueManager(
                       etaSeconds = 0L,
                       statusMessage = null,
                       lastFailedUrl = null,
+                      lastFailedOrigin = null,
                       completedBannerItem = event.item,
                     )
                   }
@@ -500,6 +508,7 @@ class DownloadQueueManager(
                   statusMessage = "Download cancelled",
                   errorMessage = null,
                   lastFailedUrl = null,
+                  lastFailedOrigin = null,
                 )
               }
             }
@@ -518,6 +527,7 @@ class DownloadQueueManager(
                   statusMessage = null,
                   errorMessage = formatDownloadError(e.message, task.options.url),
                   lastFailedUrl = task.options.pageUrl ?: task.options.url,
+                  lastFailedOrigin = task.options.origin,
                 )
               }
             }
@@ -570,6 +580,7 @@ class DownloadQueueManager(
               statusMessage = "Download cancelled",
               errorMessage = null,
               lastFailedUrl = null,
+              lastFailedOrigin = null,
             )
           }
           break

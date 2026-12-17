@@ -7,6 +7,7 @@ import com.example.videodownloader.data.CinemaCategory
 import com.example.videodownloader.data.CinemaSearchResult
 import com.example.videodownloader.data.CinemaSeriesHelper
 import com.example.videodownloader.data.CinemaSource
+import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.MediaBookmark
 import com.example.videodownloader.data.MediaBookmarkCodec
@@ -475,6 +476,7 @@ class CinemaViewModel(
       includeSubtitles = state.includeSubtitles,
       customTitle = item.title,
       removeSponsors = state.removeSponsors,
+      origin = DownloadOrigin.MOVIES,
     )
   }
 

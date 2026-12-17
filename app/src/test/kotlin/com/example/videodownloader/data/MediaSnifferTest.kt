@@ -340,4 +340,65 @@ class MediaSnifferTest {
     assertEquals("m4b", triggeredM4b.extensionHint)
     assertEquals("Sherlock_Holmes.m4b", triggeredM4b.fileName)
   }
+
+  @Test
+  fun ignoresHlsAudioSegmentsAndMidStreamRangesWhileKeepingInitialVideoRange() {
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/hls/audio_00001.aac",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = "https://video.example.com/watch",
+        pageTitle = "Movie",
+      ),
+    )
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/dash/seg-12-v1-a1.m4a",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = "https://video.example.com/watch",
+        pageTitle = "Movie",
+      ),
+    )
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/dash/init-a1.m4a",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = "https://video.example.com/watch",
+        pageTitle = "Movie",
+      ),
+    )
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/movie.mp4",
+        method = "GET",
+        headers = mapOf("Range" to "bytes=65536-131071"),
+        pageUrl = "https://video.example.com/watch",
+        pageTitle = "Movie",
+      ),
+    )
+
+    val initialVideo =
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/movie.mp4",
+        method = "GET",
+        headers = mapOf("Range" to "bytes=0-"),
+        pageUrl = "https://video.example.com/watch",
+        pageTitle = "Movie",
+      )
+    assertNotNull(initialVideo)
+    assertEquals(DetectedMediaType.VIDEO, initialVideo!!.type)
+
+    val oggVideo =
+      MediaSniffer.fromDomCandidate(
+        url = "https://cdn.example.com/clip.ogg",
+        mimeType = "video/ogg",
+        pageUrl = "https://video.example.com/watch",
+        pageTitle = "Ogg Video",
+      )
+    assertNotNull(oggVideo)
+    assertEquals(DetectedMediaType.VIDEO, oggVideo!!.type)
+  }
 }

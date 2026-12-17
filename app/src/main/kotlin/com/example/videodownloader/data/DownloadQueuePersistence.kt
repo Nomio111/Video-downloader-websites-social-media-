@@ -149,6 +149,8 @@ object DownloadQueueCodec {
       BookFormat.entries.firstOrNull { it.name == bookFormatName } ?: BookFormat.PDF
     val documentExtension = map["documentExtension"] as? String
     val isDirectAudioFile = (map["isDirectAudioFile"] as? Boolean) ?: false
+    val originName = map["origin"] as? String
+    val origin = DownloadOrigin.entries.firstOrNull { it.name == originName } ?: DownloadOrigin.DOWNLOADER
 
     return DownloadRequestOptions(
       url = url,
@@ -169,6 +171,7 @@ object DownloadQueueCodec {
       preferredBookFormat = preferredBookFormat,
       documentExtension = documentExtension,
       isDirectAudioFile = isDirectAudioFile,
+      origin = origin,
     )
   }
 
@@ -274,6 +277,7 @@ object DownloadQueueCodec {
     appendStringField("preferredBookFormat", options.preferredBookFormat.name)
     appendNullableStringField("documentExtension", options.documentExtension)
     appendBooleanField("isDirectAudioFile", options.isDirectAudioFile)
+    appendStringField("origin", options.origin.name)
     append('}')
   }
 

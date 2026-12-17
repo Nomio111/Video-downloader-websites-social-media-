@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -413,10 +414,9 @@ fun ExpandableOptionsFlowRow(
 }
 
 /**
- * Keeps the default `Source: Auto` chip pinned in place while collapsing additional source chips
- * into an expandable panel right underneath so search screens stay compact.
+ * Collapses the source selector into a single `Source: <selected>` toggle chip that expands all
+ * available sources (including `Auto`) right underneath so search screens stay compact.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun <T> ExpandableSourceSelector(
   autoSource: T,
@@ -427,44 +427,37 @@ fun <T> ExpandableSourceSelector(
   modifier: Modifier = Modifier,
 ) {
   var expanded by rememberSaveable { mutableStateOf(false) }
-  val isAdditionalSelected = selectedSource != autoSource
+  val allSources = remember(autoSource, additionalSources) {
+    (listOf(autoSource) + additionalSources).distinct()
+  }
 
   Column(
     modifier = modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    FlowRow(
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+    if (allSources.size <= 1) {
       FilterChip(
-        selected = selectedSource == autoSource,
+        selected = true,
         onClick = { onSourceSelected(autoSource) },
         label = { Text("Source: ${labelOf(autoSource)}") },
       )
-      if (additionalSources.isNotEmpty()) {
-        ExpandableToggleChip(
-          label =
-            if (isAdditionalSelected) {
-              "More sources: ${labelOf(selectedSource)}"
-            } else {
-              "More sources (${additionalSources.size})"
-            },
-          selected = isAdditionalSelected,
-          expanded = expanded,
-          onClick = { expanded = !expanded },
-          contentDescription = if (expanded) "Hide additional sources" else "Show additional sources",
-        )
-      }
-    }
+    } else {
+      ExpandableToggleChip(
+        label = "Source: ${labelOf(selectedSource)}",
+        selected = true,
+        expanded = expanded,
+        onClick = { expanded = !expanded },
+        contentDescription = if (expanded) "Hide source options" else "Show source options",
+      )
 
-    ExpandableOptionsFlowRow(visible = expanded && additionalSources.isNotEmpty()) {
-      additionalSources.forEach { source ->
-        FilterChip(
-          selected = selectedSource == source,
-          onClick = { onSourceSelected(source) },
-          label = { Text(labelOf(source)) },
-        )
+      ExpandableOptionsFlowRow(visible = expanded) {
+        allSources.forEach { source ->
+          FilterChip(
+            selected = selectedSource == source,
+            onClick = { onSourceSelected(source) },
+            label = { Text(labelOf(source)) },
+          )
+        }
       }
     }
   }

@@ -253,6 +253,14 @@ data class MediaBookmark(
   val addedAtMs: Long = 0L,
 )
 
+enum class DownloadOrigin {
+  DOWNLOADER,
+  MUSIC,
+  MOVIES,
+  BOOKS,
+  BROWSER,
+}
+
 data class DownloadRequestOptions(
   val url: String,
   val quality: VideoQuality,
@@ -272,6 +280,7 @@ data class DownloadRequestOptions(
   val preferredBookFormat: BookFormat = BookFormat.PDF,
   val documentExtension: String? = null,
   val isDirectAudioFile: Boolean = false,
+  val origin: DownloadOrigin = DownloadOrigin.DOWNLOADER,
 )
 
 data class QueuedDownloadTask(

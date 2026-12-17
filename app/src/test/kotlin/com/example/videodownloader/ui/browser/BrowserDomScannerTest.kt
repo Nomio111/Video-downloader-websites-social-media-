@@ -39,6 +39,8 @@ class BrowserDomScannerTest {
     assertTrue(script.contains("epub"))
     assertTrue(script.contains("fb2"))
     assertTrue(script.contains("cbz"))
+    assertTrue(script.indexOf("iframe, frame") < script.indexOf("querySelectorAll('audio')"))
+    assertTrue(script.indexOf("iframe, frame") < script.indexOf("a[href]"))
   }
 
   @Test

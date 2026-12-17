@@ -9,6 +9,7 @@ import com.example.videodownloader.data.BookFormat
 import com.example.videodownloader.data.BookJsonParser
 import com.example.videodownloader.data.BookSearchResult
 import com.example.videodownloader.data.BookSource
+import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.MangaChapter
 import com.example.videodownloader.data.MangaChapterLanguageFilter
@@ -421,6 +422,7 @@ class BooksViewModel(
       embedAudioMetadata = false,
       embedLyrics = false,
       isDirectAudioFile = true,
+      origin = DownloadOrigin.BOOKS,
     )
   }
 
@@ -594,6 +596,7 @@ class BooksViewModel(
       quality = VideoQuality.BEST,
       customTitle = item.title,
       preferredBookFormat = _uiState.value.selectedFormat,
+      origin = DownloadOrigin.BOOKS,
     )
 
   fun buildChapterDownloadOptions(
@@ -608,6 +611,7 @@ class BooksViewModel(
       quality = VideoQuality.BEST,
       customTitle = customTitle,
       preferredBookFormat = _uiState.value.selectedFormat,
+      origin = DownloadOrigin.BOOKS,
     )
   }
 
@@ -636,6 +640,7 @@ class BooksViewModel(
             quality = VideoQuality.BEST,
             customTitle = "$mangaTitle ($rangeLabel)$langTag",
             preferredBookFormat = state.selectedFormat,
+            origin = DownloadOrigin.BOOKS,
           ),
         )
       }

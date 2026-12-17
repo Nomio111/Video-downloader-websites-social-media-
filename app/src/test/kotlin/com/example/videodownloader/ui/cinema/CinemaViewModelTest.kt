@@ -8,6 +8,7 @@ import com.example.videodownloader.data.CinemaSearchCollection
 import com.example.videodownloader.data.CinemaSearchResult
 import com.example.videodownloader.data.CinemaSource
 import com.example.videodownloader.data.DownloadEvent
+import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.EngineUpdateStatus
@@ -96,6 +97,7 @@ class CinemaViewModelTest {
     assertEquals(VideoQuality.P1080, req.quality)
     assertTrue(req.includeSubtitles)
     assertEquals("Брат (фильм, 1997)", req.customTitle)
+    assertEquals(DownloadOrigin.MOVIES, req.origin)
   }
 
   @Test

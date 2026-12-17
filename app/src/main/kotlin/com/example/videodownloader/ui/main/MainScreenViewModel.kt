@@ -9,6 +9,7 @@ import com.example.videodownloader.data.AppUpdateRepository
 import com.example.videodownloader.data.AppVersionComparator
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
@@ -71,6 +72,7 @@ data class MainUiState(
   val statusMessage: String? = null,
   val errorMessage: String? = null,
   val lastFailedUrl: String? = null,
+  val lastFailedOrigin: DownloadOrigin? = null,
   val isUpdatingEngine: Boolean = false,
   val isClearingCache: Boolean = false,
   val hasCookies: Boolean = false,
@@ -253,6 +255,7 @@ class MainScreenViewModel(
       statusMessage = queue.statusMessage ?: local.localStatusMessage,
       errorMessage = local.localErrorMessage ?: queue.errorMessage,
       lastFailedUrl = if (local.localErrorMessage != null) null else queue.lastFailedUrl,
+      lastFailedOrigin = if (local.localErrorMessage != null) null else queue.lastFailedOrigin,
       isUpdatingEngine = local.isUpdatingEngine,
       isClearingCache = local.isClearingCache,
       hasCookies = local.hasCookies,

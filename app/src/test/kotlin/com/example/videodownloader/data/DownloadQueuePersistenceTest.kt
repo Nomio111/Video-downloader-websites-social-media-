@@ -68,6 +68,7 @@ class DownloadQueuePersistenceTest {
             preferredBookFormat = BookFormat.CBZ,
             documentExtension = "fb2",
             isDirectAudioFile = true,
+            origin = DownloadOrigin.MUSIC,
           ),
       )
     val input =

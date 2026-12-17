@@ -4,6 +4,7 @@ import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DownloadEvent
+import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.EngineUpdateStatus
@@ -107,6 +108,7 @@ class MusicViewModelTest {
     assertEquals("Linkin Park - Numb", allOptions[0].customTitle)
     assertEquals("Meteora", allOptions[0].musicMetadata?.album)
     assertEquals(MusicSource.SOUNDCLOUD, allOptions[0].preferredMusicSource)
+    assertEquals(DownloadOrigin.MUSIC, allOptions[0].origin)
   }
 }
 

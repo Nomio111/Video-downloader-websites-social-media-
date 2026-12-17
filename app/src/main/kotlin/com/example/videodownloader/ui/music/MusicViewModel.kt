@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.MusicSearchResult
 import com.example.videodownloader.data.MusicSource
@@ -214,6 +215,7 @@ class MusicViewModel(
           thumbnailUrl = track.thumbnailUrl,
         ),
       preferredMusicSource = state.selectedSource,
+      origin = DownloadOrigin.MUSIC,
     )
   }
 

@@ -96,7 +96,7 @@ class BrowserViewModel(
     MutableStateFlow(
       BrowserUiState(
         isAdBlockEnabled = settingsStore?.isBrowserAdBlockEnabled() ?: true,
-        captureFilter = settingsStore?.getBrowserCaptureFilter() ?: BrowserCaptureFilter.ALL,
+        captureFilter = initialCaptureFilter(settingsStore),
         quickSites = customSites + builtInQuickSites,
         historyItems = settingsStore?.getBrowserHistory().orEmpty(),
       ),
@@ -107,8 +107,15 @@ class BrowserViewModel(
   private val probeSemaphore = Semaphore(4)
   private var navigationEpoch = 0L
   private val seenCandidateUrls = HashSet<String>()
+  private val deferredNetworkCandidates = LinkedHashMap<String, DetectedMedia>()
   private val suppressedChildUrls = HashSet<String>()
   private var activeProbesCount = 0
+
+  private fun initialCaptureFilter(store: SettingsStore?): BrowserCaptureFilter =
+    when (store?.getBrowserCaptureFilter()) {
+      BrowserCaptureFilter.VIDEO -> BrowserCaptureFilter.VIDEO
+      else -> BrowserCaptureFilter.ALL
+    }
 
   fun addCustomSite(
     nameInput: String,
@@ -311,7 +318,17 @@ class BrowserViewModel(
         pageTitle = snapshot.pageTitle,
       ) ?: return
 
-    if (!candidate.type.matchesCaptureFilter(snapshot.captureFilter)) return
+    if (!candidate.type.matchesCaptureFilter(snapshot.captureFilter)) {
+      synchronized(probeLock) {
+        if (candidate.url !in suppressedChildUrls &&
+          candidate.url !in seenCandidateUrls &&
+          deferredNetworkCandidates.size < MAX_DEFERRED_CANDIDATES
+        ) {
+          deferredNetworkCandidates[candidate.url] = candidate
+        }
+      }
+      return
+    }
 
     submitCandidatesForVerification(listOf(candidate))
   }
@@ -431,13 +448,31 @@ class BrowserViewModel(
   }
 
   fun setCaptureFilter(filter: BrowserCaptureFilter) {
-    settingsStore?.setBrowserCaptureFilter(filter)
+    // Only persist ALL / VIDEO across app restarts so AUDIO / BOOKS never silently disable video capture later.
+    val persistedFilter =
+      if (filter == BrowserCaptureFilter.VIDEO) {
+        BrowserCaptureFilter.VIDEO
+      } else {
+        BrowserCaptureFilter.ALL
+      }
+    settingsStore?.setBrowserCaptureFilter(persistedFilter)
     _uiState.update { current ->
       if (current.captureFilter == filter) {
         current
       } else {
         current.withCapturedPools(captureFilter = filter)
       }
+    }
+
+    val unlocked =
+      synchronized(probeLock) {
+        val matching =
+          deferredNetworkCandidates.values.filter { it.type.matchesCaptureFilter(filter) }
+        matching.forEach { deferredNetworkCandidates.remove(it.url) }
+        matching
+      }
+    if (unlocked.isNotEmpty()) {
+      submitCandidatesForVerification(unlocked)
     }
   }
 
@@ -569,9 +604,14 @@ class BrowserViewModel(
     synchronized(probeLock) {
       navigationEpoch++
       seenCandidateUrls.clear()
+      deferredNetworkCandidates.clear()
       suppressedChildUrls.clear()
       activeProbesCount = 0
     }
+  }
+
+  private companion object {
+    const val MAX_DEFERRED_CANDIDATES = 100
   }
 
   private fun submitCandidatesForVerification(candidates: List<DetectedMedia>) {

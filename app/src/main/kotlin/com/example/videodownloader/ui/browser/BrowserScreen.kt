@@ -122,6 +122,7 @@ import com.example.videodownloader.data.BrowserCaptureFilter
 import com.example.videodownloader.data.DetectedMedia
 import com.example.videodownloader.data.DetectedMediaType
 import com.example.videodownloader.data.DownloadHttpHeaders
+import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.NetscapeCookieFormatter
 import com.example.videodownloader.data.QualityAdvisor
@@ -518,7 +519,12 @@ fun BrowserScreen(
               horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
               Text(
-                text = state.captureFilter.label,
+                text =
+                  if (state.captureFilter == BrowserCaptureFilter.ALL) {
+                    state.captureFilter.label
+                  } else {
+                    "Only: ${state.captureFilter.label}"
+                  },
                 style = MaterialTheme.typography.labelLarge,
               )
               Icon(
@@ -1761,6 +1767,14 @@ private fun DetectedVideosSheet(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(12.dp),
               )
+              if (captureFilter != BrowserCaptureFilter.ALL) {
+                TextButton(
+                  onClick = { onCaptureFilterSelected(BrowserCaptureFilter.ALL) },
+                  modifier = Modifier.padding(horizontal = 4.dp),
+                ) {
+                  Text("Switch filter to All")
+                }
+              }
             }
           }
         } else {
@@ -2138,6 +2152,7 @@ private fun buildDetectedDownloadOptions(
     embedLyrics = if (isAudio) false else embedLyrics,
     documentExtension = if (isDocument) media.extensionHint else null,
     isDirectAudioFile = isAudio,
+    origin = DownloadOrigin.BROWSER,
   )
 }
 
@@ -2172,6 +2187,7 @@ private fun buildPageYtDlpOptions(
     embedAudioMetadata = embedAudioMetadata,
     audioBitrate = audioBitrate,
     embedLyrics = embedLyrics,
+    origin = DownloadOrigin.BROWSER,
   )
 }
 

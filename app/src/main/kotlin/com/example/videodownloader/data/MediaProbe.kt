@@ -41,6 +41,7 @@ class HttpMediaProbeClient(
           DetectedMediaType.HLS -> probeHls(candidate)
           DetectedMediaType.DASH -> probeDash(candidate)
           DetectedMediaType.VIDEO -> probeProgressiveVideo(candidate)
+          DetectedMediaType.GIF -> probeGif(candidate)
           DetectedMediaType.AUDIO -> probeAudio(candidate)
           DetectedMediaType.DOCUMENT -> probeDocument(candidate)
         }
@@ -233,6 +234,82 @@ class HttpMediaProbeClient(
     return ProbeOutcome.Verified(media = enriched)
   }
 
+  private fun probeGif(candidate: DetectedMedia): ProbeOutcome {
+    val ranged = openFollowedConnection(candidate, sendByteRange = true, byteRangeSpec = "bytes=0-31")
+    val probe =
+      if (ranged != null && ranged.statusCode in listOf(400, 403, 405, 501)) {
+        ranged.disconnect()
+        val head = openFollowedConnection(candidate, sendByteRange = false, method = "HEAD")
+        if (head != null && head.statusCode in 200..299) {
+          head
+        } else {
+          head?.disconnect()
+          openFollowedConnection(candidate, sendByteRange = false, method = "GET")
+        }
+      } else {
+        ranged
+      }
+
+    if (probe == null) {
+      return ProbeOutcome.Rejected("Unreachable GIF URL")
+    }
+
+    try {
+      val code = probe.statusCode
+      if (code == 204 || code !in 200..299) {
+        return ProbeOutcome.Rejected("HTTP $code")
+      }
+      val ct = probe.contentType.lowercase()
+      if (isNonGifMime(ct)) {
+        return ProbeOutcome.Rejected("Non-GIF Content-Type ($ct)")
+      }
+      val totalBytes =
+        parseContentRangeTotal(probe.contentRange)
+          ?: probe.contentLength.takeIf { it >= 0L }
+      if (totalBytes != null && totalBytes < MIN_GIF_SIZE_BYTES) {
+        return ProbeOutcome.Rejected("GIF too small (${totalBytes} B)")
+      }
+
+      var resolvedWidth = candidate.width
+      var resolvedHeight = candidate.height
+      if (!probe.connection.requestMethod.equals("HEAD", ignoreCase = true)) {
+        val headerBytes = runCatching { readLimitedBytes(probe.connection, 32) }.getOrNull()
+        if (headerBytes != null && headerBytes.size >= 6) {
+          val magic = String(headerBytes, 0, 6, Charsets.US_ASCII)
+          if (magic != "GIF87a" && magic != "GIF89a") {
+            return ProbeOutcome.Rejected("Invalid GIF header")
+          }
+          if (headerBytes.size >= 10) {
+            val w = (headerBytes[6].toInt() and 0xFF) or ((headerBytes[7].toInt() and 0xFF) shl 8)
+            val h = (headerBytes[8].toInt() and 0xFF) or ((headerBytes[9].toInt() and 0xFF) shl 8)
+            if ((w in 1..64) || (h in 1..64)) {
+              return ProbeOutcome.Rejected("Tiny UI/tracker GIF (${w}x${h})")
+            }
+            if (w > 0 && h > 0) {
+              resolvedWidth = resolvedWidth ?: w
+              resolvedHeight = resolvedHeight ?: h
+            }
+          }
+        }
+      }
+
+      val dispName = MediaSniffer.parseContentDispositionFileName(probe.contentDisposition)
+      val dispExt = dispName?.substringAfterLast('.', "")?.lowercase()?.takeIf { it == "gif" }
+      return ProbeOutcome.Verified(
+        media =
+          candidate.copy(
+            fileName = dispName ?: candidate.fileName,
+            width = resolvedWidth,
+            height = resolvedHeight,
+            fileSizeBytes = totalBytes ?: candidate.fileSizeBytes,
+            extensionHint = dispExt ?: candidate.extensionHint ?: "gif",
+          ),
+      )
+    } finally {
+      probe.disconnect()
+    }
+  }
+
   private fun probeDocument(candidate: DetectedMedia): ProbeOutcome =
     probeBinaryCandidate(
       candidate = candidate,
@@ -359,6 +436,7 @@ class HttpMediaProbeClient(
     candidate: DetectedMedia,
     sendByteRange: Boolean,
     method: String = "GET",
+    byteRangeSpec: String = "bytes=0-0",
   ): OpenedConnection? {
     var currentUrl = candidate.url
     for (hop in 0..MAX_REDIRECTS) {
@@ -374,7 +452,7 @@ class HttpMediaProbeClient(
       }
       candidate.origin?.takeIf { it.isNotBlank() }?.let { conn.setRequestProperty("Origin", it) }
       if (sendByteRange) {
-        conn.setRequestProperty("Range", "bytes=0-0")
+        conn.setRequestProperty("Range", byteRangeSpec)
       }
       val cookie = cookieProvider(currentUrl) ?: cookieProvider(candidate.url)
       if (!cookie.isNullOrBlank()) {
@@ -414,10 +492,10 @@ class HttpMediaProbeClient(
     return null
   }
 
-  private fun readLimitedText(conn: HttpURLConnection, maxBytes: Int): String {
+  private fun readLimitedBytes(conn: HttpURLConnection, maxBytes: Int): ByteArray {
     val out = ByteArrayOutputStream()
     conn.inputStream.use { input ->
-      val buf = ByteArray(8192)
+      val buf = ByteArray(minOf(8192, maxBytes))
       var total = 0
       while (total < maxBytes) {
         val toRead = minOf(buf.size, maxBytes - total)
@@ -427,8 +505,11 @@ class HttpMediaProbeClient(
         total += n
       }
     }
-    return out.toString(Charsets.UTF_8.name())
+    return out.toByteArray()
   }
+
+  private fun readLimitedText(conn: HttpURLConnection, maxBytes: Int): String =
+    String(readLimitedBytes(conn, maxBytes), Charsets.UTF_8)
 
   private fun parseContentRangeTotal(contentRange: String?): Long? {
     val totalPart = contentRange?.substringAfterLast('/')?.trim() ?: return null
@@ -464,6 +545,13 @@ class HttpMediaProbeClient(
       contentType == "application/xhtml+xml"
   }
 
+  private fun isNonGifMime(contentType: String): Boolean {
+    if (contentType.isBlank()) return false
+    if (contentType == "image/gif") return false
+    if (contentType == "application/octet-stream" || contentType == "binary/octet-stream") return false
+    return true
+  }
+
   private fun isHtmlOrNonAudioMime(contentType: String): Boolean {
     if (contentType.isBlank()) return false
     return contentType.startsWith("text/") ||
@@ -476,6 +564,7 @@ class HttpMediaProbeClient(
 
   companion object {
     const val MIN_VIDEO_SIZE_BYTES = 250 * 1024L
+    const val MIN_GIF_SIZE_BYTES = 4 * 1024L
     const val MIN_AUDIO_SIZE_BYTES = 64 * 1024L
     const val MIN_DOCUMENT_SIZE_BYTES = 2 * 1024L
     const val MIN_HLS_DURATION_SECONDS = 3

@@ -69,6 +69,11 @@ class CinemaViewModelTest {
     // Audio-only selection on Downloader safely falls back to 720p on Movies tab.
     assertEquals(VideoQuality.P720, vm.uiState.value.selectedQuality)
 
+    // GIF selection on Downloader also safely falls back to 720p on Movies tab.
+    val gifSettings = FakeCinemaSettingsStore().apply { setSelectedQuality(VideoQuality.GIF) }
+    val gifFallbackVm = CinemaViewModel(repo, gifSettings, initState)
+    assertEquals(VideoQuality.P720, gifFallbackVm.uiState.value.selectedQuality)
+
     vm.onQualitySelected(VideoQuality.P1080)
     vm.onIncludeSubtitlesChanged(true)
     vm.onCategorySelected(CinemaCategory.MOVIES)

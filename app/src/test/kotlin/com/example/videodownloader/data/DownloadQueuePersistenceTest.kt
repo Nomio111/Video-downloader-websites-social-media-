@@ -68,6 +68,7 @@ class DownloadQueuePersistenceTest {
             preferredBookFormat = BookFormat.CBZ,
             documentExtension = "fb2",
             isDirectAudioFile = true,
+            isDirectGifFile = true,
             origin = DownloadOrigin.MUSIC,
           ),
       )

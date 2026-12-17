@@ -161,6 +161,7 @@ object VideoPreviewJsonParser {
 
     val result = LinkedHashMap<VideoQuality, Long>()
     for (quality in VideoQuality.entries) {
+      if (quality.isGif) continue
       if (quality.isAudioOnly) {
         val audioEstimate =
           bestAudioBytes ?: selectAudioBitrateFallbackFromMuxed(formats, durationExactSec)

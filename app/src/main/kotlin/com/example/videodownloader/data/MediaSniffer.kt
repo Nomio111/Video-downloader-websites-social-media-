@@ -6,6 +6,7 @@ enum class DetectedMediaType(val badge: String) {
   HLS("HLS"),
   DASH("DASH"),
   VIDEO("VIDEO"),
+  GIF("GIF"),
   AUDIO("AUDIO"),
   DOCUMENT("DOC"),
   ;
@@ -15,6 +16,7 @@ enum class DetectedMediaType(val badge: String) {
     when (filter) {
       BrowserCaptureFilter.ALL -> true
       BrowserCaptureFilter.VIDEO -> this == HLS || this == DASH || this == VIDEO
+      BrowserCaptureFilter.GIFS -> this == GIF
       BrowserCaptureFilter.AUDIO -> this == AUDIO
       BrowserCaptureFilter.BOOKS -> this == DOCUMENT
     }
@@ -47,13 +49,22 @@ data class DetectedMedia(
   val isDirectAudioFile: Boolean
     get() = type == DetectedMediaType.AUDIO
 
+  val isDirectGifFile: Boolean
+    get() = type == DetectedMediaType.GIF
+
   val qualityLabel: String?
-    get() = height?.takeIf { it > 0 }?.let { "${it}p" }
+    get() =
+      when {
+        type == DetectedMediaType.GIF && width != null && height != null && width > 0 && height > 0 ->
+          "${width}×${height}"
+        else -> height?.takeIf { it > 0 }?.let { "${it}p" }
+      }
 }
 
 /** Classifies and deduplicates video/stream URLs captured from WebView network requests and DOM. */
 object MediaSniffer {
   private val videoExtensions = setOf("mp4", "m4v", "webm", "mov", "mkv", "flv", "3gp")
+  private val gifExtensions = setOf("gif")
   private val audioExtensions = setOf("mp3", "m4b", "m4a", "ogg", "oga", "opus", "flac", "aac", "wav")
   private val hlsExtensions = setOf("m3u8", "m3u")
   private val dashExtensions = setOf("mpd")
@@ -80,7 +91,6 @@ object MediaSniffer {
       "png",
       "jpg",
       "jpeg",
-      "gif",
       "webp",
       "svg",
       "ico",
@@ -106,6 +116,12 @@ object MediaSniffer {
   private val obviousJunkUrlRegex =
     Regex(
       """(?:^|[/_-])(?:1x1|vpaid|vast|imasdk|adserver|adsystem|trickplay|iframes?)(?:[._/?=-]|$)|/(?:ads?|preroll)/""",
+      RegexOption.IGNORE_CASE,
+    )
+
+  private val junkGifNameRegex =
+    Regex(
+      """(?:^|/)(?:spacer|pixel|blank|clear|transparent|spinner|loading|loader|throbber|ajax-loader|dot)(?:[_-]?\d+)?\.gif$""",
       RegexOption.IGNORE_CASE,
     )
 
@@ -143,6 +159,7 @@ object MediaSniffer {
     val ext = extractExtension(path)
 
     if (ext in ignoredExtensions) return null
+    if (ext in gifExtensions && junkGifNameRegex.containsMatchIn(path)) return null
     if (isSegmentOrRangeUrl(path, query)) return null
     if (isMidStreamRangeRequest(headers)) return null
     if (obviousJunkUrlRegex.containsMatchIn(url)) return null
@@ -152,6 +169,7 @@ object MediaSniffer {
         ext in hlsExtensions -> DetectedMediaType.HLS
         ext in dashExtensions -> DetectedMediaType.DASH
         ext in videoExtensions -> DetectedMediaType.VIDEO
+        ext in gifExtensions -> DetectedMediaType.GIF
         ext in audioExtensions -> DetectedMediaType.AUDIO
         ext in documentExtensions -> DetectedMediaType.DOCUMENT
         else -> inferTypeFromQuery(query)
@@ -198,19 +216,25 @@ object MediaSniffer {
     val query = uri.rawQuery.orEmpty()
     val ext = extractExtension(path)
     if (ext in ignoredExtensions) return null
+    if (ext in gifExtensions && junkGifNameRegex.containsMatchIn(path)) return null
     if (isSegmentOrRangeUrl(path, query)) return null
     if (obviousJunkUrlRegex.containsMatchIn(url)) return null
     if ((width != null && width in 1..64) || (height != null && height in 1..64)) return null
     if (durationSeconds != null && durationSeconds in 1..2) return null
 
     val normalizedMime = mimeType?.trim()?.lowercase().orEmpty()
-    if (normalizedMime.startsWith("image/")) return null
+    val isGifCandidate =
+      ext in gifExtensions ||
+        normalizedMime == "image/gif" ||
+        inferTypeFromQuery(query) == DetectedMediaType.GIF
+    if (normalizedMime.startsWith("image/") && !isGifCandidate) return null
 
     val type =
       when {
         normalizedMime.contains("mpegurl") || ext in hlsExtensions -> DetectedMediaType.HLS
         normalizedMime.contains("dash+xml") || ext in dashExtensions -> DetectedMediaType.DASH
         ext in documentExtensions || isDocumentMime(normalizedMime) -> DetectedMediaType.DOCUMENT
+        isGifCandidate -> DetectedMediaType.GIF
         normalizedMime.startsWith("video/") || ext in videoExtensions -> DetectedMediaType.VIDEO
         ext in audioExtensions || isAudioMime(normalizedMime) -> DetectedMediaType.AUDIO
         else -> DetectedMediaType.VIDEO
@@ -218,7 +242,7 @@ object MediaSniffer {
 
     val cleanLinkTitle = linkTitle?.trim()?.takeIf { it.isNotEmpty() }
     val resolvedTitle =
-      if (type == DetectedMediaType.DOCUMENT || type == DetectedMediaType.AUDIO) {
+      if (type == DetectedMediaType.DOCUMENT || type == DetectedMediaType.AUDIO || type == DetectedMediaType.GIF) {
         cleanLinkTitle ?: pageTitle?.trim()?.takeIf { it.isNotEmpty() }
       } else {
         pageTitle?.trim()?.takeIf { it.isNotEmpty() } ?: cleanLinkTitle
@@ -269,6 +293,8 @@ object MediaSniffer {
       when {
         effectiveExt in documentExtensions || isDocumentMime(normalizedMime) ->
           DetectedMediaType.DOCUMENT
+        effectiveExt in gifExtensions || normalizedMime == "image/gif" ->
+          DetectedMediaType.GIF
         effectiveExt in audioExtensions || isAudioMime(normalizedMime) ->
           DetectedMediaType.AUDIO
         effectiveExt in videoExtensions || normalizedMime.startsWith("video/") ->
@@ -371,6 +397,7 @@ object MediaSniffer {
           DetectedMediaType.DASH -> 3
           DetectedMediaType.DOCUMENT -> 2
           DetectedMediaType.AUDIO -> 2
+          DetectedMediaType.GIF -> 2
           DetectedMediaType.VIDEO -> 1
         }
       }
@@ -379,6 +406,19 @@ object MediaSniffer {
         .thenByDescending { it.durationSeconds ?: 0 }
         .thenByDescending { it.detectedAtMs },
     )
+
+  fun isDirectGifUrl(rawUrl: String?): Boolean {
+    val uri = parseHttpUri(rawUrl ?: return false) ?: return false
+    val path = uri.path.orEmpty()
+    if (extractExtension(path) in gifExtensions) return true
+    return inferTypeFromQuery(uri.rawQuery.orEmpty()) == DetectedMediaType.GIF
+  }
+
+  fun deriveDisplayNameFromUrl(rawUrl: String?): String? {
+    val uri = parseHttpUri(rawUrl ?: return null) ?: return null
+    val segment = uri.path.orEmpty().substringAfterLast('/').substringBefore(';').trim()
+    return segment.takeIf { it.isNotEmpty() && it != "/" }
+  }
 
   fun sanitizeFileTitle(rawTitle: String?): String? {
     val cleaned =
@@ -428,6 +468,7 @@ object MediaSniffer {
       when {
         value.contains("mpegurl") || value == "m3u8" -> return DetectedMediaType.HLS
         value.contains("dash") || value == "mpd" -> return DetectedMediaType.DASH
+        value == "gif" || value == "image/gif" || value == "image%2fgif" -> return DetectedMediaType.GIF
         value.contains("video%2f") ||
           value.contains("video/") ||
           value in videoExtensions -> return DetectedMediaType.VIDEO
@@ -453,6 +494,7 @@ object MediaSniffer {
       DetectedMediaType.HLS -> "stream.m3u8"
       DetectedMediaType.DASH -> "stream.mpd"
       DetectedMediaType.VIDEO -> "video.${ext ?: "mp4"}"
+      DetectedMediaType.GIF -> "animation.${ext ?: "gif"}"
       DetectedMediaType.AUDIO -> "audio.${ext ?: "mp3"}"
       DetectedMediaType.DOCUMENT -> "document.${ext ?: "pdf"}"
     }
@@ -463,6 +505,7 @@ object MediaSniffer {
       DetectedMediaType.HLS -> "m3u8"
       DetectedMediaType.DASH -> "mpd"
       DetectedMediaType.VIDEO -> "mp4"
+      DetectedMediaType.GIF -> "gif"
       DetectedMediaType.AUDIO -> extensionFromMime(mimeType) ?: "mp3"
       DetectedMediaType.DOCUMENT -> extensionFromMime(mimeType) ?: "pdf"
     }
@@ -483,6 +526,7 @@ object MediaSniffer {
       mime.contains("pdf") -> "pdf"
       mime.contains("fictionbook") -> "fb2"
       mime.contains("comicbook") || mime.contains("cbz") -> "cbz"
+      mime.contains("gif") -> "gif"
       mime.contains("mpeg") -> "mp3"
       mime.contains("m4b") -> "m4b"
       mime.contains("mp4") || mime.contains("m4a") -> "m4a"

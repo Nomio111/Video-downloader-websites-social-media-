@@ -734,7 +734,7 @@ internal fun MainScreenContent(
           }
         }
         val moreLabel =
-          if (state.selectedQuality.isAudioOnly) {
+          if (state.selectedQuality.isAudioOnly || state.selectedQuality.isGif) {
             "More"
           } else {
             "More (${labelFor(state.selectedQuality)})"
@@ -749,9 +749,14 @@ internal fun MainScreenContent(
               onClick = { onQualitySelected(VideoQuality.AUDIO) },
               label = { Text(labelFor(VideoQuality.AUDIO)) },
             )
+            FilterChip(
+              selected = state.selectedQuality == VideoQuality.GIF,
+              onClick = { onQualitySelected(VideoQuality.GIF) },
+              label = { Text(VideoQuality.GIF.label) },
+            )
             ExpandableToggleChip(
               label = moreLabel,
-              selected = !state.selectedQuality.isAudioOnly,
+              selected = !state.selectedQuality.isAudioOnly && !state.selectedQuality.isGif,
               expanded = moreQualitiesExpanded,
               onClick = { moreQualitiesExpanded = !moreQualitiesExpanded },
               contentDescription =
@@ -761,7 +766,7 @@ internal fun MainScreenContent(
 
           ExpandableOptionsFlowRow(visible = moreQualitiesExpanded) {
             VideoQuality.entries
-              .filterNot { it.isAudioOnly }
+              .filterNot { it.isAudioOnly || it.isGif }
               .forEach { quality ->
                 FilterChip(
                   selected = state.selectedQuality == quality,
@@ -798,6 +803,25 @@ internal fun MainScreenContent(
                 )
               },
               label = { Text("Cut fragment") },
+            )
+          }
+        } else if (state.selectedQuality.isGif) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            FilterChip(
+              selected = state.isCutSectionEnabled,
+              onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
+              leadingIcon = {
+                Icon(
+                  Icons.Default.ContentCut,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+              },
+              label = { Text("Cut fragment", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
           }
         } else {
@@ -2283,7 +2307,13 @@ private fun shareMediaItem(context: Context, item: DownloadedItem) {
       putExtra(Intent.EXTRA_STREAM, Uri.parse(item.contentUri))
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-  runCatching { context.startActivity(Intent.createChooser(intent, "Share video")) }
+  val title =
+    when {
+      item.mimeType.startsWith("image/") -> "Share GIF"
+      item.mimeType.startsWith("audio/") -> "Share audio"
+      else -> "Share file"
+    }
+  runCatching { context.startActivity(Intent.createChooser(intent, title)) }
 }
 
 @Preview(showBackground = true, showSystemUi = true)

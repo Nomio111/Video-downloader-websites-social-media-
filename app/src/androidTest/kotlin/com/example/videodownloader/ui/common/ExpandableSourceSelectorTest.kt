@@ -124,11 +124,12 @@ class ExpandableSourceSelectorTest {
     }
 
     composeTestRule.onNodeWithText("Capture: All").assertExists()
-    composeTestRule.onNodeWithText("Videos, audio & books").assertExists()
+    composeTestRule.onNodeWithText("Videos, GIFs, audio & books").assertExists()
     composeTestRule.onNodeWithText("Books").assertDoesNotExist()
 
     composeTestRule.onNodeWithText("Capture: All").performClick()
     composeTestRule.onNodeWithText("Video").assertExists()
+    composeTestRule.onNodeWithText("GIFs").assertExists()
     composeTestRule.onNodeWithText("Audio").assertExists()
     composeTestRule.onNodeWithText("Books").performClick()
 

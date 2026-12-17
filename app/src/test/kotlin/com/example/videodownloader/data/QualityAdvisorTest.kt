@@ -94,5 +94,25 @@ class QualityAdvisorTest {
     assertNull(QualityAdvisor.evaluate(doc, VideoQuality.P720))
     assertNull(QualityAdvisor.evaluate(audio, VideoQuality.P720))
     assertFalse(QualityAdvisor.hasSingleStreamWarning(listOf(doc, audio), VideoQuality.P720))
+
+    val gif =
+      DetectedMedia(
+        url = "https://media.giphy.com/media/123/giphy.gif",
+        type = DetectedMediaType.GIF,
+        fileName = "giphy.gif",
+        host = "media.giphy.com",
+        extensionHint = "gif",
+      )
+    val singleVideo =
+      DetectedMedia(
+        url = "https://cdn.example.com/clip.mp4",
+        type = DetectedMediaType.VIDEO,
+        fileName = "clip.mp4",
+        host = "cdn.example.com",
+      )
+    assertNull(QualityAdvisor.evaluate(gif, VideoQuality.P720))
+    assertNull(QualityAdvisor.evaluate(singleVideo, VideoQuality.GIF))
+    assertFalse(QualityAdvisor.hasSingleStreamWarning(listOf(gif), VideoQuality.P720))
+    assertFalse(QualityAdvisor.hasSingleStreamWarning(listOf(singleVideo), VideoQuality.GIF))
   }
 }

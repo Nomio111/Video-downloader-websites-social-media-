@@ -63,6 +63,7 @@ class MainScreenTest {
     setScreenContent(MainUiState(engineInitState = EngineInitState.Ready))
     composeTestRule.onNodeWithText("Download").assertExists()
     composeTestRule.onNodeWithText("Audio only").assertExists()
+    composeTestRule.onNodeWithText("GIF").assertExists()
     composeTestRule.onNodeWithText("More (720p)").assertExists()
     composeTestRule.onNodeWithText("720p").assertDoesNotExist()
     composeTestRule.onNodeWithText("Subtitles (EN/RU)").assertExists()

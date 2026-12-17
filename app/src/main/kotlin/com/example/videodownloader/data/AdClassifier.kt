@@ -67,6 +67,16 @@ object AdClassifier {
     if (item.type == DetectedMediaType.DOCUMENT || item.type == DetectedMediaType.AUDIO) {
       return emptyList()
     }
+    if (item.type == DetectedMediaType.GIF) {
+      val gifReasons = mutableListOf<String>()
+      if (hasAdUrlSignal(item.url)) {
+        gifReasons += "Ad-like URL"
+      }
+      if (item.hasDomAdHint) {
+        gifReasons += "Ad player element"
+      }
+      return gifReasons
+    }
     val reasons = mutableListOf<String>()
 
     if (hasAdUrlSignal(item.url)) {

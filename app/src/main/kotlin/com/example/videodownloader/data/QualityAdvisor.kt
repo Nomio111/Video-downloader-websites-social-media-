@@ -12,8 +12,10 @@ object QualityAdvisor {
     selectedQuality: VideoQuality,
   ): QualityNotice? {
     if (selectedQuality.isAudioOnly ||
+      selectedQuality.isGif ||
       media.type == DetectedMediaType.DOCUMENT ||
-      media.type == DetectedMediaType.AUDIO
+      media.type == DetectedMediaType.AUDIO ||
+      media.type == DetectedMediaType.GIF
     ) {
       return null
     }
@@ -71,10 +73,11 @@ object QualityAdvisor {
     items: List<DetectedMedia>,
     selectedQuality: VideoQuality,
   ): Boolean {
-    if (selectedQuality.isAudioOnly) return false
+    if (selectedQuality.isAudioOnly || selectedQuality.isGif) return false
     return items.any { item ->
       item.type != DetectedMediaType.DOCUMENT &&
         item.type != DetectedMediaType.AUDIO &&
+        item.type != DetectedMediaType.GIF &&
         evaluate(item, selectedQuality)?.isWarning == true
     }
   }

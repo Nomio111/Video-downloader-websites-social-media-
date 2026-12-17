@@ -481,5 +481,5 @@ class CinemaViewModel(
   }
 
   private fun resolveVideoQuality(candidate: VideoQuality): VideoQuality =
-    if (candidate.isAudioOnly) VideoQuality.P720 else candidate
+    if (candidate.isAudioOnly || candidate.isGif) VideoQuality.P720 else candidate
 }

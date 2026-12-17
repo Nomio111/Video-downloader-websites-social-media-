@@ -71,8 +71,8 @@ object DirectMediaDownloader {
         }
 
         val contentType = nextConn.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-        if (isNonVideoContentType(contentType)) {
-          throw IllegalStateException("Server returned non-video response ($contentType)")
+        if (isNonMediaContentType(contentType)) {
+          throw IllegalStateException("Server returned non-media response ($contentType)")
         }
 
         val canAppend = (code == 206 && existingPartFile != null && existingBytes > 0L)
@@ -88,6 +88,7 @@ object DirectMediaDownloader {
                 customTitle = options.customTitle,
                 contentType = contentType,
                 isDirectAudioFile = options.isDirectAudioFile,
+                isDirectGifFile = options.isDirectGifFile,
               )
             File(outputDir, "$resolvedName$PART_SUFFIX")
           }
@@ -237,7 +238,7 @@ object DirectMediaDownloader {
       ?.value
   }
 
-  private fun isNonVideoContentType(contentType: String): Boolean {
+  private fun isNonMediaContentType(contentType: String): Boolean {
     if (contentType.isBlank()) return false
     return contentType.startsWith("text/") ||
       contentType == "application/json" ||
@@ -253,6 +254,7 @@ object DirectMediaDownloader {
     customTitle: String?,
     contentType: String,
     isDirectAudioFile: Boolean = false,
+    isDirectGifFile: Boolean = false,
   ): String {
     val disposition = conn.getHeaderField("Content-Disposition").orEmpty()
     val dispName =
@@ -268,7 +270,7 @@ object DirectMediaDownloader {
 
     val supportedExts =
       setOf(
-        "mp4", "m4v", "webm", "mov", "mkv", "3gp", "flv",
+        "mp4", "m4v", "webm", "mov", "mkv", "3gp", "flv", "gif",
         "mp3", "m4b", "m4a", "ogg", "oga", "opus", "flac", "aac", "wav",
       )
     val extFromUrl =
@@ -278,6 +280,7 @@ object DirectMediaDownloader {
     val ext =
       extFromUrl
         ?: when {
+          contentType.contains("gif") -> "gif"
           contentType.contains("mpeg") -> "mp3"
           contentType.contains("m4b") -> "m4b"
           contentType.contains("mp4") || contentType.contains("m4a") -> if (isDirectAudioFile) "m4a" else "mp4"
@@ -289,6 +292,7 @@ object DirectMediaDownloader {
           contentType.contains("webm") -> "webm"
           contentType.contains("quicktime") -> "mov"
           contentType.contains("matroska") -> "mkv"
+          isDirectGifFile -> "gif"
           isDirectAudioFile -> "mp3"
           else -> "mp4"
         }
@@ -296,7 +300,11 @@ object DirectMediaDownloader {
     val baseTitle =
       MediaSniffer.sanitizeFileTitle(customTitle)
         ?: MediaSniffer.sanitizeFileTitle((dispName ?: urlSegment)?.substringBeforeLast('.'))
-        ?: if (isDirectAudioFile) "audio_${System.currentTimeMillis()}" else "video_${System.currentTimeMillis()}"
+        ?: when {
+          isDirectGifFile -> "gif_${System.currentTimeMillis()}"
+          isDirectAudioFile -> "audio_${System.currentTimeMillis()}"
+          else -> "video_${System.currentTimeMillis()}"
+        }
 
     val safeBase = baseTitle.replace(' ', '_')
     return "$safeBase.$ext"

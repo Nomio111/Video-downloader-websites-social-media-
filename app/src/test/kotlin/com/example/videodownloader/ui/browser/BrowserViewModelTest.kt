@@ -507,6 +507,32 @@ class BrowserViewModelTest {
     assertEquals(3, vm.uiState.value.detectedMedia.size)
     assertEquals(1, vm.uiState.value.detectedEmbeds.size)
   }
+
+  @Test
+  fun gifsCaptureFilterIsolatesAndReplaysDeferredGifStreamsWithoutPersistingOverRestart() = runTest {
+    val fakeProbe =
+      object : MediaProbeClient {
+        override suspend fun probe(candidate: DetectedMedia): ProbeOutcome {
+          val size = if (candidate.type == DetectedMediaType.GIF) 250_000L else 12_000_000L
+          return ProbeOutcome.Verified(candidate.copy(fileSizeBytes = size, width = 480, height = 360))
+        }
+      }
+    val store = FakeBrowserSettingsStore()
+    val vm = BrowserViewModel(mediaProbeClient = fakeProbe, settingsStore = store)
+
+    vm.setCaptureFilter(BrowserCaptureFilter.VIDEO)
+    vm.onPageStarted("https://gifs.example.com/feed")
+    vm.onNetworkRequestCaptured("https://cdn.example.com/cat.gif", "GET", emptyMap())
+    vm.onNetworkRequestCaptured("https://cdn.example.com/clip.mp4", "GET", emptyMap())
+    advanceUntilIdle()
+
+    assertEquals(listOf("https://cdn.example.com/clip.mp4"), vm.uiState.value.detectedMedia.map { it.url })
+
+    vm.setCaptureFilter(BrowserCaptureFilter.GIFS)
+    advanceUntilIdle()
+    assertEquals(listOf("https://cdn.example.com/cat.gif"), vm.uiState.value.detectedMedia.map { it.url })
+    assertEquals(BrowserCaptureFilter.ALL, store.getBrowserCaptureFilter())
+  }
 }
 
 private class FakeBrowserSettingsStore : SettingsStore {

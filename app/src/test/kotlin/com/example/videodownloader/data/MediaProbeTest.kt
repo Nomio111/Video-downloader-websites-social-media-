@@ -132,6 +132,34 @@ class MediaProbeTest {
         ex.responseBody.use { it.write(body) }
       }
     }
+    server.createContext("/valid.gif") { ex ->
+      val gifBytes = buildFakeGifBytes(width = 320, height = 240, totalSize = 12 * 1024)
+      ex.responseHeaders.add("Content-Type", "image/gif")
+      ex.responseHeaders.add("Content-Disposition", "inline; filename=\"Cat_Bounce.gif\"")
+      val slice = gifBytes.copyOfRange(0, 32)
+      ex.responseHeaders.add("Content-Range", "bytes 0-31/${gifBytes.size}")
+      ex.sendResponseHeaders(206, slice.size.toLong())
+      ex.responseBody.use { it.write(slice) }
+    }
+    server.createContext("/tracker_pixel.gif") { ex ->
+      val gifBytes = buildFakeGifBytes(width = 1, height = 1, totalSize = 43)
+      ex.responseHeaders.add("Content-Type", "image/gif")
+      ex.sendResponseHeaders(200, gifBytes.size.toLong())
+      ex.responseBody.use { it.write(gifBytes) }
+    }
+    server.createContext("/small_icon.gif") { ex ->
+      val gifBytes = buildFakeGifBytes(width = 32, height = 32, totalSize = 6 * 1024)
+      ex.responseHeaders.add("Content-Type", "image/gif")
+      ex.responseHeaders.add("Content-Range", "bytes 0-31/${gifBytes.size}")
+      ex.sendResponseHeaders(206, 32L)
+      ex.responseBody.use { it.write(gifBytes.copyOfRange(0, 32)) }
+    }
+    server.createContext("/fake_gif.gif") { ex ->
+      val body = "<html>Not a GIF</html>".toByteArray()
+      ex.responseHeaders.add("Content-Type", "text/html")
+      ex.sendResponseHeaders(200, body.size.toLong())
+      ex.responseBody.use { it.write(body) }
+    }
     server.start()
     baseUrl = "http://127.0.0.1:${server.address.port}"
   }
@@ -251,5 +279,47 @@ class MediaProbeTest {
         DetectedMedia("$baseUrl/click.mp3", DetectedMediaType.AUDIO, "click.mp3", "127.0.0.1"),
       )
     assertTrue(tinyUiSound is ProbeOutcome.Rejected)
+  }
+
+  @Test
+  fun verifiesValidAnimatedGifAndRejectsTrackersSmallIconsAndHtml() = runTest {
+    val probeClient = HttpMediaProbeClient()
+
+    val validGif =
+      probeClient.probe(
+        DetectedMedia("$baseUrl/valid.gif", DetectedMediaType.GIF, "valid.gif", "127.0.0.1"),
+      ) as ProbeOutcome.Verified
+    assertEquals(DetectedMediaType.GIF, validGif.media.type)
+    assertEquals("Cat_Bounce.gif", validGif.media.fileName)
+    assertEquals(320, validGif.media.width)
+    assertEquals(240, validGif.media.height)
+    assertEquals(12L * 1024L, validGif.media.fileSizeBytes)
+
+    assertTrue(
+      probeClient.probe(
+        DetectedMedia("$baseUrl/tracker_pixel.gif", DetectedMediaType.GIF, "tracker_pixel.gif", "127.0.0.1"),
+      ) is ProbeOutcome.Rejected,
+    )
+    assertTrue(
+      probeClient.probe(
+        DetectedMedia("$baseUrl/small_icon.gif", DetectedMediaType.GIF, "small_icon.gif", "127.0.0.1"),
+      ) is ProbeOutcome.Rejected,
+    )
+    assertTrue(
+      probeClient.probe(
+        DetectedMedia("$baseUrl/fake_gif.gif", DetectedMediaType.GIF, "fake_gif.gif", "127.0.0.1"),
+      ) is ProbeOutcome.Rejected,
+    )
+  }
+
+  private fun buildFakeGifBytes(width: Int, height: Int, totalSize: Int): ByteArray {
+    val bytes = ByteArray(totalSize.coerceAtLeast(10))
+    val header = "GIF89a".toByteArray(Charsets.US_ASCII)
+    System.arraycopy(header, 0, bytes, 0, header.size)
+    bytes[6] = (width and 0xFF).toByte()
+    bytes[7] = ((width shr 8) and 0xFF).toByte()
+    bytes[8] = (height and 0xFF).toByte()
+    bytes[9] = ((height shr 8) and 0xFF).toByte()
+    return bytes
   }
 }

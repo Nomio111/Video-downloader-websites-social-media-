@@ -45,6 +45,7 @@ class VideoPreviewJsonParserTest {
     assertEquals(17_540_000L, info.estimatedSizesByQuality[VideoQuality.P480])
     assertEquals(20_000_000L, info.estimatedSizesByQuality[VideoQuality.P360])
     assertEquals(5_000_000L, info.estimatedSizesByQuality[VideoQuality.AUDIO])
+    assertNull(info.estimatedSizesByQuality[VideoQuality.GIF])
   }
 
   @Test

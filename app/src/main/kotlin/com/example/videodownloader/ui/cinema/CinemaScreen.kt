@@ -95,7 +95,7 @@ import com.example.videodownloader.ui.common.QueueStatusSummaryCard
 import com.example.videodownloader.ui.common.loadRemoteImageBitmap
 import com.example.videodownloader.ui.common.readClipboardTextOrNull
 
-private val cinemaVideoQualities = VideoQuality.entries.filterNot { it.isAudioOnly }
+private val cinemaVideoQualities = VideoQuality.entries.filterNot { it.isAudioOnly || it.isGif }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable

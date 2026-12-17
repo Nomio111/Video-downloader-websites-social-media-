@@ -15,6 +15,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
@@ -43,6 +44,7 @@ class YoutubeDlVideoRepository(
     val cancelledFlag: AtomicBoolean = AtomicBoolean(false),
     val directConnRef: AtomicReference<HttpURLConnection?> = AtomicReference(null),
     val auxProcessIdRef: AtomicReference<String?> = AtomicReference(null),
+    val auxFfmpegProcessRef: AtomicReference<Process?> = AtomicReference(null),
   )
 
   private val activeJobs = ConcurrentHashMap<String, ActiveJobControl>()
@@ -91,21 +93,32 @@ class YoutubeDlVideoRepository(
           !isBookDownload &&
             effectiveOptions.isDirectAudioFile &&
             effectiveOptions.timeRange == null
-        val enrichedDirectOptions =
-          if ((isBookDownload || isDirectAudioDownload) &&
-            effectiveOptions.headers?.cookiesByUrl.isNullOrEmpty() &&
-            settingsStore?.isUseBrowserCookiesEnabled() != false
-          ) {
-            val autoCookies = runCatching { browserCookieProvider(effectiveOptions.url) }.getOrDefault(emptyMap())
-            if (autoCookies.isNotEmpty()) {
-              val mergedHeaders =
-                (effectiveOptions.headers ?: DownloadHttpHeaders()).copy(cookiesByUrl = autoCookies)
-              effectiveOptions.copy(headers = mergedHeaders)
-            } else {
-              effectiveOptions
-            }
+        val isDirectGifDownload =
+          !isBookDownload &&
+            !isDirectAudioDownload &&
+            (effectiveOptions.isDirectGifFile || MediaSniffer.isDirectGifUrl(effectiveOptions.url)) &&
+            effectiveOptions.timeRange == null
+        val baseDirectOptions =
+          if (isDirectGifDownload && !effectiveOptions.isDirectGifFile) {
+            effectiveOptions.copy(isDirectGifFile = true)
           } else {
             effectiveOptions
+          }
+        val enrichedDirectOptions =
+          if ((isBookDownload || isDirectAudioDownload || isDirectGifDownload) &&
+            baseDirectOptions.headers?.cookiesByUrl.isNullOrEmpty() &&
+            settingsStore?.isUseBrowserCookiesEnabled() != false
+          ) {
+            val autoCookies = runCatching { browserCookieProvider(baseDirectOptions.url) }.getOrDefault(emptyMap())
+            if (autoCookies.isNotEmpty()) {
+              val mergedHeaders =
+                (baseDirectOptions.headers ?: DownloadHttpHeaders()).copy(cookiesByUrl = autoCookies)
+              baseDirectOptions.copy(headers = mergedHeaders)
+            } else {
+              baseDirectOptions
+            }
+          } else {
+            baseDirectOptions
           }
         val mergedCookiesFile =
           prepareCookiesFileForTarget(
@@ -113,8 +126,8 @@ class YoutubeDlVideoRepository(
             headers = effectiveOptions.headers,
             jobCookiesFile = jobCookiesFile,
           )
-        val outputFile =
-          if (isBookDownload || isDirectAudioDownload) {
+        val rawOutputFile =
+          if (isBookDownload || isDirectAudioDownload || isDirectGifDownload) {
             try {
               if (isBookDownload) {
                 BookDocumentDownloader.download(
@@ -223,6 +236,28 @@ class YoutubeDlVideoRepository(
             }
           }
 
+        val outputFile =
+          if (effectiveOptions.quality.isGif &&
+            !isBookDownload &&
+            !isDirectAudioDownload &&
+            !isDirectGifDownload &&
+            !rawOutputFile.extension.equals("gif", ignoreCase = true)
+          ) {
+            try {
+              convertVideoToGifWithFfmpeg(
+                inputFile = rawOutputFile,
+                outputDir = jobDir,
+                control = control,
+                onProgress = { progress -> trySend(DownloadEvent.Progress(progress)) },
+              )
+            } catch (paused: DownloadPausedException) {
+              keepJobDirOnPause = true
+              throw paused
+            }
+          } else {
+            rawOutputFile
+          }
+
         val item =
           saveToPublicStorage(
             source = outputFile,
@@ -244,6 +279,7 @@ class YoutubeDlVideoRepository(
     control.pausedFlag.set(true)
     runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
     control.auxProcessIdRef.get()?.let { runCatching { YoutubeDL.getInstance().destroyProcessById(it) } }
+    runCatching { control.auxFfmpegProcessRef.get()?.destroyForcibly() }
     runCatching { control.directConnRef.get()?.disconnect() }
   }
 
@@ -254,6 +290,7 @@ class YoutubeDlVideoRepository(
       control.pausedFlag.set(false)
       runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
       control.auxProcessIdRef.get()?.let { runCatching { YoutubeDL.getInstance().destroyProcessById(it) } }
+      runCatching { control.auxFfmpegProcessRef.get()?.destroyForcibly() }
       runCatching { control.directConnRef.get()?.disconnect() }
     } else {
       val safeJobId = sanitizeJobId(processId)
@@ -366,7 +403,13 @@ class YoutubeDlVideoRepository(
               defaultMime = "application/pdf",
               defaultFolder = "Download/VideoDownloader",
             )
-          videos + audios + documents
+          val images =
+            queryMediaStoreCollection(
+              collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+              defaultMime = "image/gif",
+              defaultFolder = "Pictures/VideoDownloader",
+            )
+          videos + audios + documents + images
         } else {
           loadLegacyDirectoryItems()
         }
@@ -859,7 +902,8 @@ class YoutubeDlVideoRepository(
       lowerPath.endsWith(".m4v") ||
       lowerPath.endsWith(".webm") ||
       lowerPath.endsWith(".mov") ||
-      lowerPath.endsWith(".mkv")
+      lowerPath.endsWith(".mkv") ||
+      lowerPath.endsWith(".gif")
   }
 
   private fun executeSmartDownload(
@@ -1222,7 +1266,7 @@ class YoutubeDlVideoRepository(
           onProgress(DownloadProgress(progress, etaInSeconds, line))
         }
       }
-    return findOutputFile(jobDir)
+    return findOutputFile(jobDir, preferGif = options.quality.isGif)
       ?: throw IllegalStateException(
         response.err.ifBlank { "Downloaded file was not found" },
       )
@@ -1372,6 +1416,18 @@ class YoutubeDlVideoRepository(
           addOption("--add-metadata")
         }
         ppa?.let { addOption("--ppa", it) }
+      } else if (options.quality.isGif) {
+        val heightLimit = options.quality.maxHeight ?: 480
+        addOption(
+          "-f",
+          "bestvideo[height<=$heightLimit][ext=mp4]/best[height<=$heightLimit]/" +
+            "bestvideo[height<=720]/best[height<=720]/best",
+        )
+        addOption("--recode-video", "gif")
+        addOption(
+          "--ppa",
+          "VideoConvertor:-an -vf fps=15,scale='min($heightLimit,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse -loop 0",
+        )
       } else {
         val heightFilter = options.quality.maxHeight?.let { "[height<=$it]" } ?: ""
         addOption(
@@ -1390,13 +1446,93 @@ class YoutubeDlVideoRepository(
       }
     }
 
-  private fun findOutputFile(dir: File): File? {
+  private fun findOutputFile(dir: File, preferGif: Boolean = false): File? {
     val ignoredExts =
-      setOf("part", "ytdl", "tmp", "txt", "jpg", "jpeg", "webp", "png", "vtt", "srt", "ass", "lrc")
-    return dir
-      .listFiles()
-      ?.filter { it.isFile && it.length() > 0L && it.extension.lowercase() !in ignoredExts }
-      ?.maxByOrNull { it.length() }
+      setOf("part", "ytdl", "tmp", "txt", "jpg", "jpeg", "webp", "png", "vtt", "srt", "ass", "lrc", "log")
+    val candidates =
+      dir
+        .listFiles()
+        ?.filter { it.isFile && it.length() > 0L && it.extension.lowercase() !in ignoredExts }
+        .orEmpty()
+    if (preferGif) {
+      candidates.firstOrNull { it.extension.equals("gif", ignoreCase = true) }?.let { return it }
+    }
+    return candidates.maxByOrNull { it.length() }
+  }
+
+  private fun convertVideoToGifWithFfmpeg(
+    inputFile: File,
+    outputDir: File,
+    control: ActiveJobControl,
+    onProgress: (DownloadProgress) -> Unit,
+  ): File {
+    checkNotPausedOrCancelled(control)
+    val ffmpegBin = File(appContext.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+    if (!ffmpegBin.isFile) {
+      throw IllegalStateException("FFmpeg binary is not initialized for GIF conversion")
+    }
+    val packagesDir = File(appContext.noBackupFilesDir, "youtubedl-android/packages")
+    val ldLibraryPath =
+      packagesDir
+        .listFiles()
+        ?.mapNotNull { pkg -> File(pkg, "usr/lib").takeIf { it.isDirectory }?.absolutePath }
+        ?.joinToString(":")
+        .orEmpty()
+
+    val baseName = inputFile.nameWithoutExtension.ifBlank { "animation_${System.currentTimeMillis()}" }
+    val gifFile = File(outputDir, "$baseName.gif")
+    val logFile = File(outputDir, "ffmpeg_gif.log")
+    if (gifFile.exists()) gifFile.delete()
+
+    onProgress(DownloadProgress(-1f, -1L, "Converting video to GIF..."))
+
+    val pb =
+      ProcessBuilder(
+        ffmpegBin.absolutePath,
+        "-y",
+        "-i",
+        inputFile.absolutePath,
+        "-an",
+        "-vf",
+        "fps=15,scale='min(480,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
+        "-loop",
+        "0",
+        gifFile.absolutePath,
+      ).apply {
+        redirectErrorStream(true)
+        redirectOutput(logFile)
+        if (ldLibraryPath.isNotBlank()) {
+          val existingLd = environment()["LD_LIBRARY_PATH"]
+          environment()["LD_LIBRARY_PATH"] =
+            if (existingLd.isNullOrBlank()) ldLibraryPath else "$ldLibraryPath:$existingLd"
+        }
+      }
+
+    val process = pb.start()
+    control.auxFfmpegProcessRef.set(process)
+    try {
+      while (!process.waitFor(150L, TimeUnit.MILLISECONDS)) {
+        if (control.cancelledFlag.get() || control.pausedFlag.get()) {
+          process.destroyForcibly()
+          checkNotPausedOrCancelled(control)
+        }
+      }
+      checkNotPausedOrCancelled(control)
+      val exitCode = process.exitValue()
+      if (exitCode != 0 || !gifFile.isFile || gifFile.length() <= 0L) {
+        val logTail =
+          runCatching { logFile.takeIf { it.isFile }?.readText()?.takeLast(300) }.getOrNull()
+        throw IllegalStateException(
+          "GIF conversion failed (exit $exitCode)${if (!logTail.isNullOrBlank()) ": $logTail" else ""}",
+        )
+      }
+      runCatching { inputFile.delete() }
+      return gifFile
+    } finally {
+      control.auxFfmpegProcessRef.compareAndSet(process, null)
+      runCatching { process.destroyForcibly() }
+      runCatching { logFile.delete() }
+    }
   }
 
   private fun resolveSpotifyDownloadOptions(options: DownloadRequestOptions): DownloadRequestOptions {
@@ -1513,6 +1649,8 @@ class YoutubeDlVideoRepository(
           "Music/VideoDownloader",
         File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "VideoDownloader") to
           "Download/VideoDownloader",
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "VideoDownloader") to
+          "Pictures/VideoDownloader",
       )
     dirs.forEach { (dir, label) ->
       dir.listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { file ->
@@ -1600,6 +1738,7 @@ class YoutubeDlVideoRepository(
       "cbz" -> "application/vnd.comicbook+zip"
       "fb2" -> "application/x-fictionbook+xml"
       "txt" -> "text/plain"
+      "gif" -> "image/gif"
       "webm" -> "video/webm"
       "mkv" -> "video/x-matroska"
       "mov" -> "video/quicktime"
@@ -1629,15 +1768,18 @@ class YoutubeDlVideoRepository(
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       val isDocument = isDocumentExtension(source.extension)
+      val isGif = source.extension.equals("gif", ignoreCase = true)
       val collection =
         when {
           isDocument -> MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+          isGif -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
           quality.isAudioOnly -> MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
           else -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         }
       val relativePath =
         when {
           isDocument -> "${Environment.DIRECTORY_DOWNLOADS}/VideoDownloader"
+          isGif -> "${Environment.DIRECTORY_PICTURES}/VideoDownloader"
           quality.isAudioOnly -> "${Environment.DIRECTORY_MUSIC}/VideoDownloader"
           else -> "${Environment.DIRECTORY_MOVIES}/VideoDownloader"
         }
@@ -1675,11 +1817,13 @@ class YoutubeDlVideoRepository(
     }
 
     val isDocument = isDocumentExtension(source.extension)
+    val isGif = source.extension.equals("gif", ignoreCase = true)
     @Suppress("DEPRECATION")
     val baseDir =
       Environment.getExternalStoragePublicDirectory(
         when {
           isDocument -> Environment.DIRECTORY_DOWNLOADS
+          isGif -> Environment.DIRECTORY_PICTURES
           quality.isAudioOnly -> Environment.DIRECTORY_MUSIC
           else -> Environment.DIRECTORY_MOVIES
         },
@@ -1687,7 +1831,7 @@ class YoutubeDlVideoRepository(
     val targetDir = File(baseDir, "VideoDownloader").apply { mkdirs() }
     val destFile = File(targetDir, displayName)
     source.copyTo(destFile, overwrite = true)
-    if (!isDocument && quality.isAudioOnly && !syncedLrc.isNullOrBlank()) {
+    if (!isDocument && !isGif && quality.isAudioOnly && !syncedLrc.isNullOrBlank()) {
       runCatching {
         File(targetDir, "${destFile.nameWithoutExtension}.lrc").writeText(syncedLrc, Charsets.UTF_8)
       }
@@ -1696,6 +1840,7 @@ class YoutubeDlVideoRepository(
     val folderName =
       when {
         isDocument -> "Download/VideoDownloader"
+        isGif -> "Pictures/VideoDownloader"
         quality.isAudioOnly -> "Music/VideoDownloader"
         else -> "Movies/VideoDownloader"
       }

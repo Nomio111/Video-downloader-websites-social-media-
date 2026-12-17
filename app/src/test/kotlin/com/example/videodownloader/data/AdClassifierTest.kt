@@ -143,4 +143,30 @@ class AdClassifierTest {
     assertTrue(result.suspectedAds.isEmpty())
     assertTrue(shortIntroAudio in result.mainMedia)
   }
+
+  @Test
+  fun normalGifsStayInMainMediaWhileAdMarkedGifsAreFlagged() {
+    val normalGif =
+      DetectedMedia(
+        url = "https://media.giphy.com/media/123/giphy.gif",
+        type = DetectedMediaType.GIF,
+        fileName = "giphy.gif",
+        host = "media.giphy.com",
+        fileSizeBytes = 350_000L,
+        isDomAutoLoopMuted = true,
+      )
+    val adBannerGif =
+      DetectedMedia(
+        url = "https://cdn.example.com/ads/promo.gif",
+        type = DetectedMediaType.GIF,
+        fileName = "promo.gif",
+        host = "cdn.example.com",
+        fileSizeBytes = 250_000L,
+      )
+
+    val result = AdClassifier.classify(listOf(normalGif, adBannerGif))
+    assertEquals(listOf(normalGif), result.mainMedia)
+    assertEquals(1, result.suspectedAds.size)
+    assertEquals(adBannerGif, result.suspectedAds.single().media)
+  }
 }

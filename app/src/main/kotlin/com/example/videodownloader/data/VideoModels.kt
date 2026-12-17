@@ -8,6 +8,7 @@ enum class VideoQuality(
   val label: String,
   val maxHeight: Int? = null,
   val isAudioOnly: Boolean = false,
+  val isGif: Boolean = false,
 ) {
   BEST("Best MP4"),
   P1080("1080p", maxHeight = 1080),
@@ -15,6 +16,7 @@ enum class VideoQuality(
   P480("480p", maxHeight = 480),
   P360("360p", maxHeight = 360),
   AUDIO("Audio only", isAudioOnly = true),
+  GIF("GIF", maxHeight = 480, isGif = true),
 }
 
 enum class AudioFormat(val label: String, val ytDlpValue: String) {
@@ -79,8 +81,9 @@ enum class BookSource(val label: String) {
 }
 
 enum class BrowserCaptureFilter(val label: String, val description: String) {
-  ALL("All", "Videos, audio & books"),
+  ALL("All", "Videos, GIFs, audio & books"),
   VIDEO("Video", "HLS, DASH & video files"),
+  GIFS("GIFs", "Animated GIF files"),
   AUDIO("Audio", "MP3, M4B, OGG, FLAC..."),
   BOOKS("Books", "PDF, EPUB, FB2, CBZ"),
 }
@@ -280,6 +283,7 @@ data class DownloadRequestOptions(
   val preferredBookFormat: BookFormat = BookFormat.PDF,
   val documentExtension: String? = null,
   val isDirectAudioFile: Boolean = false,
+  val isDirectGifFile: Boolean = false,
   val origin: DownloadOrigin = DownloadOrigin.DOWNLOADER,
 )
 

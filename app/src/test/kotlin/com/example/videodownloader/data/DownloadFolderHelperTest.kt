@@ -45,6 +45,8 @@ class DownloadFolderHelperTest {
     assertTrue(DownloadFolderHelper.isVisibleMediaDocument("novel.epub", "application/epub+zip", 102400L))
     assertTrue(DownloadFolderHelper.isVisibleMediaDocument("manga_ch1.pdf", "application/pdf", 204800L))
     assertTrue(DownloadFolderHelper.isVisibleMediaDocument("manga_ch1.cbz", null, 307200L))
+    assertTrue(DownloadFolderHelper.isVisibleMediaDocument("funny_cat.gif", "image/gif", 150_000L))
+    assertTrue(DownloadFolderHelper.isVisibleMediaDocument("reaction.gif", null, 50_000L))
 
     assertFalse(DownloadFolderHelper.isVisibleMediaDocument("Subfolder", "vnd.android.document/directory", 4096L))
     assertFalse(DownloadFolderHelper.isVisibleMediaDocument("clip.mp4.part", "video/mp4", 2048L))

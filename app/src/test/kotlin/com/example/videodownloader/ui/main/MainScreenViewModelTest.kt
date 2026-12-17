@@ -1443,6 +1443,25 @@ class MainScreenViewModelTest {
     assertNull(failedMusicState.queueSummaryFor(DownloadOrigin.MOVIES).errorMessage)
     assertNull(failedMusicState.queueSummaryFor(DownloadOrigin.BOOKS).errorMessage)
   }
+
+  @Test
+  fun directGifUrlProducesInstantPreviewWithoutRunningYtDlpPreview() = runTest {
+    val (vm, scope) = createHarness()
+    val collectJob = launch { vm.uiState.collect {} }
+
+    vm.onUrlChanged("https://media.giphy.com/media/abc/funny_cat.gif")
+    advanceUntilIdle()
+
+    val preview = vm.uiState.value.videoPreview
+    assertNotNull(preview)
+    assertEquals("funny cat", preview!!.title)
+    assertEquals("media.giphy.com", preview.uploader)
+    assertEquals("https://media.giphy.com/media/abc/funny_cat.gif", preview.thumbnailUrl)
+    assertFalse(vm.uiState.value.previewError)
+
+    collectJob.cancel()
+    scope.cancel()
+  }
 }
 
 private class FakeNetworkConnectivityMonitor(

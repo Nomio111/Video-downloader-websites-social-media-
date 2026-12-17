@@ -436,11 +436,12 @@ fun BrowserScreen(
                     "Skipped ${outcome.type.badge} (capture filter: ${outcome.activeFilter.label})",
                   )
                 DownloadTriggerOutcome.Unsupported ->
-                  onShowMessage("Unsupported download link (supported: video, audio/MP3/M4B, EPUB, PDF, FB2, CBZ)")
+                  onShowMessage("Unsupported download link (supported: video, GIF, audio/MP3/M4B, EPUB, PDF, FB2, CBZ)")
                 is DownloadTriggerOutcome.Captured -> {
                   val captured = outcome.media
                   if (captured.type == DetectedMediaType.DOCUMENT ||
-                    captured.type == DetectedMediaType.AUDIO
+                    captured.type == DetectedMediaType.AUDIO ||
+                    captured.type == DetectedMediaType.GIF
                   ) {
                     val options =
                       buildDetectedDownloadOptions(
@@ -460,10 +461,10 @@ fun BrowserScreen(
                       )
                     onEnqueueDownload(options)
                     val prefixLabel =
-                      if (captured.type == DetectedMediaType.AUDIO) {
-                        "Downloading audio"
-                      } else {
-                        "Downloading document"
+                      when (captured.type) {
+                        DetectedMediaType.AUDIO -> "Downloading audio"
+                        DetectedMediaType.GIF -> "Downloading GIF"
+                        else -> "Downloading document"
                       }
                     onShowMessage("$prefixLabel: ${captured.title ?: captured.fileName}")
                   } else {
@@ -481,9 +482,12 @@ fun BrowserScreen(
       val count = state.detectedMedia.size
       val hasDocuments = state.detectedMedia.any { it.type == DetectedMediaType.DOCUMENT }
       val hasAudio = state.detectedMedia.any { it.type == DetectedMediaType.AUDIO }
+      val hasGifs = state.detectedMedia.any { it.type == DetectedMediaType.GIF }
       val hasVideos =
         state.detectedMedia.any {
-          it.type != DetectedMediaType.DOCUMENT && it.type != DetectedMediaType.AUDIO
+          it.type != DetectedMediaType.DOCUMENT &&
+            it.type != DetectedMediaType.AUDIO &&
+            it.type != DetectedMediaType.GIF
         }
       val adsCount = state.suspectedAds.size
       val embedsCount = state.detectedEmbeds.size
@@ -605,15 +609,17 @@ fun BrowserScreen(
           text = {
             Text(
               when {
-                count > 0 && hasDocuments && !hasVideos && !hasAudio -> "Books ($count)"
-                count > 0 && hasAudio && !hasVideos && !hasDocuments -> "Audio ($count)"
-                count > 0 && (hasDocuments || hasAudio) -> "Media ($count)"
+                count > 0 && hasDocuments && !hasVideos && !hasAudio && !hasGifs -> "Books ($count)"
+                count > 0 && hasAudio && !hasVideos && !hasDocuments && !hasGifs -> "Audio ($count)"
+                count > 0 && hasGifs && !hasVideos && !hasDocuments && !hasAudio -> "GIFs ($count)"
+                count > 0 && (hasDocuments || hasAudio || hasGifs) -> "Media ($count)"
                 count > 0 -> "Videos ($count)"
                 embedsCount > 0 -> "Players ($embedsCount)"
                 adsCount > 0 -> "Short / Ads ($adsCount)"
                 state.isProbingMedia -> "Checking..."
                 state.captureFilter == BrowserCaptureFilter.AUDIO -> "Audio"
                 state.captureFilter == BrowserCaptureFilter.BOOKS -> "Books"
+                state.captureFilter == BrowserCaptureFilter.GIFS -> "GIFs"
                 state.captureFilter == BrowserCaptureFilter.VIDEO -> "Video"
                 else -> "Download"
               },
@@ -670,6 +676,28 @@ fun BrowserScreen(
               fallbackTitle = state.pageTitle,
               fallbackUserAgent = webViewHolder.effectiveUserAgent(state.isDesktopMode),
               quality = VideoQuality.AUDIO,
+              audioFormat = selectedAudioFormat,
+              audioBitrate = selectedAudioBitrate,
+              includeSubtitles = false,
+              timeRange = null,
+              removeSponsors = false,
+              embedAudioMetadata = false,
+              embedLyrics = false,
+            )
+          }
+        if (list.isNotEmpty()) {
+          onEnqueueDownloadAll(list)
+        }
+        showDetectedSheet = false
+      },
+      onDownloadAllGifs = { gifItems ->
+        val list =
+          gifItems.map { media ->
+            buildDetectedDownloadOptions(
+              media = media,
+              fallbackTitle = state.pageTitle,
+              fallbackUserAgent = webViewHolder.effectiveUserAgent(state.isDesktopMode),
+              quality = VideoQuality.GIF,
               audioFormat = selectedAudioFormat,
               audioBitrate = selectedAudioBitrate,
               includeSubtitles = false,
@@ -1543,6 +1571,7 @@ private fun DetectedVideosSheet(
   onOpenEmbedFrame: (String) -> Unit,
   onDownloadDetected: (DetectedMedia, DownloadTimeRange?) -> Unit,
   onDownloadAllAudio: (List<DetectedMedia>) -> Unit,
+  onDownloadAllGifs: (List<DetectedMedia>) -> Unit,
   onDownloadPageWithYtDlp: (String, DownloadTimeRange?) -> Unit,
   onCopyUrl: (String) -> Unit,
   onDismiss: () -> Unit,
@@ -1584,17 +1613,22 @@ private fun DetectedVideosSheet(
       ) {
         val hasDocs = detectedMedia.any { it.type == DetectedMediaType.DOCUMENT }
         val hasAudio = detectedMedia.any { it.type == DetectedMediaType.AUDIO }
+        val hasGifs = detectedMedia.any { it.type == DetectedMediaType.GIF }
         val hasVideos =
           detectedMedia.any {
-            it.type != DetectedMediaType.DOCUMENT && it.type != DetectedMediaType.AUDIO
+            it.type != DetectedMediaType.DOCUMENT &&
+              it.type != DetectedMediaType.AUDIO &&
+              it.type != DetectedMediaType.GIF
           }
         val sheetTitle =
           when {
-            detectedMedia.isNotEmpty() && hasDocs && !hasVideos && !hasAudio ->
+            detectedMedia.isNotEmpty() && hasDocs && !hasVideos && !hasAudio && !hasGifs ->
               "Books & docs (${detectedMedia.size})"
-            detectedMedia.isNotEmpty() && hasAudio && !hasVideos && !hasDocs ->
+            detectedMedia.isNotEmpty() && hasAudio && !hasVideos && !hasDocs && !hasGifs ->
               "Audiobooks & audio (${detectedMedia.size})"
-            detectedMedia.isNotEmpty() && (hasDocs || hasAudio) ->
+            detectedMedia.isNotEmpty() && hasGifs && !hasVideos && !hasDocs && !hasAudio ->
+              "GIFs on this page (${detectedMedia.size})"
+            detectedMedia.isNotEmpty() && (hasDocs || hasAudio || hasGifs) ->
               "Media & books (${detectedMedia.size})"
             else -> "Videos on this page (${detectedMedia.size})"
           }
@@ -1711,7 +1745,10 @@ private fun DetectedVideosSheet(
               MaterialTheme.colorScheme.onSurfaceVariant
             },
         )
-      } else if (!selectedQuality.isAudioOnly && QualityAdvisor.hasSingleStreamWarning(detectedMedia, selectedQuality)) {
+      } else if (!selectedQuality.isAudioOnly &&
+        !selectedQuality.isGif &&
+        QualityAdvisor.hasSingleStreamWarning(detectedMedia, selectedQuality)
+      ) {
         Text(
           text =
             "Some videos below are single-resolution streams: switch quality in the web player or try yt-dlp below.",
@@ -1733,6 +1770,19 @@ private fun DetectedVideosSheet(
           Text("Download all audio chapters (${audioItems.size})")
         }
       }
+      val gifItems = remember(detectedMedia) {
+        detectedMedia.filter { it.type == DetectedMediaType.GIF }
+      }
+      if (gifItems.size >= 2) {
+        FilledTonalButton(
+          onClick = { onDownloadAllGifs(gifItems) },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Download all GIFs (${gifItems.size})")
+        }
+      }
 
       HorizontalDivider()
 
@@ -1752,6 +1802,9 @@ private fun DetectedVideosSheet(
                   BrowserCaptureFilter.VIDEO ->
                     "No playable video streams detected yet (capture filter: Video).\n" +
                       "Tap Play in the player, switch the capture filter above, or extract via yt-dlp below."
+                  BrowserCaptureFilter.GIFS ->
+                    "No GIF files detected yet (capture filter: GIFs).\n" +
+                      "Tap Rescan, switch the capture filter above to All or Video (some sites serve looping MP4s, which you can save with GIF quality), or extract via yt-dlp below."
                   BrowserCaptureFilter.AUDIO ->
                     "No audio files or chapters (MP3, M4B, OGG, FLAC...) detected yet (capture filter: Audio).\n" +
                       "Tap Play on the audiobook/audio player, tap Rescan, or switch the capture filter above."
@@ -1759,8 +1812,8 @@ private fun DetectedVideosSheet(
                     "No books or documents (PDF, EPUB, FB2, CBZ) detected yet (capture filter: Books).\n" +
                       "Open a book page, tap Rescan, or switch the capture filter above."
                   BrowserCaptureFilter.ALL ->
-                    "No playable streams, audio, or documents detected yet (tiny files and subtitle playlists are filtered out).\n" +
-                      "Tap Play on the video/audiobook (or Rescan to capture MP3/M4B/EPUB/PDF/FB2/CBZ links) — or extract the page directly with yt-dlp below."
+                    "No playable streams, GIFs, audio, or documents detected yet (tiny files and subtitle playlists are filtered out).\n" +
+                      "Tap Play on the video/audiobook (or Rescan to capture GIF/MP3/M4B/EPUB/PDF/FB2/CBZ links) — or extract the page directly with yt-dlp below."
                 }
               Text(
                 text = emptyHint,
@@ -1980,6 +2033,7 @@ private fun DetectedMediaCard(
       ) {
         val isDocument = media.type == DetectedMediaType.DOCUMENT
         val isAudio = media.type == DetectedMediaType.AUDIO
+        val isGif = media.type == DetectedMediaType.GIF
         val badgeText =
           if (isDocument || isAudio) {
             media.extensionHint?.uppercase()?.takeIf { it.isNotBlank() } ?: media.type.badge
@@ -1988,7 +2042,7 @@ private fun DetectedMediaCard(
           }
         Surface(
           color =
-            if (isDocument || isAudio) {
+            if (isDocument || isAudio || isGif) {
               MaterialTheme.colorScheme.secondaryContainer
             } else {
               MaterialTheme.colorScheme.primaryContainer
@@ -2000,7 +2054,7 @@ private fun DetectedMediaCard(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color =
-              if (isDocument || isAudio) {
+              if (isDocument || isAudio || isGif) {
                 MaterialTheme.colorScheme.onSecondaryContainer
               } else {
                 MaterialTheme.colorScheme.onPrimaryContainer
@@ -2115,9 +2169,10 @@ private fun buildDetectedDownloadOptions(
 ): DownloadRequestOptions {
   val isDocument = media.type == DetectedMediaType.DOCUMENT
   val isAudio = media.type == DetectedMediaType.AUDIO
+  val isGif = media.type == DetectedMediaType.GIF
   val cookiesMap = collectBrowserCookies(media.url, media.pageUrl)
   val resolvedTitle =
-    if (isDocument || isAudio) {
+    if (isDocument || isAudio || isGif) {
       media.title?.takeIf { it.isNotBlank() }
         ?: media.fileName.substringBeforeLast('.').takeIf { it.isNotBlank() }
         ?: fallbackTitle
@@ -2131,10 +2186,11 @@ private fun buildDetectedDownloadOptions(
       when {
         isDocument -> VideoQuality.BEST
         isAudio -> VideoQuality.AUDIO
+        isGif -> VideoQuality.GIF
         else -> quality
       },
     audioFormat = audioFormat,
-    includeSubtitles = includeSubtitles,
+    includeSubtitles = if (isDocument || isAudio || isGif) false else includeSubtitles,
     customTitle = resolvedTitle,
     pageUrl = media.pageUrl,
     headers =
@@ -2144,14 +2200,15 @@ private fun buildDetectedDownloadOptions(
         userAgent = media.userAgent ?: fallbackUserAgent.takeIf { it.isNotBlank() },
         cookiesByUrl = cookiesMap,
       ),
-    allowDirectFallback = isDocument || isAudio || media.isDirectVideoFile,
-    timeRange = if (isDocument || isAudio) null else timeRange,
-    removeSponsors = removeSponsors,
-    embedAudioMetadata = if (isAudio) false else embedAudioMetadata,
+    allowDirectFallback = isDocument || isAudio || isGif || media.isDirectVideoFile,
+    timeRange = if (isDocument || isAudio || isGif) null else timeRange,
+    removeSponsors = if (isDocument || isAudio || isGif) false else removeSponsors,
+    embedAudioMetadata = if (isAudio || isGif || isDocument) false else embedAudioMetadata,
     audioBitrate = audioBitrate,
-    embedLyrics = if (isAudio) false else embedLyrics,
+    embedLyrics = if (isAudio || isGif || isDocument) false else embedLyrics,
     documentExtension = if (isDocument) media.extensionHint else null,
     isDirectAudioFile = isAudio,
+    isDirectGifFile = isGif,
     origin = DownloadOrigin.BROWSER,
   )
 }

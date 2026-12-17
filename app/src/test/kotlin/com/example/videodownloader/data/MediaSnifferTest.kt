@@ -1,8 +1,10 @@
 package com.example.videodownloader.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaSnifferTest {
@@ -400,5 +402,88 @@ class MediaSnifferTest {
       )
     assertNotNull(oggVideo)
     assertEquals(DetectedMediaType.VIDEO, oggVideo!!.type)
+  }
+
+  @Test
+  fun detectsAnimatedGifsAcrossNetworkDomAndDownloadListenerWhileIgnoringTrackers() {
+    val netGif =
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://media.giphy.com/media/abc/giphy.gif?cid=123",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = "https://giphy.com/gifs/cat",
+        pageTitle = "Funny Cat GIF",
+      )
+    assertNotNull(netGif)
+    assertEquals(DetectedMediaType.GIF, netGif!!.type)
+    assertEquals("gif", netGif.extensionHint)
+    assertTrue(netGif.type.matchesCaptureFilter(BrowserCaptureFilter.GIFS))
+    assertTrue(netGif.type.matchesCaptureFilter(BrowserCaptureFilter.ALL))
+    assertFalse(netGif.type.matchesCaptureFilter(BrowserCaptureFilter.VIDEO))
+
+    val domGif =
+      MediaSniffer.fromDomCandidate(
+        url = "https://cdn.example.com/reaction.gif",
+        mimeType = "image/gif",
+        pageUrl = "https://example.com/post",
+        pageTitle = "Post",
+        width = 480,
+        height = 360,
+        linkTitle = "Happy Dance",
+      )
+    assertNotNull(domGif)
+    assertEquals(DetectedMediaType.GIF, domGif!!.type)
+    assertEquals("Happy Dance", domGif.title)
+    assertEquals("480×360", domGif.qualityLabel)
+
+    val triggeredGif =
+      MediaSniffer.fromDownloadTrigger(
+        url = "https://cdn.example.com/download?id=42",
+        mimeType = "image/gif",
+        contentDisposition = "attachment; filename=\"Wave_Hello.gif\"",
+        contentLengthBytes = 250_000L,
+        pageUrl = "https://example.com/gifs",
+        pageTitle = "GIFs",
+        userAgent = null,
+      )
+    assertNotNull(triggeredGif)
+    assertEquals(DetectedMediaType.GIF, triggeredGif!!.type)
+    assertEquals("Wave_Hello.gif", triggeredGif.fileName)
+    assertEquals("gif", triggeredGif.extensionHint)
+
+    // Tracking/UI GIFs and static non-GIF images must stay ignored.
+    assertNull(
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/spacer.gif",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      ),
+    )
+    assertNull(
+      MediaSniffer.fromDomCandidate(
+        url = "https://cdn.example.com/icon.gif",
+        mimeType = "image/gif",
+        pageUrl = null,
+        pageTitle = null,
+        width = 32,
+        height = 32,
+      ),
+    )
+    assertNull(
+      MediaSniffer.fromDomCandidate(
+        url = "https://cdn.example.com/photo.png",
+        mimeType = "image/png",
+        pageUrl = null,
+        pageTitle = null,
+        width = 800,
+        height = 600,
+      ),
+    )
+
+    assertTrue(MediaSniffer.isDirectGifUrl("https://i.imgur.com/cat.gif?v=1"))
+    assertTrue(MediaSniffer.isDirectGifUrl("https://cdn.example.com/media?id=1&format=gif"))
+    assertFalse(MediaSniffer.isDirectGifUrl("https://i.imgur.com/cat.gifv"))
   }
 }

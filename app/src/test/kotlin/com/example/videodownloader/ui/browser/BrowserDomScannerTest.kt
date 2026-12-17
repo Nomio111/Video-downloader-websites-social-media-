@@ -35,11 +35,14 @@ class BrowserDomScannerTest {
     assertTrue(script.contains("walkRoot(childDoc"))
     assertTrue(script.contains("inferDocumentMime"))
     assertTrue(script.contains("inferAudioMime"))
+    assertTrue(script.contains("inferGifMime"))
     assertTrue(script.contains("querySelectorAll('audio')"))
+    assertTrue(script.contains("querySelectorAll('img')"))
     assertTrue(script.contains("epub"))
     assertTrue(script.contains("fb2"))
     assertTrue(script.contains("cbz"))
     assertTrue(script.indexOf("iframe, frame") < script.indexOf("querySelectorAll('audio')"))
+    assertTrue(script.indexOf("iframe, frame") < script.indexOf("querySelectorAll('img')"))
     assertTrue(script.indexOf("iframe, frame") < script.indexOf("a[href]"))
   }
 
@@ -66,5 +69,28 @@ class BrowserDomScannerTest {
     assertEquals("epub", detected[0].extensionHint)
     assertEquals("Глава 1", detected[1].title)
     assertEquals("mp3", detected[1].extensionHint)
+  }
+
+  @Test
+  fun convertsScannedGifImgCandidateToGifDetectedMedia() {
+    val pageUrl = "https://giphy.com/gifs/cat-dance"
+    val rawJsResult =
+      """"[{\"kind\":\"media\",\"url\":\"https://media.giphy.com/media/cat/giphy.gif\",\"mime\":\"image/gif\",\"width\":480,\"height\":360,\"duration\":0,\"autoLoopMuted\":1,\"adHint\":0,\"title\":\"Dancing Cat\"}]""""
+
+    val output = BrowserDomScanner.parseScanOutput(rawJsResult, pageUrl)
+    assertEquals(1, output.media.size)
+
+    val detected =
+      BrowserDomScanner.toDetectedMedia(
+        candidates = output.media,
+        pageUrl = pageUrl,
+        pageTitle = "Giphy Page",
+        userAgent = "TestUA",
+      )
+    assertEquals(1, detected.size)
+    assertEquals(com.example.videodownloader.data.DetectedMediaType.GIF, detected[0].type)
+    assertEquals("Dancing Cat", detected[0].title)
+    assertEquals("480×360", detected[0].qualityLabel)
+    assertEquals("gif", detected[0].extensionHint)
   }
 }

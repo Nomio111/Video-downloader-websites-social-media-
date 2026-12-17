@@ -14,6 +14,7 @@ import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.EngineUpdateStatus
+import com.example.videodownloader.data.MediaSniffer
 import com.example.videodownloader.data.PausedDownloadTask
 import com.example.videodownloader.data.PlaylistInfo
 import com.example.videodownloader.data.QueuedDownloadTask
@@ -28,6 +29,7 @@ import com.example.videodownloader.data.formatDownloadError
 import com.example.videodownloader.service.DownloadQueueManager
 import com.example.videodownloader.service.DownloadQueueState
 import java.io.File
+import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -443,6 +445,28 @@ class MainScreenViewModel(
     if (normalized == null || UrlParser.isPurePlaylistUrl(normalized)) {
       localState.update {
         it.copy(isLoadingPreview = false, videoPreview = null, previewError = false)
+      }
+      return
+    }
+
+    if (MediaSniffer.isDirectGifUrl(normalized)) {
+      val gifTitle =
+        MediaSniffer.deriveDisplayNameFromUrl(normalized)
+          ?.substringBeforeLast('.')
+          ?.replace('_', ' ')
+          ?.takeIf { it.isNotBlank() }
+          ?: "GIF animation"
+      val gifHost = runCatching { URI(normalized).host?.removePrefix("www.") }.getOrNull()
+      val gifPreview =
+        VideoPreviewInfo(
+          sourceUrl = normalized,
+          title = gifTitle,
+          uploader = gifHost,
+          thumbnailUrl = normalized,
+        )
+      previewCache[normalized] = gifPreview
+      localState.update {
+        it.copy(isLoadingPreview = false, videoPreview = gifPreview, previewError = false)
       }
       return
     }

@@ -74,6 +74,12 @@ class DirectMediaDownloaderTest {
       ex.sendResponseHeaders(200, audioBytes.size.toLong())
       ex.responseBody.use { it.write(audioBytes) }
     }
+    server.createContext("/anim") { ex ->
+      val gifBytes = "GIF89a".toByteArray(Charsets.US_ASCII) + ByteArray(512) { 0x20 }
+      ex.responseHeaders.add("Content-Type", "image/gif")
+      ex.sendResponseHeaders(200, gifBytes.size.toLong())
+      ex.responseBody.use { it.write(gifBytes) }
+    }
     server.start()
   }
 
@@ -152,5 +158,29 @@ class DirectMediaDownloaderTest {
       )
     assertEquals("Dune_-_01_Chapter.m4b", result.name)
     assertEquals(1024L, result.length())
+  }
+
+  @Test
+  fun downloadsDirectGifPreservingGifExtension() {
+    val url = "http://127.0.0.1:${server.address.port}/anim"
+    val options =
+      DownloadRequestOptions(
+        url = url,
+        quality = VideoQuality.GIF,
+        customTitle = "Funny Cat",
+        allowDirectFallback = true,
+        isDirectGifFile = true,
+      )
+    val result =
+      DirectMediaDownloader.download(
+        options = options,
+        outputDir = tempDir,
+        isPaused = { false },
+        isCancelled = { false },
+        activeConnectionRef = AtomicReference(null),
+        onProgress = {},
+      )
+    assertEquals("Funny_Cat.gif", result.name)
+    assertTrue(result.length() > 6L)
   }
 }

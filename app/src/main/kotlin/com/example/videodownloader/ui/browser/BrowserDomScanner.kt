@@ -106,6 +106,28 @@ object BrowserDomScanner {
         if (t.indexOf('audio/') === 0) return t;
         return '';
       }
+      function inferGifMime(url, attrType) {
+        var lower = String(url || '').toLowerCase();
+        var pathOnly = lower.split('?')[0].split('#')[0];
+        if (/\.gif$/.test(pathOnly) || /(?:^|[&?])(?:format|type|ext)=gif(?:&|$)/.test(lower) || /mime=image(?:%2f|\/)gif/.test(lower)) {
+          return 'image/gif';
+        }
+        var t = String(attrType || '').toLowerCase();
+        if (t.indexOf('image/gif') === 0) return 'image/gif';
+        return '';
+      }
+      function pickGifFromSrcset(rawSrcset, attrType) {
+        if (!rawSrcset || typeof rawSrcset !== 'string') return '';
+        var parts = rawSrcset.split(',');
+        var chosen = '';
+        for (var i = 0; i < parts.length; i++) {
+          var token = parts[i].trim().split(/\s+/)[0];
+          if (token && inferGifMime(token, attrType || '')) {
+            chosen = token;
+          }
+        }
+        return chosen;
+      }
       function addEmbed(url, w, h, baseUri) {
         var resolved = resolveHttpUrl(url, baseUri);
         if (!resolved || seenFrames[resolved]) return;
@@ -167,6 +189,13 @@ object BrowserDomScanner {
           for (var m = 0; m < metas.length && results.length < 60; m++) {
             addMedia(metas[m].getAttribute('content'), '', 0, 0, 0, false, false, baseUri, '');
           }
+          var gifMetas = root.querySelectorAll('meta[property="og:image"], meta[property="og:image:url"], meta[property="og:image:secure_url"], meta[name="twitter:image"]');
+          for (var gm = 0; gm < gifMetas.length && results.length < 60; gm++) {
+            var gmUrl = gifMetas[gm].getAttribute('content');
+            if (inferGifMime(gmUrl, '')) {
+              addMedia(gmUrl, 'image/gif', 0, 0, 0, true, false, baseUri, '');
+            }
+          }
 
           var allEls = root.querySelectorAll('*');
           var elLimit = Math.min(allEls.length, 3500);
@@ -217,12 +246,52 @@ object BrowserDomScanner {
             }
           }
 
+          var imgs = root.querySelectorAll('img');
+          var imgLimit = Math.min(imgs.length, 300);
+          for (var ii = 0; ii < imgLimit && results.length < 60; ii++) {
+            var img = imgs[ii];
+            var iw = img.naturalWidth || img.width || 0;
+            var ih = img.naturalHeight || img.height || 0;
+            if (img.complete && ((iw > 0 && iw <= 64) || (ih > 0 && ih <= 64))) continue;
+            var iTitle = (img.getAttribute('alt') || img.getAttribute('title') || img.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+            var iAd = hasAdMarker(img);
+            var imgCandidates = [
+              img.currentSrc,
+              img.src,
+              img.getAttribute('data-gif'),
+              img.getAttribute('data-src'),
+              img.getAttribute('data-original'),
+              img.getAttribute('data-lazy-src'),
+              pickGifFromSrcset(img.getAttribute('srcset'))
+            ];
+            if (img.parentElement && img.parentElement.tagName && img.parentElement.tagName.toLowerCase() === 'picture') {
+              var picSources = img.parentElement.querySelectorAll('source');
+              for (var ps = 0; ps < picSources.length && results.length < 60; ps++) {
+                var psEl = picSources[ps];
+                var psType = psEl.getAttribute('type') || '';
+                var psSrc = psEl.getAttribute('src') || pickGifFromSrcset(psEl.getAttribute('srcset'), psType);
+                if (psSrc && inferGifMime(psSrc, psType)) {
+                  addMedia(psSrc, 'image/gif', iw, ih, 0, true, iAd, baseUri, iTitle);
+                }
+              }
+            }
+            for (var ic = 0; ic < imgCandidates.length && results.length < 60; ic++) {
+              var cand = imgCandidates[ic];
+              if (cand && inferGifMime(cand, '')) {
+                addMedia(cand, 'image/gif', iw, ih, 0, true, iAd, baseUri, iTitle);
+              }
+            }
+          }
+
           var links = root.querySelectorAll('a[href]');
           var linkLimit = Math.min(links.length, 300);
           for (var li = 0; li < linkLimit && results.length < 60; li++) {
             var aEl = links[li];
             var href = aEl.href || aEl.getAttribute('href') || '';
-            var docOrAudioMime = inferDocumentMime(href, aEl.getAttribute('type')) || inferAudioMime(href, aEl.getAttribute('type'));
+            var docOrAudioMime =
+              inferDocumentMime(href, aEl.getAttribute('type')) ||
+              inferAudioMime(href, aEl.getAttribute('type')) ||
+              inferGifMime(href, aEl.getAttribute('type'));
             if (docOrAudioMime) {
               var labelText = (aEl.textContent || aEl.getAttribute('title') || aEl.getAttribute('download') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
               addMedia(href, docOrAudioMime, 0, 0, 0, false, hasAdMarker(aEl), baseUri, labelText);

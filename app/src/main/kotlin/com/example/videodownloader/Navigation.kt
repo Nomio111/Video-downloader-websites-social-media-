@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -116,7 +117,7 @@ private fun VideoDownloaderShell(
   sharedText: String?,
   onSharedTextConsumed: () -> Unit,
 ) {
-  val context = LocalContext.current
+  val context by rememberUpdatedState(LocalContext.current)
   val app = context.applicationContext as VideoDownloaderApp
   val mainViewModel: MainScreenViewModel = viewModel {
     MainScreenViewModel(
@@ -187,8 +188,8 @@ private fun VideoDownloaderShell(
     mainViewModel.completedEvents.collect { item ->
       val result =
         snackbarHostState.showSnackbar(
-          message = "Download complete: ${item.fileName}",
-          actionLabel = "Open",
+          message = context.getString(R.string.snackbar_download_complete, item.fileName),
+          actionLabel = context.getString(R.string.action_open),
           withDismissAction = true,
           duration = SnackbarDuration.Long,
         )
@@ -213,15 +214,19 @@ private fun VideoDownloaderShell(
             snackbarHostState.showSnackbar(
               message =
                 mainViewModel.uiState.value.errorMessage
-                  ?: "Downloader engine is still starting, please wait a moment.",
+                  ?: context.getString(R.string.snackbar_engine_starting),
               duration = SnackbarDuration.Short,
             )
             return@launch
           }
           val result =
             snackbarHostState.showSnackbar(
-              message = if (wasPaused) "Added to queue (paused)" else "Added to download queue",
-              actionLabel = "View",
+              message =
+                context.getString(
+                  if (wasPaused) R.string.snackbar_added_queue_paused
+                  else R.string.snackbar_added_queue,
+                ),
+              actionLabel = context.getString(R.string.action_view),
               withDismissAction = true,
               duration = SnackbarDuration.Short,
             )
@@ -238,7 +243,7 @@ private fun VideoDownloaderShell(
             snackbarHostState.showSnackbar(
               message =
                 mainViewModel.uiState.value.errorMessage
-                  ?: "Downloader engine is still starting, please wait a moment.",
+                  ?: context.getString(R.string.snackbar_engine_starting),
               duration = SnackbarDuration.Short,
             )
             return@launch
@@ -248,18 +253,18 @@ private fun VideoDownloaderShell(
               message =
                 if (wasPaused) {
                   if (action.optionsList.size == 1) {
-                    "Added to queue (paused)"
+                    context.getString(R.string.snackbar_added_queue_paused)
                   } else {
-                    "Added ${action.optionsList.size} items (paused)"
+                    context.getString(R.string.snackbar_added_items_paused, action.optionsList.size)
                   }
                 } else {
                   if (action.optionsList.size == 1) {
-                    "Added to download queue"
+                    context.getString(R.string.snackbar_added_queue)
                   } else {
-                    "Queued ${action.optionsList.size} items"
+                    context.getString(R.string.snackbar_queued_items, action.optionsList.size)
                   }
                 },
-              actionLabel = "View",
+              actionLabel = context.getString(R.string.action_view),
               withDismissAction = true,
               duration = SnackbarDuration.Short,
             )
@@ -531,6 +536,7 @@ private fun VideoDownloaderShell(
                 }
               },
               onExitBrowserToDownloads = { selectedTab = AppTab.DOWNLOADER },
+              onOpenSettings = { showGlobalSettingsSheet = true },
               modifier =
                 Modifier
                   .fillMaxSize()

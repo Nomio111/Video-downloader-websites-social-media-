@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.data.AppLanguage
 import com.example.videodownloader.data.AppThemeMode
@@ -66,6 +67,7 @@ class MainActivity : ComponentActivity() {
       CompositionLocalProvider(
         LocalContext provides localizedContext,
         LocalConfiguration provides localizedConfig,
+        LocalResources provides localizedContext.resources,
       ) {
         VideoDownloaderTheme(
           darkTheme = isDark,

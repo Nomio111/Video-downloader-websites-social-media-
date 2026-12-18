@@ -18,6 +18,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -58,6 +60,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -99,6 +102,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,6 +120,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.videodownloader.R
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.BrowserCaptureFilter
@@ -133,6 +138,8 @@ import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
+import com.example.videodownloader.ui.common.localizedDescription
+import com.example.videodownloader.ui.common.localizedLabel
 import kotlinx.coroutines.delay
 
 private const val DESKTOP_USER_AGENT =
@@ -225,6 +232,7 @@ fun BrowserScreen(
   onEnqueueDownloadAll: (List<DownloadRequestOptions>) -> Unit = {},
   onShowMessage: (String) -> Unit,
   onExitBrowserToDownloads: () -> Unit,
+  onOpenSettings: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -373,6 +381,7 @@ fun BrowserScreen(
           addSiteInitialUrl = state.currentUrl.orEmpty()
           showAddSiteDialog = true
         },
+        onOpenSettings = onOpenSettings,
       )
 
       if (state.isLoading) {
@@ -551,9 +560,9 @@ fun BrowserScreen(
               Text(
                 text =
                   if (state.captureFilter == BrowserCaptureFilter.ALL) {
-                    state.captureFilter.label
+                    state.captureFilter.localizedLabel()
                   } else {
-                    "Only: ${state.captureFilter.label}"
+                    stringResource(R.string.browser_only_filter, state.captureFilter.localizedLabel())
                   },
                 style = MaterialTheme.typography.labelLarge,
               )
@@ -572,9 +581,9 @@ fun BrowserScreen(
               DropdownMenuItem(
                 text = {
                   Column {
-                    Text(filter.label)
+                    Text(filter.localizedLabel())
                     Text(
-                      text = filter.description,
+                      text = filter.localizedDescription(),
                       style = MaterialTheme.typography.labelSmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -635,19 +644,27 @@ fun BrowserScreen(
           text = {
             Text(
               when {
-                count > 0 && hasDocuments && !hasVideos && !hasAudio && !hasGifs -> "Books ($count)"
-                count > 0 && hasAudio && !hasVideos && !hasDocuments && !hasGifs -> "Audio ($count)"
-                count > 0 && hasGifs && !hasVideos && !hasDocuments && !hasAudio -> "GIFs ($count)"
-                count > 0 && (hasDocuments || hasAudio || hasGifs) -> "Media ($count)"
-                count > 0 -> "Videos ($count)"
-                embedsCount > 0 -> "Players ($embedsCount)"
-                adsCount > 0 -> "Short / Ads ($adsCount)"
-                state.isProbingMedia -> "Checking..."
-                state.captureFilter == BrowserCaptureFilter.AUDIO -> "Audio"
-                state.captureFilter == BrowserCaptureFilter.BOOKS -> "Books"
-                state.captureFilter == BrowserCaptureFilter.GIFS -> "GIFs"
-                state.captureFilter == BrowserCaptureFilter.VIDEO -> "Video"
-                else -> "Download"
+                count > 0 && hasDocuments && !hasVideos && !hasAudio && !hasGifs ->
+                  stringResource(R.string.browser_fab_books, count)
+                count > 0 && hasAudio && !hasVideos && !hasDocuments && !hasGifs ->
+                  stringResource(R.string.browser_fab_audio, count)
+                count > 0 && hasGifs && !hasVideos && !hasDocuments && !hasAudio ->
+                  stringResource(R.string.browser_fab_gifs, count)
+                count > 0 && (hasDocuments || hasAudio || hasGifs) ->
+                  stringResource(R.string.browser_fab_media, count)
+                count > 0 -> stringResource(R.string.browser_fab_videos, count)
+                embedsCount > 0 -> stringResource(R.string.browser_fab_players, embedsCount)
+                adsCount > 0 -> stringResource(R.string.browser_fab_ads, adsCount)
+                state.isProbingMedia -> stringResource(R.string.bookmarks_checking)
+                state.captureFilter == BrowserCaptureFilter.AUDIO ->
+                  BrowserCaptureFilter.AUDIO.localizedLabel()
+                state.captureFilter == BrowserCaptureFilter.BOOKS ->
+                  BrowserCaptureFilter.BOOKS.localizedLabel()
+                state.captureFilter == BrowserCaptureFilter.GIFS ->
+                  BrowserCaptureFilter.GIFS.localizedLabel()
+                state.captureFilter == BrowserCaptureFilter.VIDEO ->
+                  BrowserCaptureFilter.VIDEO.localizedLabel()
+                else -> stringResource(R.string.action_download)
               },
             )
           },
@@ -764,6 +781,7 @@ fun BrowserScreen(
   }
 
   if (showAddSiteDialog) {
+    val siteAddedMsg = stringResource(R.string.browser_site_added)
     AddQuickSiteDialog(
       initialName = addSiteInitialName,
       initialUrl = addSiteInitialUrl,
@@ -771,7 +789,7 @@ fun BrowserScreen(
         val added = viewModel.addCustomSite(name, url)
         if (added) {
           showAddSiteDialog = false
-          onShowMessage("Site added to Quick sites")
+          onShowMessage(siteAddedMsg)
         }
         added
       },
@@ -845,6 +863,7 @@ private fun BrowserToolbar(
   onClearBrowserData: () -> Unit,
   onClearDetected: () -> Unit,
   onAddCurrentToQuickSites: () -> Unit,
+  onOpenSettings: () -> Unit = {},
 ) {
   var showMenu by remember { mutableStateOf(false) }
 
@@ -873,7 +892,8 @@ private fun BrowserToolbar(
         singleLine = true,
         placeholder = {
           Text(
-            text = "Enter website URL or search...",
+            text = stringResource(R.string.browser_address_placeholder),
+            style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -924,7 +944,7 @@ private fun BrowserToolbar(
         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
           if (!isOnStartPage) {
             DropdownMenuItem(
-              text = { Text("Start page") },
+              text = { Text(stringResource(R.string.browser_menu_start_page)) },
               leadingIcon = { Icon(Icons.Default.Home, contentDescription = null) },
               onClick = {
                 showMenu = false
@@ -932,7 +952,7 @@ private fun BrowserToolbar(
               },
             )
             DropdownMenuItem(
-              text = { Text("Add to Quick sites") },
+              text = { Text(stringResource(R.string.browser_menu_add_quick_site)) },
               leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
               onClick = {
                 showMenu = false
@@ -940,7 +960,7 @@ private fun BrowserToolbar(
               },
             )
             DropdownMenuItem(
-              text = { Text("Forward") },
+              text = { Text(stringResource(R.string.browser_menu_forward)) },
               enabled = canGoForward,
               leadingIcon = {
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
@@ -952,7 +972,7 @@ private fun BrowserToolbar(
             )
           }
           DropdownMenuItem(
-            text = { Text("History") },
+            text = { Text(stringResource(R.string.browser_menu_history)) },
             leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
             onClick = {
               showMenu = false
@@ -962,13 +982,14 @@ private fun BrowserToolbar(
           DropdownMenuItem(
             text = {
               Column {
-                Text("Ad & redirect blocker")
+                Text(stringResource(R.string.browser_menu_ad_blocker))
                 Text(
                   text =
                     when {
-                      !isAdBlockEnabled -> "Off"
-                      !isOnStartPage && blockedAdsCount > 0 -> "On • $blockedAdsCount blocked"
-                      else -> "On"
+                      !isAdBlockEnabled -> stringResource(R.string.browser_ad_off)
+                      !isOnStartPage && blockedAdsCount > 0 ->
+                        stringResource(R.string.browser_ad_blocked_count, blockedAdsCount)
+                      else -> stringResource(R.string.browser_ad_on)
                     },
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -987,7 +1008,7 @@ private fun BrowserToolbar(
             },
           )
           DropdownMenuItem(
-            text = { Text("Desktop site") },
+            text = { Text(stringResource(R.string.browser_menu_desktop_site)) },
             leadingIcon = { Icon(Icons.Default.DesktopWindows, contentDescription = null) },
             trailingIcon = {
               if (isDesktopMode) {
@@ -1001,7 +1022,7 @@ private fun BrowserToolbar(
           )
           if (hasDetectedMedia) {
             DropdownMenuItem(
-              text = { Text("Clear detected videos") },
+              text = { Text(stringResource(R.string.browser_menu_clear_detected)) },
               leadingIcon = { Icon(Icons.Default.Clear, contentDescription = null) },
               onClick = {
                 showMenu = false
@@ -1011,7 +1032,15 @@ private fun BrowserToolbar(
           }
           HorizontalDivider()
           DropdownMenuItem(
-            text = { Text("Clear cookies & cache") },
+            text = { Text(stringResource(R.string.action_settings)) },
+            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+            onClick = {
+              showMenu = false
+              onOpenSettings()
+            },
+          )
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.browser_menu_clear_cookies)) },
             leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
             onClick = {
               showMenu = false
@@ -1037,13 +1066,13 @@ private fun BlockedPopupBanner(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Text(
-        text = "Blocked popup: $url",
+        text = stringResource(R.string.browser_blocked_popup, url),
         style = MaterialTheme.typography.bodySmall,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
-      TextButton(onClick = onOpen) { Text("Open") }
+      TextButton(onClick = onOpen) { Text(stringResource(R.string.action_open)) }
       IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
         Icon(Icons.Default.Close, contentDescription = "Dismiss")
       }
@@ -1086,11 +1115,11 @@ private fun BrowserStartPage(
       ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(
-            text = "Quick sites",
+            text = stringResource(R.string.browser_quick_sites_title),
             style = MaterialTheme.typography.titleSmall,
           )
           Text(
-            text = "Open a site, press Play in the player, then tap Download.",
+            text = stringResource(R.string.browser_quick_sites_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -1102,7 +1131,7 @@ private fun BrowserStartPage(
         ) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(4.dp))
-          Text("Add site")
+          Text(stringResource(R.string.browser_add_site))
         }
       }
     }
@@ -1169,7 +1198,7 @@ private fun BrowserStartPage(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
-            text = "Recent history",
+            text = stringResource(R.string.browser_recent_history),
             style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.weight(1f),
           )
@@ -1177,7 +1206,7 @@ private fun BrowserStartPage(
             onClick = onOpenAllHistory,
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
           ) {
-            Text("View all (${historyItems.size})")
+            Text(stringResource(R.string.browser_view_all, historyItems.size))
           }
         }
       }
@@ -1206,7 +1235,7 @@ private fun AddQuickSiteDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Add quick site") },
+    title = { Text(stringResource(R.string.browser_add_quick_site_title)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
@@ -1215,13 +1244,13 @@ private fun AddQuickSiteDialog(
             url = it
             showUrlError = false
           },
-          label = { Text("Website URL") },
+          label = { Text(stringResource(R.string.browser_website_url_label)) },
           placeholder = { Text("https://example.com") },
           singleLine = true,
           isError = showUrlError,
           supportingText =
             if (showUrlError) {
-              { Text("Enter a valid website address") }
+              { Text(stringResource(R.string.browser_website_url_error)) }
             } else {
               null
             },
@@ -1230,8 +1259,8 @@ private fun AddQuickSiteDialog(
         OutlinedTextField(
           value = name,
           onValueChange = { name = it },
-          label = { Text("Name (optional)") },
-          placeholder = { Text("e.g. My site") },
+          label = { Text(stringResource(R.string.browser_site_name_label)) },
+          placeholder = { Text(stringResource(R.string.browser_site_name_placeholder)) },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
@@ -1245,12 +1274,12 @@ private fun AddQuickSiteDialog(
           }
         },
       ) {
-        Text("Add")
+        Text(stringResource(R.string.action_add))
       }
     },
     dismissButton = {
       TextButton(onClick = onDismiss) {
-        Text("Cancel")
+        Text(stringResource(R.string.action_cancel))
       }
     },
   )
@@ -1529,7 +1558,7 @@ internal fun BrowserCaptureFilterSelector(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       ExpandableToggleChip(
-        label = "Capture: ${selectedFilter.label}",
+        label = stringResource(R.string.browser_capture_chip, selectedFilter.localizedLabel()),
         selected = true,
         expanded = expanded,
         onClick = { expanded = !expanded },
@@ -1537,7 +1566,7 @@ internal fun BrowserCaptureFilterSelector(
           if (expanded) "Hide capture filter options" else "Show capture filter options",
       )
       Text(
-        text = selectedFilter.description,
+        text = selectedFilter.localizedDescription(),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
@@ -1551,7 +1580,7 @@ internal fun BrowserCaptureFilterSelector(
         FilterChip(
           selected = selectedFilter == filter,
           onClick = { onFilterSelected(filter) },
-          label = { Text(filter.label) },
+          label = { Text(filter.localizedLabel()) },
         )
       }
     }
@@ -1590,12 +1619,14 @@ private fun DetectedVideosSheet(
   var cutStart by remember { mutableStateOf("") }
   var cutEnd by remember { mutableStateOf("") }
   var cutError by remember { mutableStateOf<String?>(null) }
+  var moreQualitiesExpanded by rememberSaveable { mutableStateOf(false) }
 
+  val cutEmptyErrorMsg = stringResource(R.string.browser_cut_empty_error)
   fun resolveTimeRange(): Pair<Boolean, DownloadTimeRange?> {
     if (!cutEnabled) return true to null
     return when (val parsed = TimeRangeParser.parse(cutStart, cutEnd)) {
       TimeRangeParseResult.Empty -> {
-        cutError = "Enter a start or end timecode (or turn off Cut fragment)."
+        cutError = cutEmptyErrorMsg
         false to null
       }
       is TimeRangeParseResult.Error -> {
@@ -1630,14 +1661,14 @@ private fun DetectedVideosSheet(
         val sheetTitle =
           when {
             detectedMedia.isNotEmpty() && hasDocs && !hasVideos && !hasAudio && !hasGifs ->
-              "Books & docs (${detectedMedia.size})"
+              stringResource(R.string.browser_sheet_books, detectedMedia.size)
             detectedMedia.isNotEmpty() && hasAudio && !hasVideos && !hasDocs && !hasGifs ->
-              "Audiobooks & audio (${detectedMedia.size})"
+              stringResource(R.string.browser_sheet_audio, detectedMedia.size)
             detectedMedia.isNotEmpty() && hasGifs && !hasVideos && !hasDocs && !hasAudio ->
-              "GIFs on this page (${detectedMedia.size})"
+              stringResource(R.string.browser_sheet_gifs, detectedMedia.size)
             detectedMedia.isNotEmpty() && (hasDocs || hasAudio || hasGifs) ->
-              "Media & books (${detectedMedia.size})"
-            else -> "Videos on this page (${detectedMedia.size})"
+              stringResource(R.string.browser_sheet_media, detectedMedia.size)
+            else -> stringResource(R.string.browser_sheet_videos, detectedMedia.size)
           }
         Text(
           text = sheetTitle,
@@ -1648,9 +1679,9 @@ private fun DetectedVideosSheet(
           CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
           Spacer(modifier = Modifier.width(6.dp))
         }
-        TextButton(onClick = onRescan) { Text("Rescan") }
+        TextButton(onClick = onRescan) { Text(stringResource(R.string.action_rescan)) }
         if (detectedMedia.isNotEmpty() || suspectedAds.isNotEmpty()) {
-          TextButton(onClick = onClearDetected) { Text("Clear") }
+          TextButton(onClick = onClearDetected) { Text(stringResource(R.string.action_clear)) }
         }
       }
 
@@ -1659,32 +1690,35 @@ private fun DetectedVideosSheet(
         onFilterSelected = onCaptureFilterSelected,
       )
 
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        VideoQuality.entries.forEach { quality ->
-          FilterChip(
-            selected = selectedQuality == quality,
-            onClick = { onQualitySelected(quality) },
-            label = { Text(quality.label) },
-          )
+      val moreQualityLabel =
+        if (selectedQuality.isAudioOnly || selectedQuality.isGif) {
+          stringResource(R.string.action_more)
+        } else {
+          stringResource(R.string.action_more_selected, selectedQuality.localizedLabel())
         }
-      }
-
-      FlowRow(
+      Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        if (selectedQuality.isAudioOnly) {
-          AudioFormat.entries.forEach { format ->
-            FilterChip(
-              selected = selectedAudioFormat == format,
-              onClick = { onAudioFormatSelected(format) },
-              label = { Text("Format: ${format.label}") },
-            )
-          }
-        }
+        FilterChip(
+          selected = selectedQuality == VideoQuality.AUDIO,
+          onClick = { onQualitySelected(VideoQuality.AUDIO) },
+          label = { Text(VideoQuality.AUDIO.localizedLabel(), maxLines = 1, softWrap = false) },
+        )
+        FilterChip(
+          selected = selectedQuality == VideoQuality.GIF,
+          onClick = { onQualitySelected(VideoQuality.GIF) },
+          label = { Text(VideoQuality.GIF.localizedLabel(), maxLines = 1, softWrap = false) },
+        )
+        ExpandableToggleChip(
+          label = moreQualityLabel,
+          selected = !selectedQuality.isAudioOnly && !selectedQuality.isGif,
+          expanded = moreQualitiesExpanded,
+          onClick = { moreQualitiesExpanded = !moreQualitiesExpanded },
+          contentDescription =
+            if (moreQualitiesExpanded) "Hide video qualities" else "Show video qualities",
+        )
         FilterChip(
           selected = cutEnabled,
           onClick = {
@@ -1698,11 +1732,43 @@ private fun DetectedVideosSheet(
               modifier = Modifier.size(16.dp),
             )
           },
-          label = { Text("Cut fragment") },
+          label = { Text(stringResource(R.string.label_cut_fragment), maxLines = 1, softWrap = false) },
         )
       }
 
+      ExpandableOptionsFlowRow(visible = moreQualitiesExpanded) {
+        VideoQuality.entries
+          .filterNot { it.isAudioOnly || it.isGif }
+          .forEach { quality ->
+            FilterChip(
+              selected = selectedQuality == quality,
+              onClick = {
+                onQualitySelected(quality)
+                moreQualitiesExpanded = false
+              },
+              label = { Text(quality.localizedLabel()) },
+            )
+          }
+      }
+
+      if (selectedQuality.isAudioOnly) {
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          AudioFormat.entries.forEach { format ->
+            FilterChip(
+              selected = selectedAudioFormat == format,
+              onClick = { onAudioFormatSelected(format) },
+              label = { Text(stringResource(R.string.format_chip_label, format.label), maxLines = 1, softWrap = false) },
+            )
+          }
+        }
+      }
+
       if (cutEnabled) {
+        val sheetFocusManager = LocalFocusManager.current
         val parseResult = remember(cutStart, cutEnd) { TimeRangeParser.parse(cutStart, cutEnd) }
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -1714,9 +1780,23 @@ private fun DetectedVideosSheet(
               cutStart = it
               cutError = null
             },
-            label = { Text("From") },
-            placeholder = { Text("01:20") },
+            label = {
+              Text(
+                text = stringResource(R.string.time_from_label),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            },
+            placeholder = {
+              Text(
+                text = "01:20",
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             isError = cutError != null || parseResult is TimeRangeParseResult.Error,
             modifier = Modifier.weight(1f),
           )
@@ -1726,9 +1806,24 @@ private fun DetectedVideosSheet(
               cutEnd = it
               cutError = null
             },
-            label = { Text("To") },
-            placeholder = { Text("03:45") },
+            label = {
+              Text(
+                text = stringResource(R.string.time_to_label),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            },
+            placeholder = {
+              Text(
+                text = "03:45",
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { sheetFocusManager.clearFocus() }),
             isError = cutError != null || parseResult is TimeRangeParseResult.Error,
             modifier = Modifier.weight(1f),
           )
@@ -1736,9 +1831,10 @@ private fun DetectedVideosSheet(
         val statusText =
           cutError
             ?: when (parseResult) {
-              TimeRangeParseResult.Empty -> "MM:SS, HH:MM:SS, or seconds"
+              TimeRangeParseResult.Empty -> stringResource(R.string.browser_time_hint)
               is TimeRangeParseResult.Error -> parseResult.message
-              is TimeRangeParseResult.Valid -> "Clip: ${parseResult.range.displayLabel()}"
+              is TimeRangeParseResult.Valid ->
+                stringResource(R.string.browser_clip_label, parseResult.range.displayLabel())
             }
         Text(
           text = statusText,
@@ -1757,8 +1853,7 @@ private fun DetectedVideosSheet(
         QualityAdvisor.hasSingleStreamWarning(detectedMedia, selectedQuality)
       ) {
         Text(
-          text =
-            "Some videos below are single-resolution streams: switch quality in the web player or try yt-dlp below.",
+          text = stringResource(R.string.browser_single_stream_warn),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.tertiary,
         )
@@ -1774,7 +1869,7 @@ private fun DetectedVideosSheet(
         ) {
           Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Download all audio chapters (${audioItems.size})")
+          Text(stringResource(R.string.browser_download_all_audio, audioItems.size))
         }
       }
       val gifItems = remember(detectedMedia) {
@@ -1787,7 +1882,7 @@ private fun DetectedVideosSheet(
         ) {
           Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Download all GIFs (${gifItems.size})")
+          Text(stringResource(R.string.browser_download_all_gifs, gifItems.size))
         }
       }
 
@@ -1806,21 +1901,11 @@ private fun DetectedVideosSheet(
             ) {
               val emptyHint =
                 when (captureFilter) {
-                  BrowserCaptureFilter.VIDEO ->
-                    "No playable video streams detected yet (capture filter: Video).\n" +
-                      "Tap Play in the player, switch the capture filter above, or extract via yt-dlp below."
-                  BrowserCaptureFilter.GIFS ->
-                    "No GIF files detected yet (capture filter: GIFs).\n" +
-                      "Tap Rescan, switch the capture filter above to All or Video (some sites serve looping MP4s, which you can save with GIF quality), or extract via yt-dlp below."
-                  BrowserCaptureFilter.AUDIO ->
-                    "No audio files or chapters (MP3, M4B, OGG, FLAC...) detected yet (capture filter: Audio).\n" +
-                      "Tap Play on the audiobook/audio player, tap Rescan, or switch the capture filter above."
-                  BrowserCaptureFilter.BOOKS ->
-                    "No books or documents (PDF, EPUB, FB2, CBZ) detected yet (capture filter: Books).\n" +
-                      "Open a book page, tap Rescan, or switch the capture filter above."
-                  BrowserCaptureFilter.ALL ->
-                    "No playable streams, GIFs, audio, or documents detected yet (tiny files and subtitle playlists are filtered out).\n" +
-                      "Tap Play on the video/audiobook (or Rescan to capture GIF/MP3/M4B/EPUB/PDF/FB2/CBZ links) — or extract the page directly with yt-dlp below."
+                  BrowserCaptureFilter.VIDEO -> stringResource(R.string.browser_empty_video)
+                  BrowserCaptureFilter.GIFS -> stringResource(R.string.browser_empty_gifs)
+                  BrowserCaptureFilter.AUDIO -> stringResource(R.string.browser_empty_audio)
+                  BrowserCaptureFilter.BOOKS -> stringResource(R.string.browser_empty_books)
+                  BrowserCaptureFilter.ALL -> stringResource(R.string.browser_empty_all)
                 }
               Text(
                 text = emptyHint,
@@ -1832,7 +1917,7 @@ private fun DetectedVideosSheet(
                   onClick = { onCaptureFilterSelected(BrowserCaptureFilter.ALL) },
                   modifier = Modifier.padding(horizontal = 4.dp),
                 ) {
-                  Text("Switch filter to All")
+                  Text(stringResource(R.string.browser_switch_filter_all))
                 }
               }
             }
@@ -1871,7 +1956,7 @@ private fun DetectedVideosSheet(
                   modifier = Modifier.size(18.dp),
                 )
                 Text(
-                  text = "Possible ads / short clips (${suspectedAds.size})",
+                  text = stringResource(R.string.browser_possible_ads, suspectedAds.size),
                   style = MaterialTheme.typography.titleSmall,
                   modifier = Modifier.weight(1f),
                 )
@@ -1935,12 +2020,12 @@ private fun DetectedVideosSheet(
                     },
                     modifier = Modifier.weight(1f),
                   ) {
-                    Text("Download (yt-dlp)")
+                    Text(stringResource(R.string.browser_download_ytdlp))
                   }
                   OutlinedButton(
                     onClick = { onOpenEmbedFrame(embed.url) },
                   ) {
-                    Text("Open frame")
+                    Text(stringResource(R.string.browser_open_frame))
                   }
                 }
               }
@@ -1956,7 +2041,7 @@ private fun DetectedVideosSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 Text(
-                  text = "Extract full page via yt-dlp",
+                  text = stringResource(R.string.browser_extract_full_page),
                   style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
@@ -1966,8 +2051,7 @@ private fun DetectedVideosSheet(
                   overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                  text =
-                    "Best for YouTube, Vimeo, VK, Rutube, TikTok, or pages that hide video streams in scripts.",
+                  text = stringResource(R.string.browser_ytdlp_hint),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1984,7 +2068,7 @@ private fun DetectedVideosSheet(
                     modifier = Modifier.size(18.dp),
                   )
                   Spacer(modifier = Modifier.width(6.dp))
-                  Text("Download page with yt-dlp")
+                  Text(stringResource(R.string.browser_download_page_ytdlp))
                 }
               }
             }
@@ -2133,7 +2217,7 @@ private fun DetectedMediaCard(
 
       media.isDrmProtected.takeIf { it }?.let {
         Text(
-          text = "DRM-protected stream (cannot be decrypted directly)",
+          text = stringResource(R.string.browser_drm_warning),
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.error,
         )
@@ -2143,7 +2227,7 @@ private fun DetectedMediaCard(
         Button(onClick = onDownload, modifier = Modifier.weight(1f)) {
           Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Download")
+          Text(stringResource(R.string.action_download))
         }
         OutlinedButton(onClick = onCopy) {
           Icon(
@@ -2377,23 +2461,23 @@ private fun BrowserHistorySheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "Browsing history",
+            text = stringResource(R.string.browser_history_title),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
           )
           Text(
             text =
               if (historyItems.isEmpty()) {
-                "Visited pages appear here for quick reopening"
+                stringResource(R.string.browser_history_empty_sub)
               } else {
-                "${historyItems.size} saved ${if (historyItems.size == 1) "page" else "pages"}"
+                stringResource(R.string.browser_history_saved_count, historyItems.size)
               },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
         if (historyItems.isNotEmpty()) {
-          TextButton(onClick = onClearAll) { Text("Clear all") }
+          TextButton(onClick = onClearAll) { Text(stringResource(R.string.action_clear_all)) }
         }
       }
 
@@ -2403,13 +2487,20 @@ private fun BrowserHistorySheet(
           onValueChange = { query = it },
           modifier = Modifier.fillMaxWidth(),
           singleLine = true,
-          placeholder = { Text("Search history") },
+          placeholder = {
+            Text(
+              text = stringResource(R.string.browser_history_search_hint),
+              style = MaterialTheme.typography.bodySmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
           leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
           trailingIcon =
             if (query.isNotEmpty()) {
               {
                 IconButton(onClick = { query = "" }) {
-                  Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                  Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.action_clear))
                 }
               }
             } else {
@@ -2422,9 +2513,9 @@ private fun BrowserHistorySheet(
         Text(
           text =
             if (historyItems.isEmpty()) {
-              "No browsing history yet."
+              stringResource(R.string.browser_history_empty)
             } else {
-              "No history entries match \"$query\"."
+              stringResource(R.string.browser_history_no_match, query)
             },
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2457,12 +2548,11 @@ private fun ClearBrowserDataDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Clear cookies & cache?") },
+    title = { Text(stringResource(R.string.browser_clear_dialog_title)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          text =
-            "Clears WebView cookies, active site sessions, local storage, and cached files.",
+          text = stringResource(R.string.browser_clear_dialog_body),
           style = MaterialTheme.typography.bodyMedium,
         )
         Row(
@@ -2475,7 +2565,7 @@ private fun ClearBrowserDataDialog(
             onCheckedChange = { alsoClearHistory = it },
           )
           Text(
-            text = "Also clear browsing history",
+            text = stringResource(R.string.browser_clear_dialog_history),
             style = MaterialTheme.typography.bodyMedium,
           )
         }
@@ -2483,12 +2573,12 @@ private fun ClearBrowserDataDialog(
     },
     confirmButton = {
       Button(onClick = { onConfirm(alsoClearHistory) }) {
-        Text("Clear")
+        Text(stringResource(R.string.action_clear))
       }
     },
     dismissButton = {
       TextButton(onClick = onDismiss) {
-        Text("Cancel")
+        Text(stringResource(R.string.action_cancel))
       }
     },
   )

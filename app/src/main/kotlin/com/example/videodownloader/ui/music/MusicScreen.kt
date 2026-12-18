@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,6 +47,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -77,10 +80,10 @@ import com.example.videodownloader.data.MusicSearchResult
 import com.example.videodownloader.data.MusicSource
 import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
-import com.example.videodownloader.ui.common.ExpandableSourceSelector
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.QueueStatusSummaryCard
 import com.example.videodownloader.ui.common.loadRemoteImageBitmap
+import com.example.videodownloader.ui.common.localizedLabel
 import com.example.videodownloader.ui.common.readClipboardTextOrNull
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -104,7 +107,9 @@ fun MusicScreen(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
+  var formatExpanded by rememberSaveable { mutableStateOf(false) }
   var bitrateExpanded by rememberSaveable { mutableStateOf(false) }
+  var sourceExpanded by rememberSaveable { mutableStateOf(false) }
 
   LaunchedEffect(Unit) {
     viewModel.syncPreferences()
@@ -147,8 +152,21 @@ fun MusicScreen(
           value = state.queryInput,
           onValueChange = viewModel::onQueryChanged,
           modifier = Modifier.fillMaxWidth(),
-          label = { Text(stringResource(R.string.music_search_label)) },
-          placeholder = { Text("e.g. Linkin Park Numb, open.spotify.com/... or deezer.com/...") },
+          label = {
+            Text(
+              text = stringResource(R.string.music_search_label),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+          placeholder = {
+            Text(
+              text = stringResource(R.string.music_search_placeholder),
+              style = MaterialTheme.typography.bodySmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
           singleLine = true,
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
           keyboardActions =
@@ -184,15 +202,41 @@ fun MusicScreen(
       item {
         val showBitratePicker = state.selectedAudioFormat != AudioFormat.FLAC
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          FlowRow(
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            AudioFormat.entries.forEach { format ->
-              FilterChip(
-                selected = state.selectedAudioFormat == format,
-                onClick = { viewModel.onAudioFormatSelected(format) },
-                label = { Text(format.label) },
+            ExpandableToggleChip(
+              label = stringResource(R.string.format_chip_label, state.selectedAudioFormat.label),
+              selected = true,
+              expanded = formatExpanded,
+              onClick = {
+                val next = !formatExpanded
+                formatExpanded = next
+                if (next) {
+                  bitrateExpanded = false
+                  sourceExpanded = false
+                }
+              },
+              contentDescription =
+                if (formatExpanded) "Hide format options" else "Show format options",
+            )
+            if (showBitratePicker) {
+              ExpandableToggleChip(
+                label = stringResource(R.string.bitrate_chip_label, state.selectedBitrate.localizedLabel()),
+                selected = true,
+                expanded = bitrateExpanded,
+                onClick = {
+                  val next = !bitrateExpanded
+                  bitrateExpanded = next
+                  if (next) {
+                    formatExpanded = false
+                    sourceExpanded = false
+                  }
+                },
+                contentDescription =
+                  if (bitrateExpanded) "Hide bitrate options" else "Show bitrate options",
               )
             }
             FilterChip(
@@ -205,16 +249,34 @@ fun MusicScreen(
                   modifier = Modifier.size(16.dp),
                 )
               },
-              label = { Text("Lyrics") },
+              label = { Text(stringResource(R.string.music_lyrics_chip), maxLines = 1, softWrap = false) },
             )
-            if (showBitratePicker) {
-              ExpandableToggleChip(
-                label = "Bitrate: ${state.selectedBitrate.label}",
-                selected = true,
-                expanded = bitrateExpanded,
-                onClick = { bitrateExpanded = !bitrateExpanded },
-                contentDescription =
-                  if (bitrateExpanded) "Hide bitrate options" else "Show bitrate options",
+            ExpandableToggleChip(
+              label = stringResource(R.string.source_chip_label, state.selectedSource.localizedLabel()),
+              selected = true,
+              expanded = sourceExpanded,
+              onClick = {
+                val next = !sourceExpanded
+                sourceExpanded = next
+                if (next) {
+                  formatExpanded = false
+                  bitrateExpanded = false
+                }
+              },
+              contentDescription =
+                if (sourceExpanded) "Hide source options" else "Show source options",
+            )
+          }
+
+          ExpandableOptionsFlowRow(visible = formatExpanded) {
+            AudioFormat.entries.forEach { format ->
+              FilterChip(
+                selected = state.selectedAudioFormat == format,
+                onClick = {
+                  viewModel.onAudioFormatSelected(format)
+                  formatExpanded = false
+                },
+                label = { Text(format.label) },
               )
             }
           }
@@ -223,22 +285,28 @@ fun MusicScreen(
             AudioBitrate.entries.forEach { bitrate ->
               FilterChip(
                 selected = state.selectedBitrate == bitrate,
-                onClick = { viewModel.onAudioBitrateSelected(bitrate) },
-                label = { Text(bitrate.label) },
+                onClick = {
+                  viewModel.onAudioBitrateSelected(bitrate)
+                  bitrateExpanded = false
+                },
+                label = { Text(bitrate.localizedLabel()) },
+              )
+            }
+          }
+
+          ExpandableOptionsFlowRow(visible = sourceExpanded) {
+            MusicSource.entries.forEach { source ->
+              FilterChip(
+                selected = state.selectedSource == source,
+                onClick = {
+                  viewModel.onMusicSourceSelected(source)
+                  sourceExpanded = false
+                },
+                label = { Text(source.localizedLabel()) },
               )
             }
           }
         }
-      }
-
-      item {
-        ExpandableSourceSelector(
-          autoSource = MusicSource.AUTO,
-          additionalSources = remember { MusicSource.entries.filter { it != MusicSource.AUTO } },
-          selectedSource = state.selectedSource,
-          labelOf = { it.label },
-          onSourceSelected = viewModel::onMusicSourceSelected,
-        )
       }
 
       item {
@@ -261,7 +329,7 @@ fun MusicScreen(
               color = MaterialTheme.colorScheme.onPrimary,
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Searching... (Tap to stop)")
+            Text(stringResource(R.string.searching_tap_stop))
           } else {
             Icon(Icons.Default.Search, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -303,41 +371,19 @@ fun MusicScreen(
 
       if (state.tracks.isEmpty() && !state.isSearching && state.errorMessage == null) {
         item {
-          Card(
-            colors =
-              CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-              ),
-            modifier = Modifier.fillMaxWidth(),
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Column(
-              modifier = Modifier.padding(14.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Text(
-                text = "Download music by name or Spotify link",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-              )
-              Text(
-                text =
-                  "Search any song or artist directly via SoundCloud (with YouTube fallback), or paste an open.spotify.com track, album, or public playlist link. Cover artwork, track tags, and synced lyrics are added automatically.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(
-                  onClick = { viewModel.search("Linkin Park Numb") },
-                ) {
-                  Text("Try: Linkin Park Numb")
-                }
-                TextButton(
-                  onClick = { viewModel.search("Lofi chill beats") },
-                ) {
-                  Text("Try: Lofi beats")
-                }
-              }
-            }
+            SuggestionChip(
+              onClick = { viewModel.search("Linkin Park Numb") },
+              label = { Text(stringResource(R.string.music_try_1), maxLines = 1, softWrap = false) },
+            )
+            SuggestionChip(
+              onClick = { viewModel.search("Lofi chill beats") },
+              label = { Text(stringResource(R.string.music_try_2), maxLines = 1, softWrap = false) },
+            )
           }
         }
       }
@@ -367,7 +413,7 @@ fun MusicScreen(
           ) {
             val headerTitle =
               state.collectionTitle?.takeIf { it.isNotBlank() }?.let { "$it (${state.tracks.size})" }
-                ?: "Results (${state.tracks.size})"
+                ?: stringResource(R.string.results_header, state.tracks.size)
             Text(
               text = headerTitle,
               style = MaterialTheme.typography.titleMedium,
@@ -386,7 +432,7 @@ fun MusicScreen(
                   modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Download all")
+                Text(stringResource(R.string.action_download_all))
               }
             }
           }

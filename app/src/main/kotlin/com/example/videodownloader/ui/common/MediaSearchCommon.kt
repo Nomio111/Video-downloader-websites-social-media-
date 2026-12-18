@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bookmarks
@@ -27,12 +30,14 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,9 +50,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.videodownloader.R
 import com.example.videodownloader.data.MediaBookmark
 import com.example.videodownloader.data.SavedMediaKind
 
@@ -77,15 +84,15 @@ fun QueueStatusSummaryCard(
           Text(
             text =
               if (isQueuePaused) {
-                "Paused • ${queueProgressPercent.toInt()}%"
+                stringResource(R.string.queue_summary_paused, queueProgressPercent.toInt())
               } else {
-                "Downloading • ${queueProgressPercent.toInt()}%"
+                stringResource(R.string.queue_summary_downloading, queueProgressPercent.toInt())
               },
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
           )
           TextButton(onClick = onOpenDownloaderTab) {
-            Text("View queue")
+            Text(stringResource(R.string.queue_view_btn))
           }
         }
         activeTrackLabel?.takeIf { it.isNotBlank() }?.let { label ->
@@ -126,7 +133,7 @@ fun QueueStatusSummaryCard(
           style = MaterialTheme.typography.bodySmall,
         )
         TextButton(onClick = onOpenDownloaderTab) {
-          Text("Open Downloader details")
+          Text(stringResource(R.string.queue_open_details))
         }
       }
     }
@@ -189,7 +196,7 @@ fun BookmarksSectionCard(
             shape = RoundedCornerShape(10.dp),
           ) {
             Text(
-              text = "NEW +$totalNew",
+              text = stringResource(R.string.bookmarks_new_badge, totalNew),
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onPrimary,
@@ -217,11 +224,11 @@ fun BookmarksSectionCard(
               if (isCheckingUpdates) {
                 CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Checking...")
+                Text(stringResource(R.string.bookmarks_checking))
               } else {
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Check new chapters / episodes")
+                Text(stringResource(R.string.bookmarks_check_updates))
               }
             }
           }
@@ -325,6 +332,207 @@ fun BookmarksSectionCard(
   }
 }
 
+/** Modal sheet displaying saved bookmarks and update-check actions on demand. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BookmarksBottomSheet(
+  title: String,
+  bookmarks: List<MediaBookmark>,
+  isCheckingUpdates: Boolean,
+  updateStatusMessage: String?,
+  canCheckUpdates: Boolean,
+  onDismiss: () -> Unit,
+  onCheckUpdates: () -> Unit,
+  onOpenBookmark: (MediaBookmark) -> Unit,
+  onOpenInBrowser: (MediaBookmark) -> Unit,
+  onRemoveBookmark: (String) -> Unit,
+) {
+  val totalNew = bookmarks.sumOf { it.newUpdatesCount }
+
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 20.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Default.Bookmarks,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(20.dp),
+        )
+        Text(
+          text = "$title (${bookmarks.size})",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.weight(1f),
+        )
+        if (totalNew > 0) {
+          Surface(
+            color = MaterialTheme.colorScheme.primary,
+            shape = RoundedCornerShape(10.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.bookmarks_new_badge, totalNew),
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onPrimary,
+              modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+          }
+        }
+      }
+
+      if (canCheckUpdates && bookmarks.isNotEmpty()) {
+        TextButton(
+          onClick = onCheckUpdates,
+          enabled = !isCheckingUpdates,
+        ) {
+          if (isCheckingUpdates) {
+            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(stringResource(R.string.bookmarks_checking))
+          } else {
+            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(stringResource(R.string.bookmarks_check_updates))
+          }
+        }
+      }
+
+      updateStatusMessage?.takeIf { it.isNotBlank() }?.let { status ->
+        Text(
+          text = status,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+
+      if (bookmarks.isEmpty()) {
+        Text(
+          text = stringResource(R.string.bookmarks_empty),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(vertical = 8.dp),
+        )
+      } else {
+        bookmarks.forEachIndexed { idx, b ->
+          if (idx > 0) HorizontalDivider()
+          val countText =
+            when {
+              b.lastKnownCount > 0 && b.kind == SavedMediaKind.MANGA -> "${b.lastKnownCount} ch."
+              b.lastKnownCount > 0 && b.kind == SavedMediaKind.AUDIOBOOK -> "${b.lastKnownCount} ch."
+              b.lastKnownCount > 0 && b.kind == SavedMediaKind.MOVIE -> "${b.lastKnownCount} ep."
+              else -> null
+            }
+          val metaParts =
+            listOfNotNull(
+              b.subtitle,
+              countText,
+              b.latestUpdateLabel?.let { "New: $it" } ?: b.latestReleaseLabel,
+            )
+          Row(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .clickable {
+                  onDismiss()
+                  onOpenBookmark(b)
+                }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Text(
+                  text = b.title,
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontWeight = FontWeight.Medium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f, fill = false),
+                )
+                if (b.newUpdatesCount > 0) {
+                  Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = RoundedCornerShape(6.dp),
+                  ) {
+                    Text(
+                      text = "+${b.newUpdatesCount}",
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.onTertiaryContainer,
+                      modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                  }
+                }
+              }
+              if (metaParts.isNotEmpty()) {
+                Text(
+                  text = metaParts.joinToString(" • "),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+            IconButton(
+              onClick = {
+                onDismiss()
+                onOpenBookmark(b)
+              },
+            ) {
+              Icon(
+                imageVector =
+                  if (b.kind == SavedMediaKind.BOOK) {
+                    Icons.Default.Download
+                  } else {
+                    Icons.AutoMirrored.Filled.List
+                  },
+                contentDescription = "Open ${b.title}",
+              )
+            }
+            IconButton(
+              onClick = {
+                onDismiss()
+                onOpenInBrowser(b)
+              },
+            ) {
+              Icon(
+                imageVector = Icons.Default.Language,
+                contentDescription = "Open in Browser",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            IconButton(onClick = { onRemoveBookmark(b.id) }) {
+              Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Remove bookmark",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.height(16.dp))
+    }
+  }
+}
+
 /**
  * Renders a filter chip with an expand/collapse chevron for compact collapsible option pickers.
  */
@@ -348,7 +556,14 @@ fun ExpandableToggleChip(
         modifier = Modifier.size(18.dp),
       )
     },
-    label = { Text(label) },
+    label = {
+      Text(
+        text = label,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+      )
+    },
   )
 }
 
@@ -381,7 +596,7 @@ fun <T> ExpandableSourceSelector(
   autoSource: T,
   additionalSources: List<T>,
   selectedSource: T,
-  labelOf: (T) -> String,
+  labelOf: @Composable (T) -> String,
   onSourceSelected: (T) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -398,11 +613,11 @@ fun <T> ExpandableSourceSelector(
       FilterChip(
         selected = true,
         onClick = { onSourceSelected(autoSource) },
-        label = { Text("Source: ${labelOf(autoSource)}") },
+        label = { Text(stringResource(R.string.source_chip_label, labelOf(autoSource))) },
       )
     } else {
       ExpandableToggleChip(
-        label = "Source: ${labelOf(selectedSource)}",
+        label = stringResource(R.string.source_chip_label, labelOf(selectedSource)),
         selected = true,
         expanded = expanded,
         onClick = { expanded = !expanded },

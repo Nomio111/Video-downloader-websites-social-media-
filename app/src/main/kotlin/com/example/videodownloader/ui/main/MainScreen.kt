@@ -14,6 +14,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
@@ -99,6 +102,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -134,6 +138,7 @@ import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.RemoteImageCache
+import com.example.videodownloader.ui.common.localizedLabel
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
 import java.io.File
 import kotlinx.coroutines.launch
@@ -433,8 +438,8 @@ fun MainScreen(
         snackbarHostState.currentSnackbarData?.dismiss()
         val res =
           snackbarHostState.showSnackbar(
-            message = "Removed from history (file kept)",
-            actionLabel = "Undo",
+            message = context.getString(R.string.snackbar_removed_history),
+            actionLabel = context.getString(R.string.action_undo),
             withDismissAction = true,
             duration = SnackbarDuration.Short,
           )
@@ -451,8 +456,8 @@ fun MainScreen(
           snackbarHostState.currentSnackbarData?.dismiss()
           val res =
             snackbarHostState.showSnackbar(
-              message = "Cleared history (files kept)",
-              actionLabel = "Undo",
+              message = context.getString(R.string.snackbar_cleared_history),
+              actionLabel = context.getString(R.string.action_undo),
               withDismissAction = true,
               duration = SnackbarDuration.Short,
             )
@@ -648,6 +653,7 @@ internal fun MainScreenContent(
   onDynamicColorChanged: (Boolean) -> Unit = {},
   onAppLanguageSelected: (AppLanguage) -> Unit = {},
 ) {
+  val focusManager = LocalFocusManager.current
   var showSettingsSheet by remember { mutableStateOf(false) }
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
   var moreQualitiesExpanded by rememberSaveable { mutableStateOf(false) }
@@ -682,7 +688,7 @@ internal fun MainScreenContent(
             }
           }
           IconButton(onClick = { showSettingsSheet = true }) {
-            Icon(Icons.Default.Settings, contentDescription = "Settings")
+            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
           }
         },
       )
@@ -759,9 +765,32 @@ internal fun MainScreenContent(
           value = state.urlInput,
           onValueChange = onUrlChanged,
           modifier = Modifier.fillMaxWidth(),
-          label = { Text("Video or website link") },
-          placeholder = { Text("https://example.com/video or direct .mp4 / .m3u8") },
+          label = {
+            Text(
+              text = stringResource(R.string.label_video_link),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+          placeholder = {
+            Text(
+              text = stringResource(R.string.placeholder_video_link),
+              style = MaterialTheme.typography.bodySmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
           singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+          keyboardActions =
+            KeyboardActions(
+              onGo = {
+                focusManager.clearFocus()
+                if (state.urlInput.isNotBlank() && state.engineInitState is EngineInitState.Ready) {
+                  onDownloadClicked()
+                }
+              },
+            ),
           trailingIcon = {
             Row {
               if (state.urlInput.isNotEmpty()) {
@@ -793,7 +822,7 @@ internal fun MainScreenContent(
                 modifier = Modifier.size(18.dp),
               )
               Spacer(modifier = Modifier.width(6.dp))
-              Text("Open in Browser & detect streams")
+              Text(stringResource(R.string.btn_open_in_browser))
             }
             if (UrlParser.hasPlaylistHint(normalizedInputUrl)) {
               FilledTonalButton(
@@ -807,7 +836,13 @@ internal fun MainScreenContent(
                   modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (state.isLoadingPlaylist) "Loading playlist..." else "Load playlist")
+                Text(
+                  if (state.isLoadingPlaylist) {
+                    stringResource(R.string.btn_loading_playlist)
+                  } else {
+                    stringResource(R.string.btn_load_playlist)
+                  },
+                )
               }
             }
           }
@@ -829,12 +864,12 @@ internal fun MainScreenContent(
                   ) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Text(
-                      text = "Loading preview & quality sizes...",
+                      text = stringResource(R.string.loading_preview),
                       style = MaterialTheme.typography.bodySmall,
                       modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = onCancelPreviewClicked) {
-                      Text("Stop")
+                      Text(stringResource(R.string.action_stop))
                     }
                   }
                 }
@@ -856,12 +891,12 @@ internal fun MainScreenContent(
                   horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                   Text(
-                    text = "Preview unavailable for this link",
+                    text = stringResource(R.string.preview_unavailable),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                   TextButton(onClick = onRefreshPreviewClicked) {
-                    Text("Retry preview")
+                    Text(stringResource(R.string.btn_retry_preview))
                   }
                 }
               }
@@ -871,34 +906,48 @@ internal fun MainScreenContent(
       }
 
       item {
-        val labelFor: (VideoQuality) -> String = { quality ->
+        val labelFor: @Composable (VideoQuality) -> String = { quality ->
+          val base = quality.localizedLabel()
           val approxBytes = activePreview?.estimatedSizesByQuality?.get(quality)
           if (approxBytes != null && approxBytes > 0L) {
-            "${quality.label} • ~${formatFileSize(approxBytes)}"
+            "$base • ~${formatFileSize(approxBytes)}"
           } else {
-            quality.label
+            base
           }
         }
         val moreLabel =
           if (state.selectedQuality.isAudioOnly || state.selectedQuality.isGif) {
-            "More"
+            stringResource(R.string.action_more)
           } else {
-            "More (${labelFor(state.selectedQuality)})"
+            stringResource(R.string.action_more_selected, state.selectedQuality.localizedLabel())
           }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          FlowRow(
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
             FilterChip(
               selected = state.selectedQuality == VideoQuality.AUDIO,
               onClick = { onQualitySelected(VideoQuality.AUDIO) },
-              label = { Text(labelFor(VideoQuality.AUDIO)) },
+              label = {
+                Text(
+                  text = VideoQuality.AUDIO.localizedLabel(),
+                  maxLines = 1,
+                  softWrap = false,
+                )
+              },
             )
             FilterChip(
               selected = state.selectedQuality == VideoQuality.GIF,
               onClick = { onQualitySelected(VideoQuality.GIF) },
-              label = { Text(VideoQuality.GIF.label) },
+              label = {
+                Text(
+                  text = VideoQuality.GIF.localizedLabel(),
+                  maxLines = 1,
+                  softWrap = false,
+                )
+              },
             )
             ExpandableToggleChip(
               label = moreLabel,
@@ -916,7 +965,10 @@ internal fun MainScreenContent(
               .forEach { quality ->
                 FilterChip(
                   selected = state.selectedQuality == quality,
-                  onClick = { onQualitySelected(quality) },
+                  onClick = {
+                    onQualitySelected(quality)
+                    moreQualitiesExpanded = false
+                  },
                   label = { Text(labelFor(quality)) },
                 )
               }
@@ -935,7 +987,7 @@ internal fun MainScreenContent(
               FilterChip(
                 selected = state.selectedAudioFormat == format,
                 onClick = { onAudioFormatSelected(format) },
-                label = { Text("Format: ${format.label}") },
+                label = { Text(stringResource(R.string.format_chip_label, format.label)) },
               )
             }
             FilterChip(
@@ -948,7 +1000,7 @@ internal fun MainScreenContent(
                   modifier = Modifier.size(16.dp),
                 )
               },
-              label = { Text("Cut fragment") },
+              label = { Text(stringResource(R.string.label_cut_fragment)) },
             )
           }
         } else if (state.selectedQuality.isGif) {
@@ -967,7 +1019,7 @@ internal fun MainScreenContent(
                   modifier = Modifier.size(16.dp),
                 )
               },
-              label = { Text("Cut fragment", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              label = { Text(stringResource(R.string.label_cut_fragment), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
           }
         } else {
@@ -979,7 +1031,7 @@ internal fun MainScreenContent(
             FilterChip(
               selected = state.includeSubtitles,
               onClick = { onIncludeSubtitlesChanged(!state.includeSubtitles) },
-              label = { Text("Subtitles (EN/RU)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              label = { Text(stringResource(R.string.action_subtitles_full), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
             FilterChip(
               selected = state.isCutSectionEnabled,
@@ -991,7 +1043,7 @@ internal fun MainScreenContent(
                   modifier = Modifier.size(16.dp),
                 )
               },
-              label = { Text("Cut fragment", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              label = { Text(stringResource(R.string.label_cut_fragment), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
           }
         }
@@ -1013,13 +1065,16 @@ internal fun MainScreenContent(
           state.isDownloading -> {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Button(
-                onClick = onDownloadClicked,
+                onClick = {
+                  focusManager.clearFocus()
+                  onDownloadClicked()
+                },
                 enabled = state.urlInput.isNotBlank() && state.engineInitState is EngineInitState.Ready,
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Add to queue")
+                Text(stringResource(R.string.action_add_to_queue))
               }
               Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1031,7 +1086,7 @@ internal fun MainScreenContent(
                 ) {
                   Icon(Icons.Default.Pause, contentDescription = null)
                   Spacer(modifier = Modifier.width(6.dp))
-                  Text("Pause")
+                  Text(stringResource(R.string.action_pause))
                 }
                 Button(
                   onClick = onCancelClicked,
@@ -1040,7 +1095,7 @@ internal fun MainScreenContent(
                 ) {
                   Icon(Icons.Default.Stop, contentDescription = null)
                   Spacer(modifier = Modifier.width(6.dp))
-                  Text("Cancel")
+                  Text(stringResource(R.string.action_cancel))
                 }
               }
             }
@@ -1049,13 +1104,16 @@ internal fun MainScreenContent(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               if (state.urlInput.isNotBlank()) {
                 OutlinedButton(
-                  onClick = onDownloadClicked,
+                  onClick = {
+                    focusManager.clearFocus()
+                    onDownloadClicked()
+                  },
                   enabled = state.engineInitState is EngineInitState.Ready,
                   modifier = Modifier.fillMaxWidth(),
                 ) {
                   Icon(Icons.Default.Add, contentDescription = null)
                   Spacer(modifier = Modifier.width(6.dp))
-                  Text("Add to queue")
+                  Text(stringResource(R.string.action_add_to_queue))
                 }
               }
               Row(
@@ -1068,7 +1126,7 @@ internal fun MainScreenContent(
                 ) {
                   Icon(Icons.Default.PlayArrow, contentDescription = null)
                   Spacer(modifier = Modifier.width(6.dp))
-                  Text("Resume")
+                  Text(stringResource(R.string.action_resume))
                 }
                 Button(
                   onClick = onCancelPausedClicked,
@@ -1077,20 +1135,23 @@ internal fun MainScreenContent(
                 ) {
                   Icon(Icons.Default.Stop, contentDescription = null)
                   Spacer(modifier = Modifier.width(6.dp))
-                  Text("Cancel")
+                  Text(stringResource(R.string.action_cancel))
                 }
               }
             }
           }
           else -> {
             Button(
-              onClick = onDownloadClicked,
+              onClick = {
+                focusManager.clearFocus()
+                onDownloadClicked()
+              },
               enabled = state.urlInput.isNotBlank() && state.engineInitState is EngineInitState.Ready,
               modifier = Modifier.fillMaxWidth(),
             ) {
               Icon(Icons.Default.Download, contentDescription = null)
               Spacer(modifier = Modifier.width(8.dp))
-              Text("Download")
+              Text(stringResource(R.string.action_download))
             }
           }
         }
@@ -1125,12 +1186,12 @@ internal fun MainScreenContent(
               CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
               Spacer(modifier = Modifier.width(12.dp))
               Text(
-                text = "Loading playlist items...",
+                text = stringResource(R.string.loading_playlist_items),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
               )
               TextButton(onClick = onCancelPlaylistLoad) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
               }
             }
           }
@@ -1150,7 +1211,7 @@ internal fun MainScreenContent(
                   val rangeTag = task.options.timeRange?.let { " • ${it.displayLabel()}" }.orEmpty()
                   val sponsorTag = if (task.options.removeSponsors) " • SponsorBlock" else ""
                   Text(
-                    text = "${task.options.quality.label}$rangeTag$sponsorTag • ${task.options.customTitle ?: task.options.url}",
+                    text = "${task.options.quality.localizedLabel()}$rangeTag$sponsorTag • ${task.options.customTitle ?: task.options.url}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -1163,14 +1224,24 @@ internal fun MainScreenContent(
                 )
                 if (state.isPaused) {
                   Text(
-                    text = "Paused • ${state.progressPercent.toInt()}%",
+                    text = stringResource(R.string.progress_paused_percent, state.progressPercent.toInt()),
                     style = MaterialTheme.typography.labelLarge,
                   )
                 } else {
                   val etaFormatted = formatEta(state.etaSeconds)
-                  val etaText = if (etaFormatted.isNotEmpty()) " • ~$etaFormatted left" else ""
+                  val etaText =
+                    if (etaFormatted.isNotEmpty()) {
+                      stringResource(R.string.eta_left_suffix, etaFormatted)
+                    } else {
+                      ""
+                    }
                   Text(
-                    text = "${state.progressPercent.toInt()}%$etaText",
+                    text =
+                      stringResource(
+                        R.string.progress_percent_eta,
+                        state.progressPercent.toInt(),
+                        etaText,
+                      ),
                     style = MaterialTheme.typography.labelLarge,
                   )
                 }
@@ -1241,7 +1312,7 @@ internal fun MainScreenContent(
                     modifier = Modifier.size(18.dp),
                   )
                   Spacer(modifier = Modifier.width(6.dp))
-                  Text("Open in Browser to detect video")
+                  Text(stringResource(R.string.btn_open_in_browser_detect_video))
                 }
               }
             }
@@ -1277,7 +1348,7 @@ internal fun MainScreenContent(
                 FilterChip(
                   selected = state.historyFilter == filter,
                   onClick = { onHistoryFilterSelected(filter) },
-                  label = { Text(filter.label) },
+                  label = { Text(filter.localizedLabel()) },
                 )
               }
             }
@@ -1285,7 +1356,13 @@ internal fun MainScreenContent(
               OutlinedTextField(
                 value = state.historySearchQuery,
                 onValueChange = onHistorySearchQueryChanged,
-                label = { Text(stringResource(R.string.search_history_hint)) },
+                label = {
+                  Text(
+                    text = stringResource(R.string.search_history_hint),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                   if (state.historySearchQuery.isNotBlank()) {
@@ -1418,7 +1495,7 @@ private fun ClipboardBanner(
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
-          text = "Link found in clipboard",
+          text = stringResource(R.string.clipboard_link_found),
           style = MaterialTheme.typography.labelLarge,
           color = MaterialTheme.colorScheme.onTertiaryContainer,
           modifier = Modifier.weight(1f),
@@ -1426,7 +1503,7 @@ private fun ClipboardBanner(
         IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
           Icon(
             Icons.Default.Close,
-            contentDescription = "Dismiss",
+            contentDescription = stringResource(R.string.action_cancel),
             tint = MaterialTheme.colorScheme.onTertiaryContainer,
           )
         }
@@ -1440,10 +1517,10 @@ private fun ClipboardBanner(
       )
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = onPaste, modifier = Modifier.weight(1f)) {
-          Text("Paste")
+          Text(stringResource(R.string.action_paste))
         }
         Button(onClick = onDownload, modifier = Modifier.weight(1f)) {
-          Text("Download")
+          Text(stringResource(R.string.action_download))
         }
       }
     }
@@ -1563,6 +1640,7 @@ private fun TimeRangeSelectorCard(
   onStartChanged: (String) -> Unit,
   onEndChanged: (String) -> Unit,
 ) {
+  val focusManager = LocalFocusManager.current
   val parseResult = remember(startInput, endInput) { TimeRangeParser.parse(startInput, endInput) }
   val isError = parseResult is TimeRangeParseResult.Error
 
@@ -1585,7 +1663,7 @@ private fun TimeRangeSelectorCard(
           tint = MaterialTheme.colorScheme.primary,
         )
         Text(
-          text = "Time interval",
+          text = stringResource(R.string.time_interval_title),
           style = MaterialTheme.typography.titleSmall,
         )
       }
@@ -1597,18 +1675,47 @@ private fun TimeRangeSelectorCard(
         OutlinedTextField(
           value = startInput,
           onValueChange = onStartChanged,
-          label = { Text("From") },
-          placeholder = { Text("01:20") },
+          label = {
+            Text(
+              text = stringResource(R.string.time_from_label),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+          placeholder = {
+            Text(
+              text = "01:20",
+              style = MaterialTheme.typography.bodySmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
           singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
           isError = isError,
           modifier = Modifier.weight(1f),
         )
         OutlinedTextField(
           value = endInput,
           onValueChange = onEndChanged,
-          label = { Text("To") },
-          placeholder = { Text("03:45") },
+          label = {
+            Text(
+              text = stringResource(R.string.time_to_label),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+          placeholder = {
+            Text(
+              text = "03:45",
+              style = MaterialTheme.typography.bodySmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
           singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+          keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
           isError = isError,
           modifier = Modifier.weight(1f),
         )
@@ -1617,10 +1724,10 @@ private fun TimeRangeSelectorCard(
       val helperText =
         when (parseResult) {
           TimeRangeParseResult.Empty ->
-            "Formats: MM:SS, HH:MM:SS, or seconds. Leave one side empty for start/end."
+            stringResource(R.string.time_interval_hint)
           is TimeRangeParseResult.Error -> parseResult.message
           is TimeRangeParseResult.Valid ->
-            "Downloads only ${parseResult.range.displayLabel()} (--download-sections)"
+            parseResult.range.displayLabel()
         }
       Text(
         text = helperText,
@@ -1649,12 +1756,12 @@ private fun ActiveQueueSection(
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
-          text = "Queued (${queuedTasks.size})",
+          text = stringResource(R.string.queued_header, queuedTasks.size),
           style = MaterialTheme.typography.titleSmall,
           modifier = Modifier.weight(1f),
         )
         TextButton(onClick = onClearAll) {
-          Text("Clear")
+          Text(stringResource(R.string.action_clear))
         }
       }
       Column(
@@ -1676,19 +1783,25 @@ private fun ActiveQueueSection(
               val rangeTag = task.options.timeRange?.let { " • ${it.displayLabel()}" }.orEmpty()
               val sponsorTag = if (task.options.removeSponsors) " • SponsorBlock" else ""
               Text(
-                text = "${task.options.quality.label}$rangeTag$sponsorTag",
+                text = "${task.options.quality.localizedLabel()}$rangeTag$sponsorTag",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
             IconButton(onClick = { onRemove(task.id) }) {
-              Icon(Icons.Default.Close, contentDescription = "Remove from queue")
+              Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_remove))
             }
           }
         }
         if (queuedTasks.size > 8) {
           TextButton(onClick = { showAll = !showAll }) {
-            Text(if (showAll) "Show less" else "Show all (${queuedTasks.size})")
+            Text(
+              if (showAll) {
+                stringResource(R.string.show_less)
+              } else {
+                stringResource(R.string.show_all_count, queuedTasks.size)
+              },
+            )
           }
         }
       }
@@ -1722,14 +1835,14 @@ private fun PlaylistPickerSheet(
         overflow = TextOverflow.Ellipsis,
       )
       Text(
-        text = "${playlist.entries.size} items • Selected: $selectedCount • $qualityLabel",
+        text = stringResource(R.string.playlist_summary, playlist.entries.size, selectedCount, qualityLabel),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
 
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = onSelectAll) { Text("Select all") }
-        TextButton(onClick = onDeselectAll) { Text("Deselect all") }
+        TextButton(onClick = onSelectAll) { Text(stringResource(R.string.action_select_all)) }
+        TextButton(onClick = onDeselectAll) { Text(stringResource(R.string.action_deselect_all)) }
       }
 
       HorizontalDivider()
@@ -1755,14 +1868,14 @@ private fun PlaylistPickerSheet(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
-          Text("Cancel")
+          Text(stringResource(R.string.action_cancel))
         }
         Button(
           onClick = onDownloadSelected,
           enabled = selectedCount > 0,
           modifier = Modifier.weight(1f),
         ) {
-          Text("Download ($selectedCount)")
+          Text(stringResource(R.string.action_download_count, selectedCount))
         }
       }
 
@@ -1847,7 +1960,7 @@ private fun CompletedDownloadBanner(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-          text = "Completed: ${item.fileName}",
+          text = stringResource(R.string.completed_prefix, item.fileName),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onPrimaryContainer,
           maxLines = 1,
@@ -1877,7 +1990,7 @@ private fun CompletedDownloadBanner(
           )
           Spacer(modifier = Modifier.width(8.dp))
           Text(
-            text = "Download complete!",
+            text = stringResource(R.string.download_complete_title),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             modifier = Modifier.weight(1f),
@@ -1885,7 +1998,7 @@ private fun CompletedDownloadBanner(
           IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
             Icon(
               imageVector = Icons.Default.Close,
-              contentDescription = "Hide notification",
+              contentDescription = stringResource(R.string.action_cancel),
               tint = MaterialTheme.colorScheme.onPrimaryContainer,
             )
           }
@@ -1898,7 +2011,7 @@ private fun CompletedDownloadBanner(
           overflow = TextOverflow.Ellipsis,
         )
         Text(
-          text = "Saved to ${item.savedLocation}",
+          text = stringResource(R.string.saved_to_location, item.savedLocation),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onPrimaryContainer,
         )
@@ -1906,12 +2019,12 @@ private fun CompletedDownloadBanner(
           Button(onClick = onOpen, modifier = Modifier.weight(1f)) {
             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Open")
+            Text(stringResource(R.string.action_open))
           }
           OutlinedButton(onClick = onShare, modifier = Modifier.weight(1f)) {
             Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Share")
+            Text(stringResource(R.string.action_share))
           }
         }
       }
@@ -1947,14 +2060,14 @@ private fun DownloadedItemCard(
           IconButton(onClick = onRemoveFromHistory) {
             Icon(
               Icons.Default.Close,
-              contentDescription = "Remove from history",
+              contentDescription = stringResource(R.string.action_remove_from_history),
               tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
           IconButton(onClick = onDelete) {
             Icon(
               Icons.Default.Delete,
-              contentDescription = "Delete file",
+              contentDescription = stringResource(R.string.action_delete_file),
               tint = MaterialTheme.colorScheme.error,
             )
           }
@@ -1964,12 +2077,12 @@ private fun DownloadedItemCard(
         OutlinedButton(onClick = onOpen, modifier = Modifier.weight(1f)) {
           Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Open")
+          Text(stringResource(R.string.action_open))
         }
         OutlinedButton(onClick = onShare, modifier = Modifier.weight(1f)) {
           Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Share")
+          Text(stringResource(R.string.action_share))
         }
       }
     }
@@ -2007,7 +2120,7 @@ internal fun EngineSettingsSheet(
   onAppLanguageSelected: (AppLanguage) -> Unit = {},
 ) {
   var proxyInput by rememberSaveable(state.proxyUrl) { mutableStateOf(state.proxyUrl) }
-  var proxyError by remember { mutableStateOf<String?>(null) }
+  var proxyInvalid by remember { mutableStateOf(false) }
   var opdsInput by rememberSaveable(state.opdsCatalogUrl) { mutableStateOf(state.opdsCatalogUrl) }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -2036,7 +2149,7 @@ internal fun EngineSettingsSheet(
             FilterChip(
               selected = state.themeMode == mode,
               onClick = { onThemeModeSelected(mode) },
-              label = { Text(mode.label) },
+              label = { Text(mode.localizedLabel()) },
             )
           }
         }
@@ -2070,7 +2183,7 @@ internal fun EngineSettingsSheet(
             FilterChip(
               selected = state.appLanguage == language,
               onClick = { onAppLanguageSelected(language) },
-              label = { Text(language.label) },
+              label = { Text(language.localizedLabel()) },
             )
           }
         }
@@ -2087,25 +2200,37 @@ internal fun EngineSettingsSheet(
         value = proxyInput,
         onValueChange = {
           proxyInput = it
-          proxyError = null
+          proxyInvalid = false
         },
-        label = { Text(stringResource(R.string.settings_proxy_label)) },
-        placeholder = { Text(stringResource(R.string.settings_proxy_hint)) },
-        isError = proxyError != null,
-        supportingText = {
-          proxyError?.let { err -> Text(err) }
+        label = {
+          Text(
+            text = stringResource(R.string.settings_proxy_label),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         },
+        placeholder = {
+          Text(
+            text = stringResource(R.string.settings_proxy_hint),
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        },
+        isError = proxyInvalid,
+        supportingText =
+          if (proxyInvalid) {
+            { Text(stringResource(R.string.settings_proxy_error)) }
+          } else {
+            null
+          },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
       )
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilledTonalButton(
           onClick = {
-            if (!onProxyUrlSaved(proxyInput)) {
-              proxyError = "Invalid proxy URL (use http://host:port or socks5://host:port)"
-            } else {
-              proxyError = null
-            }
+            proxyInvalid = !onProxyUrlSaved(proxyInput)
           },
         ) {
           Text(stringResource(R.string.action_save))
@@ -2114,7 +2239,7 @@ internal fun EngineSettingsSheet(
           OutlinedButton(
             onClick = {
               proxyInput = ""
-              proxyError = null
+              proxyInvalid = false
               onProxyUrlSaved("")
             },
           ) {
@@ -2127,9 +2252,9 @@ internal fun EngineSettingsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Download on Wi-Fi only", style = MaterialTheme.typography.bodyLarge)
+          Text(stringResource(R.string.settings_wifi_title), style = MaterialTheme.typography.bodyLarge)
           Text(
-            "Pause active downloads on mobile/metered networks and auto-resume on Wi-Fi",
+            stringResource(R.string.settings_wifi_desc),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -2152,9 +2277,9 @@ internal fun EngineSettingsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Auto-download from Share", style = MaterialTheme.typography.bodyLarge)
+          Text(stringResource(R.string.settings_auto_share_title), style = MaterialTheme.typography.bodyLarge)
           Text(
-            "Automatically start downloading when sharing links from other apps",
+            stringResource(R.string.settings_auto_share_desc),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -2170,9 +2295,9 @@ internal fun EngineSettingsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Embed audio artwork & tags", style = MaterialTheme.typography.bodyLarge)
+          Text(stringResource(R.string.settings_embed_artwork_title), style = MaterialTheme.typography.bodyLarge)
           Text(
-            "Add cover thumbnail and artist/title tags when downloading Audio only",
+            stringResource(R.string.settings_embed_artwork_desc),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -2188,9 +2313,9 @@ internal fun EngineSettingsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Save lyrics (.lrc & tags)", style = MaterialTheme.typography.bodyLarge)
+          Text(stringResource(R.string.settings_embed_lyrics_title), style = MaterialTheme.typography.bodyLarge)
           Text(
-            "Automatically fetch and embed song lyrics when downloading Audio only",
+            stringResource(R.string.settings_embed_lyrics_desc),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -2202,7 +2327,7 @@ internal fun EngineSettingsSheet(
       }
 
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Audio bitrate (MP3 / M4A / OPUS)", style = MaterialTheme.typography.bodyLarge)
+        Text(stringResource(R.string.settings_audio_bitrate_title), style = MaterialTheme.typography.bodyLarge)
         FlowRow(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -2211,7 +2336,7 @@ internal fun EngineSettingsSheet(
             FilterChip(
               selected = state.selectedAudioBitrate == bitrate,
               onClick = { onAudioBitrateSelected(bitrate) },
-              label = { Text(bitrate.label) },
+              label = { Text(bitrate.localizedLabel()) },
             )
           }
         }
@@ -2222,9 +2347,9 @@ internal fun EngineSettingsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Skip YouTube sponsors", style = MaterialTheme.typography.bodyLarge)
+          Text(stringResource(R.string.settings_sponsorblock_title), style = MaterialTheme.typography.bodyLarge)
           Text(
-            "Automatically cut out sponsored segments from YouTube videos using SponsorBlock",
+            stringResource(R.string.settings_sponsorblock_desc),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -2235,13 +2360,17 @@ internal fun EngineSettingsSheet(
         )
       }
 
-      Text("Download folder", style = MaterialTheme.typography.titleSmall)
+      Text(stringResource(R.string.settings_download_folder_title), style = MaterialTheme.typography.titleSmall)
+      val customFolderFallback = stringResource(R.string.settings_download_folder_custom_fallback)
       Text(
         text =
           if (state.downloadFolderUri != null) {
-            "Saving all downloads to: ${state.downloadFolderLabel ?: "Custom folder"}"
+            stringResource(
+              R.string.settings_download_folder_custom,
+              state.downloadFolderLabel ?: customFolderFallback,
+            )
           } else {
-            "Default: Movies/VideoDownloader (video) & Music/VideoDownloader (audio)"
+            stringResource(R.string.settings_download_folder_default)
           },
         style = MaterialTheme.typography.bodySmall,
         color =
@@ -2256,7 +2385,13 @@ internal fun EngineSettingsSheet(
           onClick = onChooseDownloadFolderClicked,
           modifier = Modifier.weight(1f),
         ) {
-          Text(if (state.downloadFolderUri != null) "Change folder" else "Choose folder")
+          Text(
+            if (state.downloadFolderUri != null) {
+              stringResource(R.string.settings_change_folder)
+            } else {
+              stringResource(R.string.settings_choose_folder)
+            },
+          )
         }
         if (state.downloadFolderUri != null) {
           OutlinedButton(onClick = onResetDownloadFolderClicked) {
@@ -2275,8 +2410,21 @@ internal fun EngineSettingsSheet(
       OutlinedTextField(
         value = opdsInput,
         onValueChange = { opdsInput = it },
-        label = { Text(stringResource(R.string.settings_opds_label)) },
-        placeholder = { Text(stringResource(R.string.settings_opds_hint)) },
+        label = {
+          Text(
+            text = stringResource(R.string.settings_opds_label),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        },
+        placeholder = {
+          Text(
+            text = stringResource(R.string.settings_opds_hint),
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
       )
@@ -2308,9 +2456,9 @@ internal fun EngineSettingsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Auto-check app updates", style = MaterialTheme.typography.bodyLarge)
+          Text(stringResource(R.string.settings_auto_check_updates_title), style = MaterialTheme.typography.bodyLarge)
           Text(
-            "Automatically check GitHub Releases every 7 days",
+            stringResource(R.string.settings_auto_check_updates_desc),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -2338,11 +2486,17 @@ internal fun EngineSettingsSheet(
           enabled = !state.isCheckingAppUpdate && !state.isDownloadingAppUpdate,
           modifier = Modifier.weight(1f),
         ) {
-          Text(if (state.isCheckingAppUpdate) "Checking..." else "Check for app updates")
+          Text(
+            if (state.isCheckingAppUpdate) {
+              stringResource(R.string.settings_checking_updates)
+            } else {
+              stringResource(R.string.settings_check_updates)
+            },
+          )
         }
         state.availableAppUpdate?.let { release ->
           FilledTonalButton(onClick = onOpenAppUpdateDialog) {
-            Text("Install ${release.tagName}")
+            Text(stringResource(R.string.settings_install_tag, release.tagName))
           }
         }
       }
@@ -2350,11 +2504,20 @@ internal fun EngineSettingsSheet(
       HorizontalDivider()
 
       Text(
-        text = "yt-dlp version: ${state.engineVersion ?: "unknown"}",
+        text = stringResource(R.string.settings_sec_engine),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+      )
+      Text(
+        text =
+          stringResource(
+            R.string.settings_ytdlp_version,
+            state.engineVersion ?: stringResource(R.string.settings_ytdlp_unknown),
+          ),
         style = MaterialTheme.typography.titleSmall,
       )
       Text(
-        text = "Update channel (Nightly receives YouTube fixes faster):",
+        text = stringResource(R.string.settings_update_channel_desc),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -2363,7 +2526,7 @@ internal fun EngineSettingsSheet(
           FilterChip(
             selected = state.updateChannel == channel,
             onClick = { onUpdateChannelSelected(channel) },
-            label = { Text(channel.label) },
+            label = { Text(channel.localizedLabel()) },
           )
         }
       }
@@ -2374,28 +2537,40 @@ internal fun EngineSettingsSheet(
           enabled = !state.isUpdatingEngine && !state.isDownloading && !state.isPaused,
           modifier = Modifier.weight(1f),
         ) {
-          Text(if (state.isUpdatingEngine) "Updating..." else "Update yt-dlp")
+          Text(
+            if (state.isUpdatingEngine) {
+              stringResource(R.string.settings_updating)
+            } else {
+              stringResource(R.string.action_update_engine)
+            },
+          )
         }
         OutlinedButton(
           onClick = onClearCacheClicked,
           enabled = !state.isClearingCache && !state.isDownloading && !state.isPaused,
           modifier = Modifier.weight(1f),
         ) {
-          Text(if (state.isClearingCache) "Clearing..." else "Clear cache")
+          Text(
+            if (state.isClearingCache) {
+              stringResource(R.string.settings_clearing)
+            } else {
+              stringResource(R.string.settings_clear_cache)
+            },
+          )
         }
       }
 
       HorizontalDivider()
 
-      Text("Site Cookies", style = MaterialTheme.typography.titleSmall)
+      Text(stringResource(R.string.settings_site_cookies_title), style = MaterialTheme.typography.titleSmall)
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Use browser cookies for yt-dlp", style = MaterialTheme.typography.bodyLarge)
+          Text(stringResource(R.string.settings_use_browser_cookies_title), style = MaterialTheme.typography.bodyLarge)
           Text(
-            "Automatically pass YouTube, VK, or Rutube sign-in cookies from the built-in Browser to yt-dlp (no PC needed)",
+            stringResource(R.string.settings_use_browser_cookies_desc),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -2411,14 +2586,14 @@ internal fun EngineSettingsSheet(
       ) {
         Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(modifier = Modifier.width(6.dp))
-        Text("Open YouTube in Browser to sign in")
+        Text(stringResource(R.string.settings_open_youtube_signin))
       }
       Text(
         text =
           if (state.hasCookies) {
-            "cookies.txt is currently attached and merged with Browser cookies."
+            stringResource(R.string.settings_cookies_attached)
           } else {
-            "Optional: attach a manual cookies.txt file if you prefer desktop export."
+            stringResource(R.string.settings_cookies_optional)
           },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2429,19 +2604,25 @@ internal fun EngineSettingsSheet(
           enabled = !state.isDownloading && !state.isPaused,
           modifier = Modifier.weight(1f),
         ) {
-          Text(if (state.hasCookies) "Replace cookies.txt" else "Attach cookies.txt")
+          Text(
+            if (state.hasCookies) {
+              stringResource(R.string.settings_replace_cookies)
+            } else {
+              stringResource(R.string.settings_attach_cookies)
+            },
+          )
         }
         if (state.hasCookies) {
           OutlinedButton(
             onClick = onClearCookiesClicked,
             enabled = !state.isDownloading && !state.isPaused,
           ) {
-            Text("Remove")
+            Text(stringResource(R.string.action_remove))
           }
         }
       }
       TextButton(onClick = onShowCookiesHelp) {
-        Text("How to export cookies.txt?")
+        Text(stringResource(R.string.settings_export_cookies_help))
       }
 
       Spacer(modifier = Modifier.height(16.dp))
@@ -2465,11 +2646,17 @@ private fun AppUpdateDialog(
 
   AlertDialog(
     onDismissRequest = { if (!isDownloading) onDismiss(false) },
-    title = { Text("Update available: ${release.tagName}") },
+    title = { Text(stringResource(R.string.update_dialog_title, release.tagName)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          text = "Installed: v$currentVersion • ${release.title}$sizeLabel",
+          text =
+            stringResource(
+              R.string.update_dialog_installed,
+              currentVersion,
+              release.title,
+              sizeLabel,
+            ),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -2478,7 +2665,7 @@ private fun AppUpdateDialog(
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text(
-            text = release.releaseNotes.ifBlank { "Bug fixes and improvements." },
+            text = release.releaseNotes.ifBlank { stringResource(R.string.update_dialog_notes_empty) },
             style = MaterialTheme.typography.bodySmall,
             modifier =
               Modifier
@@ -2496,13 +2683,18 @@ private fun AppUpdateDialog(
               modifier = Modifier.fillMaxWidth(),
             )
             Text(
-              text = "Downloading ${release.apkFileName}... ${downloadProgressPercent.toInt()}%",
+              text =
+                stringResource(
+                  R.string.update_dialog_downloading,
+                  release.apkFileName,
+                  downloadProgressPercent.toInt(),
+                ),
               style = MaterialTheme.typography.bodySmall,
             )
           }
         } else if (isReadyToInstall) {
           Text(
-            text = "APK downloaded and ready to install.",
+            text = stringResource(R.string.update_dialog_ready),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
           )
@@ -2524,9 +2716,9 @@ private fun AppUpdateDialog(
       ) {
         Text(
           when {
-            isDownloading -> "Downloading..."
-            isReadyToInstall -> "Install APK"
-            else -> "Download & Install"
+            isDownloading -> stringResource(R.string.update_dialog_downloading_btn)
+            isReadyToInstall -> stringResource(R.string.update_dialog_install_apk)
+            else -> stringResource(R.string.update_dialog_download_install)
           },
         )
       }
@@ -2534,15 +2726,15 @@ private fun AppUpdateDialog(
     dismissButton = {
       if (isDownloading) {
         TextButton(onClick = onCancelDownload) {
-          Text("Cancel")
+          Text(stringResource(R.string.action_cancel))
         }
       } else {
         Row {
           TextButton(onClick = { onDismiss(true) }) {
-            Text("Skip")
+            Text(stringResource(R.string.action_skip))
           }
           TextButton(onClick = { onDismiss(false) }) {
-            Text("Later")
+            Text(stringResource(R.string.action_later))
           }
         }
       }
@@ -2571,17 +2763,12 @@ private fun launchApkInstaller(context: Context, apkFile: File) {
 private fun CookiesHelpDialog(onDismiss: () -> Unit) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("How to export cookies.txt") },
+    title = { Text(stringResource(R.string.cookies_help_title)) },
     text = {
-      Text(
-        "1. Sign in to your YouTube account in a browser (e.g. Firefox or Kiwi Browser on Android, or Chrome/Firefox on PC).\n" +
-          "2. Install an extension such as \"Get cookies.txt LOCALLY\".\n" +
-          "3. Open youtube.com and export your cookies.txt file.\n" +
-          "4. Select that file in Settings via \"Attach cookies.txt\".",
-      )
+      Text(stringResource(R.string.cookies_help_body))
     },
     confirmButton = {
-      TextButton(onClick = onDismiss) { Text("Got it") }
+      TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_got_it)) }
     },
   )
 }

@@ -10,6 +10,7 @@ import com.example.videodownloader.data.AndroidNetworkConnectivityMonitor
 import com.example.videodownloader.data.AppPreferences
 import com.example.videodownloader.data.FileDownloadQueueStore
 import com.example.videodownloader.data.GitHubAppUpdateRepository
+import com.example.videodownloader.data.NativeRuntimeRepair
 import com.example.videodownloader.data.NetscapeCookieFormatter
 import com.example.videodownloader.data.NetworkProxyHelper
 import com.example.videodownloader.data.YoutubeDlVideoRepository
@@ -131,8 +132,10 @@ class VideoDownloaderApp : Application() {
     _initState.value = EngineInitState.Initializing
     appScope.launch {
       try {
+        NativeRuntimeRepair.prepareBeforeInit(this@VideoDownloaderApp)
         YoutubeDL.getInstance().init(this@VideoDownloaderApp)
         FFmpeg.getInstance().init(this@VideoDownloaderApp)
+        NativeRuntimeRepair.verifyAndRepairAfterInit(this@VideoDownloaderApp)
         if (checkUpdates && queueManager.state.value.activeTask == null) {
           autoCheckEngineUpdatesIfDue()
         }

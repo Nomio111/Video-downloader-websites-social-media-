@@ -1,7 +1,9 @@
-# Keep yt-dlp and FFmpeg wrappers
--keep class com.yausername.youtubedl_android.** { *; }
--keep class com.yausername.ffmpeg.** { *; }
+# Keep yt-dlp, common helpers, FFmpeg wrappers, and Jackson mappers
+-keep class com.yausername.** { *; }
+-keep class org.apache.commons.compress.** { *; }
+-keep class org.apache.commons.io.** { *; }
 -dontwarn com.yausername.**
+-dontwarn org.apache.commons.**
 
 # Keep Navigation3 keys & Kotlin serialization
 -keep,includedescriptorclasses class com.example.videodownloader.Main { *; }

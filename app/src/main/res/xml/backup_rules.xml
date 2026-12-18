@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
+    <exclude domain="sharedpref" path="youtubedl-android.xml" />
     <exclude domain="file" path="cookies.txt" />
     <exclude domain="file" path="cookies.tmp" />
     <exclude domain="file" path="download_queue_state.json" />

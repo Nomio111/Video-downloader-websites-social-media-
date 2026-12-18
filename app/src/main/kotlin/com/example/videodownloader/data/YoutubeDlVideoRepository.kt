@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import com.yausername.youtubedl_android.YoutubeDLResponse
 import java.io.File
 import java.net.HttpURLConnection
 import java.util.UUID
@@ -370,7 +371,7 @@ class YoutubeDlVideoRepository(
       val executed =
         runCatching {
           val request = YoutubeDLRequest(emptyList()).apply { addOption("--rm-cache-dir") }
-          YoutubeDL.getInstance().execute(request)
+          executeYtDlp(request)
           true
         }.getOrDefault(false)
       val persistentJobsDir = File(appContext.filesDir, "ytdl_jobs")
@@ -563,7 +564,7 @@ class YoutubeDlVideoRepository(
               addOption("--cookies", effectiveCookies.absolutePath)
             }
           }
-        val response = YoutubeDL.getInstance().execute(request, processId)
+        val response = executeYtDlp(request, processId)
         PlaylistJsonParser.parse(url, response.out)
       } catch (canceled: YoutubeDL.CanceledException) {
         throw CancellationException("Playlist fetch cancelled", canceled)
@@ -613,7 +614,7 @@ class YoutubeDlVideoRepository(
               addOption("--cookies", effectiveCookies.absolutePath)
             }
           }
-        val response = YoutubeDL.getInstance().execute(request, processId)
+        val response = executeYtDlp(request, processId)
         VideoPreviewJsonParser.parse(url, response.out)
       } catch (canceled: YoutubeDL.CanceledException) {
         throw CancellationException("Preview fetch cancelled", canceled)
@@ -776,7 +777,7 @@ class YoutubeDlVideoRepository(
             addOption("--cookies", effectiveCookies.absolutePath)
           }
         }
-      YoutubeDL.getInstance().execute(request, processId).out
+      executeYtDlp(request, processId).out
     } finally {
       runCatching { tempCookies.delete() }
     }
@@ -1584,7 +1585,7 @@ class YoutubeDlVideoRepository(
       )
     var lastEmittedTime = 0L
     val response =
-      YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
+      executeYtDlp(request, processId) { progress, etaInSeconds, line ->
         val now = System.currentTimeMillis()
         if (now - lastEmittedTime >= 200L) {
           lastEmittedTime = now
@@ -1667,6 +1668,24 @@ class YoutubeDlVideoRepository(
     }
     if (control.cancelledFlag.get()) {
       throw CancellationException("Download cancelled")
+    }
+  }
+
+  private fun executeYtDlp(
+    request: YoutubeDLRequest,
+    processId: String? = null,
+    callback: ((Float, Long, String) -> Unit)? = null,
+  ): YoutubeDLResponse {
+    NativeRuntimeRepair.ensurePythonRuntimeBeforeExecute(appContext)
+    return try {
+      YoutubeDL.getInstance().execute(request, processId, callback)
+    } catch (err: Exception) {
+      if (NativeRuntimeRepair.isNativeLinkError(err)) {
+        NativeRuntimeRepair.forceReinstallPythonRuntime(appContext)
+        YoutubeDL.getInstance().execute(request, processId, callback)
+      } else {
+        throw err
+      }
     }
   }
 

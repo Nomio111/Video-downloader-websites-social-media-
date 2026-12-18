@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.DeezerLinkParser
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.MusicSearchResult
@@ -28,6 +29,7 @@ data class MusicUiState(
   val errorMessage: String? = null,
   val collectionTitle: String? = null,
   val isSpotifyCollection: Boolean = false,
+  val isTruncated: Boolean = false,
   val tracks: List<MusicSearchResult> = emptyList(),
   val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
   val selectedBitrate: AudioBitrate = AudioBitrate.AUTO,
@@ -118,8 +120,11 @@ class MusicViewModel(
       _uiState.update { it.copy(queryInput = query) }
     }
 
-    val isSpotify = SpotifyLinkParser.isSpotifyUrl(query)
-    if (!isSpotify && initialEngineState.value !is EngineInitState.Ready) {
+    val isSpotifyOrDeezer =
+      SpotifyLinkParser.isSpotifyUrl(query) ||
+        DeezerLinkParser.isDeezerUrl(query) ||
+        _uiState.value.selectedSource == MusicSource.DEEZER
+    if (!isSpotifyOrDeezer && initialEngineState.value !is EngineInitState.Ready) {
       _uiState.update {
         it.copy(errorMessage = "Downloader engine is still starting, please wait a moment.")
       }
@@ -136,6 +141,7 @@ class MusicViewModel(
             errorMessage = null,
             collectionTitle = null,
             isSpotifyCollection = false,
+            isTruncated = false,
           )
         }
         try {
@@ -146,6 +152,7 @@ class MusicViewModel(
               it.copy(
                 isSearching = false,
                 tracks = emptyList(),
+                isTruncated = false,
                 errorMessage = "No matching tracks found for \"$query\".",
               )
             }
@@ -155,6 +162,7 @@ class MusicViewModel(
                 isSearching = false,
                 collectionTitle = result.collectionTitle,
                 isSpotifyCollection = result.isSpotifyCollection,
+                isTruncated = result.isTruncated,
                 tracks = result.tracks,
                 errorMessage = null,
               )

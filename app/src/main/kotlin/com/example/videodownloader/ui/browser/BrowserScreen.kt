@@ -138,6 +138,22 @@ import kotlinx.coroutines.delay
 private const val DESKTOP_USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+/** Mutable callback holder updated on every composition so a reused WebView never calls disposed closures. */
+internal class BrowserWebViewCallbacks {
+  var onPageStarted: (String?) -> Unit = {}
+  var onPageFinished: (String?, Boolean, Boolean) -> Unit = { _, _, _ -> }
+  var onNavigationHistoryChanged: (String?, Boolean, Boolean) -> Unit = { _, _, _ -> }
+  var onTitleChanged: (String?) -> Unit = {}
+  var onProgressChanged: (Int) -> Unit = {}
+  var onNetworkRequest: (String, String?, Map<String, String>) -> Unit = { _, _, _ -> }
+  var shouldBlockSubresource: (String) -> Boolean = { false }
+  var shouldBlockNavigation: (String) -> Boolean = { false }
+  var onAdRedirectBlocked: (String) -> Unit = {}
+  var onPopupBlocked: (String?) -> Unit = {}
+  var onFullscreenChanged: (Boolean) -> Unit = {}
+  var onFileDownloadTriggered: (String, String?, String?, String?, Long) -> Unit = { _, _, _, _, _ -> }
+}
+
 /** Holds a reusable WebView instance across tab switches so page playback and streams stay intact. */
 @Stable
 class BrowserWebViewHolder {
@@ -149,6 +165,8 @@ class BrowserWebViewHolder {
     internal set
   var customViewCallback: WebChromeClient.CustomViewCallback? = null
     internal set
+  internal var currentRootContainer: FrameLayout? = null
+  internal val callbacks = BrowserWebViewCallbacks()
 
   fun effectiveUserAgent(isDesktopMode: Boolean): String =
     if (isDesktopMode) DESKTOP_USER_AGENT else mobileUserAgent
@@ -166,8 +184,11 @@ class BrowserWebViewHolder {
       customViewCallback?.onCustomViewHidden()
       customViewCallback = null
       currentCustomView = null
+      currentRootContainer = null
       webView?.let { view ->
         (view.parent as? ViewGroup)?.removeView(view)
+        view.setDownloadListener(null)
+        view.webChromeClient = null
         view.stopLoading()
         view.destroy()
       }
@@ -272,7 +293,7 @@ fun BrowserScreen(
   }
 
   // Run a delayed follow-up DOM scan to catch lazy-mounted iframes or players added after load.
-  LaunchedEffect(state.currentUrl, state.isLoading) {
+  LaunchedEffect(state.currentUrl, state.isLoading, state.spaScanNonce) {
     if (!state.isOnStartPage && !state.isLoading && state.currentUrl != null) {
       delay(1400L)
       runDomScan()
@@ -400,11 +421,16 @@ fun BrowserScreen(
           EmbeddedWebView(
             webViewHolder = webViewHolder,
             pendingNavigationUrl = state.pendingNavigationUrl,
+            pendingNavigationReferer = state.pendingNavigationReferer,
             isDesktopMode = state.isDesktopMode,
             onPendingNavigationConsumed = viewModel::consumePendingNavigation,
-            onPageStarted = viewModel::onPageStarted,
+            onPageStarted = { url ->
+              viewModel.onPageStarted(url)
+              webViewHolder.webView?.evaluateJavascript(BrowserDomScanner.networkHookScript, null)
+            },
             onPageFinished = { url, canBack, canFwd ->
               viewModel.onPageFinished(url, canBack, canFwd)
+              webViewHolder.webView?.evaluateJavascript(BrowserDomScanner.networkHookScript, null)
               runDomScan()
             },
             onNavigationHistoryChanged = viewModel::onNavigationHistoryChanged,
@@ -648,7 +674,7 @@ fun BrowserScreen(
       onClearDetected = viewModel::clearDetectedMedia,
       onOpenEmbedFrame = { embedUrl ->
         showDetectedSheet = false
-        viewModel.openUrl(embedUrl)
+        viewModel.openUrl(embedUrl, refererUrl = state.currentUrl)
       },
       onDownloadDetected = { media, timeRange ->
         val options =
@@ -1235,6 +1261,7 @@ private fun AddQuickSiteDialog(
 private fun EmbeddedWebView(
   webViewHolder: BrowserWebViewHolder,
   pendingNavigationUrl: String?,
+  pendingNavigationReferer: String?,
   isDesktopMode: Boolean,
   onPendingNavigationConsumed: () -> Unit,
   onPageStarted: (String?) -> Unit,
@@ -1250,23 +1277,26 @@ private fun EmbeddedWebView(
   onFullscreenChanged: (Boolean) -> Unit,
   onFileDownloadTriggered: (String, String?, String?, String?, Long) -> Unit,
 ) {
-  val latestOnPageStarted by rememberUpdatedState(onPageStarted)
-  val latestOnPageFinished by rememberUpdatedState(onPageFinished)
-  val latestOnNavigationHistoryChanged by rememberUpdatedState(onNavigationHistoryChanged)
-  val latestOnTitleChanged by rememberUpdatedState(onTitleChanged)
-  val latestOnProgressChanged by rememberUpdatedState(onProgressChanged)
-  val latestOnNetworkRequest by rememberUpdatedState(onNetworkRequest)
-  val latestShouldBlockSubresource by rememberUpdatedState(shouldBlockSubresource)
-  val latestShouldBlockNavigation by rememberUpdatedState(shouldBlockNavigation)
-  val latestOnAdRedirectBlocked by rememberUpdatedState(onAdRedirectBlocked)
-  val latestOnPopupBlocked by rememberUpdatedState(onPopupBlocked)
-  val latestOnFullscreenChanged by rememberUpdatedState(onFullscreenChanged)
-  val latestOnFileDownloadTriggered by rememberUpdatedState(onFileDownloadTriggered)
+  webViewHolder.callbacks.apply {
+    this.onPageStarted = onPageStarted
+    this.onPageFinished = onPageFinished
+    this.onNavigationHistoryChanged = onNavigationHistoryChanged
+    this.onTitleChanged = onTitleChanged
+    this.onProgressChanged = onProgressChanged
+    this.onNetworkRequest = onNetworkRequest
+    this.shouldBlockSubresource = shouldBlockSubresource
+    this.shouldBlockNavigation = shouldBlockNavigation
+    this.onAdRedirectBlocked = onAdRedirectBlocked
+    this.onPopupBlocked = onPopupBlocked
+    this.onFullscreenChanged = onFullscreenChanged
+    this.onFileDownloadTriggered = onFileDownloadTriggered
+  }
 
   AndroidView(
     modifier = Modifier.fillMaxSize(),
     factory = { context ->
       val rootContainer = FrameLayout(context)
+      webViewHolder.currentRootContainer = rootContainer
       val existing = webViewHolder.webView
       val webView =
         if (existing != null) {
@@ -1277,26 +1307,7 @@ private fun EmbeddedWebView(
           createConfiguredWebView(
             context = context,
             holder = webViewHolder,
-            rootContainer = rootContainer,
             isDesktopMode = isDesktopMode,
-            onPageStarted = { latestOnPageStarted(it) },
-            onPageFinished = { url, canBack, canFwd -> latestOnPageFinished(url, canBack, canFwd) },
-            onNavigationHistoryChanged = { url, canBack, canFwd ->
-              latestOnNavigationHistoryChanged(url, canBack, canFwd)
-            },
-            onTitleChanged = { latestOnTitleChanged(it) },
-            onProgressChanged = { latestOnProgressChanged(it) },
-            onNetworkRequest = { url, method, headers ->
-              latestOnNetworkRequest(url, method, headers)
-            },
-            shouldBlockSubresource = { latestShouldBlockSubresource(it) },
-            shouldBlockNavigation = { latestShouldBlockNavigation(it) },
-            onAdRedirectBlocked = { latestOnAdRedirectBlocked(it) },
-            onPopupBlocked = { latestOnPopupBlocked(it) },
-            onFullscreenChanged = { latestOnFullscreenChanged(it) },
-            onFileDownloadTriggered = { url, ua, disp, mime, len ->
-              latestOnFileDownloadTriggered(url, ua, disp, mime, len)
-            },
           ).also { created ->
             webViewHolder.webView = created
           }
@@ -1318,12 +1329,20 @@ private fun EmbeddedWebView(
         webView.settings.userAgentString = desiredUa
       }
       if (!pendingNavigationUrl.isNullOrBlank()) {
-        webView.loadUrl(pendingNavigationUrl)
+        val ref = pendingNavigationReferer?.takeIf { it.isNotBlank() }
+        if (ref != null) {
+          webView.loadUrl(pendingNavigationUrl, mapOf("Referer" to ref))
+        } else {
+          webView.loadUrl(pendingNavigationUrl)
+        }
         onPendingNavigationConsumed()
       }
     },
     onRelease = { rootContainer ->
       webViewHolder.pause()
+      if (webViewHolder.currentRootContainer === rootContainer) {
+        webViewHolder.currentRootContainer = null
+      }
       rootContainer.removeAllViews()
     },
   )
@@ -1333,20 +1352,7 @@ private fun EmbeddedWebView(
 private fun createConfiguredWebView(
   context: Context,
   holder: BrowserWebViewHolder,
-  rootContainer: FrameLayout,
   isDesktopMode: Boolean,
-  onPageStarted: (String?) -> Unit,
-  onPageFinished: (String?, Boolean, Boolean) -> Unit,
-  onNavigationHistoryChanged: (String?, Boolean, Boolean) -> Unit,
-  onTitleChanged: (String?) -> Unit,
-  onProgressChanged: (Int) -> Unit,
-  onNetworkRequest: (String, String?, Map<String, String>) -> Unit,
-  shouldBlockSubresource: (String) -> Boolean,
-  shouldBlockNavigation: (String) -> Boolean,
-  onAdRedirectBlocked: (String) -> Unit,
-  onPopupBlocked: (String?) -> Unit,
-  onFullscreenChanged: (Boolean) -> Unit,
-  onFileDownloadTriggered: (String, String?, String?, String?, Long) -> Unit,
 ): WebView {
   val rawDefaultUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
   val cleanMobileUa = rawDefaultUa.replace("; wv)", ")").replace("; wv;", ";")
@@ -1385,8 +1391,8 @@ private fun createConfiguredWebView(
           val url = request?.url?.toString() ?: return false
           val scheme = request.url?.scheme?.lowercase()
           if (scheme == "http" || scheme == "https") {
-            if (request.isForMainFrame && shouldBlockNavigation(url)) {
-              onAdRedirectBlocked(url)
+            if (request.isForMainFrame && holder.callbacks.shouldBlockNavigation(url)) {
+              holder.callbacks.onAdRedirectBlocked(url)
               return true
             }
             return false
@@ -1399,7 +1405,7 @@ private fun createConfiguredWebView(
                 ?.getOrNull(1)
                 ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() }
             val safeFallback = UrlParser.extractUrl(fallback)
-            if (safeFallback != null && !shouldBlockNavigation(safeFallback)) {
+            if (safeFallback != null && !holder.callbacks.shouldBlockNavigation(safeFallback)) {
               view?.loadUrl(safeFallback)
             }
           }
@@ -1408,17 +1414,17 @@ private fun createConfiguredWebView(
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
           super.onPageStarted(view, url, favicon)
-          onPageStarted(url)
+          holder.callbacks.onPageStarted(url)
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
           super.onPageFinished(view, url)
-          onPageFinished(url, view?.canGoBack() == true, view?.canGoForward() == true)
+          holder.callbacks.onPageFinished(url, view?.canGoBack() == true, view?.canGoForward() == true)
         }
 
         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
           super.doUpdateVisitedHistory(view, url, isReload)
-          onNavigationHistoryChanged(url, view?.canGoBack() == true, view?.canGoForward() == true)
+          holder.callbacks.onNavigationHistoryChanged(url, view?.canGoBack() == true, view?.canGoForward() == true)
         }
 
         override fun shouldInterceptRequest(
@@ -1427,10 +1433,10 @@ private fun createConfiguredWebView(
         ): WebResourceResponse? {
           if (request == null) return null
           val url = request.url.toString()
-          if (!request.isForMainFrame && shouldBlockSubresource(url)) {
+          if (!request.isForMainFrame && holder.callbacks.shouldBlockSubresource(url)) {
             return emptyAdBlockResponse()
           }
-          onNetworkRequest(
+          holder.callbacks.onNetworkRequest(
             url,
             request.method,
             request.requestHeaders.orEmpty(),
@@ -1442,11 +1448,11 @@ private fun createConfiguredWebView(
     webChromeClient =
       object : WebChromeClient() {
         override fun onReceivedTitle(view: WebView?, title: String?) {
-          onTitleChanged(title)
+          holder.callbacks.onTitleChanged(title)
         }
 
         override fun onProgressChanged(view: WebView?, newProgress: Int) {
-          onProgressChanged(newProgress)
+          holder.callbacks.onProgressChanged(newProgress)
         }
 
         override fun onCreateWindow(
@@ -1458,7 +1464,7 @@ private fun createConfiguredWebView(
           if (isUserGesture) {
             val extraUrl = view?.hitTestResult?.extra
             if (!extraUrl.isNullOrBlank()) {
-              onPopupBlocked(extraUrl)
+              holder.callbacks.onPopupBlocked(extraUrl)
             }
           }
           return false
@@ -1470,33 +1476,34 @@ private fun createConfiguredWebView(
             callback?.onCustomViewHidden()
             return
           }
+          val container = holder.currentRootContainer ?: return
           holder.currentCustomView = view
           holder.customViewCallback = callback
-          rootContainer.addView(
+          container.addView(
             view,
             FrameLayout.LayoutParams(
               FrameLayout.LayoutParams.MATCH_PARENT,
               FrameLayout.LayoutParams.MATCH_PARENT,
             ),
           )
-          onFullscreenChanged(true)
+          holder.callbacks.onFullscreenChanged(true)
         }
 
         override fun onHideCustomView() {
           val custom = holder.currentCustomView
           if (custom != null) {
-            rootContainer.removeView(custom)
+            (custom.parent as? ViewGroup)?.removeView(custom)
             holder.currentCustomView = null
           }
           holder.customViewCallback?.onCustomViewHidden()
           holder.customViewCallback = null
-          onFullscreenChanged(false)
+          holder.callbacks.onFullscreenChanged(false)
         }
       }
 
     setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
       if (!url.isNullOrBlank()) {
-        onFileDownloadTriggered(url, userAgent, contentDisposition, mimeType, contentLength)
+        holder.callbacks.onFileDownloadTriggered(url, userAgent, contentDisposition, mimeType, contentLength)
       }
     }
   }
@@ -2042,7 +2049,9 @@ private fun DetectedMediaCard(
           }
         Surface(
           color =
-            if (isDocument || isAudio || isGif) {
+            if (media.isDrmProtected) {
+              MaterialTheme.colorScheme.errorContainer
+            } else if (isDocument || isAudio || isGif) {
               MaterialTheme.colorScheme.secondaryContainer
             } else {
               MaterialTheme.colorScheme.primaryContainer
@@ -2050,11 +2059,13 @@ private fun DetectedMediaCard(
           shape = RoundedCornerShape(6.dp),
         ) {
           Text(
-            text = badgeText,
+            text = if (media.isDrmProtected) "$badgeText • DRM" else badgeText,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color =
-              if (isDocument || isAudio || isGif) {
+              if (media.isDrmProtected) {
+                MaterialTheme.colorScheme.onErrorContainer
+              } else if (isDocument || isAudio || isGif) {
                 MaterialTheme.colorScheme.onSecondaryContainer
               } else {
                 MaterialTheme.colorScheme.onPrimaryContainer
@@ -2120,6 +2131,14 @@ private fun DetectedMediaCard(
         }
       }
 
+      media.isDrmProtected.takeIf { it }?.let {
+        Text(
+          text = "DRM-protected stream (cannot be decrypted directly)",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.error,
+        )
+      }
+
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = onDownload, modifier = Modifier.weight(1f)) {
           Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -2170,7 +2189,7 @@ private fun buildDetectedDownloadOptions(
   val isDocument = media.type == DetectedMediaType.DOCUMENT
   val isAudio = media.type == DetectedMediaType.AUDIO
   val isGif = media.type == DetectedMediaType.GIF
-  val cookiesMap = collectBrowserCookies(media.url, media.pageUrl)
+  val cookiesMap = collectBrowserCookies(media.url, media.pageUrl, media.referer)
   val resolvedTitle =
     if (isDocument || isAudio || isGif) {
       media.title?.takeIf { it.isNotBlank() }

@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfDocument
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
@@ -16,12 +17,25 @@ import kotlinx.coroutines.CancellationException
 /** Compiles downloaded manga page images into a multi-page PDF document using Android PdfDocument. */
 object AndroidPdfPageCompiler {
   private const val MAX_PAGE_WIDTH = 1800
+  private const val MAX_PAGE_HEIGHT = 2400
+  private const val MAX_PAGE_PIXELS = 4_000_000L
 
   fun compilePagesToPdf(pageFiles: List<File>, outputPdf: File) {
+    compilePagesToPdf(pageFiles, outputPdf, isPaused = { false }, isCancelled = { false })
+  }
+
+  fun compilePagesToPdf(
+    pageFiles: List<File>,
+    outputPdf: File,
+    isPaused: () -> Boolean,
+    isCancelled: () -> Boolean,
+  ) {
     require(pageFiles.isNotEmpty()) { "No manga pages downloaded" }
     val document = PdfDocument()
     try {
       pageFiles.forEachIndexed { index, file ->
+        if (isCancelled()) throw CancellationException("Download cancelled")
+        if (isPaused()) throw DownloadPausedException()
         val bitmap = decodeBoundedBitmap(file) ?: return@forEachIndexed
         try {
           val pageInfo = PdfDocument.PageInfo.Builder(bitmap.width, bitmap.height, index + 1).create()
@@ -49,8 +63,12 @@ object AndroidPdfPageCompiler {
   private fun decodeBoundedBitmap(file: File): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sampleSize = 1
-    while (bounds.outWidth / sampleSize > MAX_PAGE_WIDTH) {
+    while (bounds.outWidth / sampleSize > MAX_PAGE_WIDTH ||
+      bounds.outHeight / sampleSize > MAX_PAGE_HEIGHT ||
+      ((bounds.outWidth.toLong() / sampleSize) * (bounds.outHeight.toLong() / sampleSize)) > MAX_PAGE_PIXELS
+    ) {
       sampleSize *= 2
     }
     val decodeOpts =
@@ -181,27 +199,34 @@ object BookDocumentDownloader {
     chapterIds.forEachIndexed { chIndex, chapterId ->
       checkPauseOrCancel(isPaused, isCancelled)
       val manifestFile = File(pagesDir, String.format(Locale.US, "ch%03d.urls", chIndex + 1))
-      val imageUrls =
-        if (manifestFile.isFile && manifestFile.length() > 0L) {
+      var loadedFromCache = manifestFile.isFile && manifestFile.length() > 0L
+      var imageUrls =
+        if (loadedFromCache) {
           manifestFile.readLines(Charsets.UTF_8).map { it.trim() }.filter { it.isNotEmpty() }
         } else {
-          val statusMsg =
-            if (totalChapters == 1) {
-              "Loading manga chapter pages..."
-            } else {
-              "Loading chapter ${chIndex + 1}/$totalChapters..."
-            }
-          onProgress(DownloadProgress(-1f, -1L, statusMsg))
-          val loaded =
-            mangaPageLoader(chapterId)?.imageUrls.orEmpty().ifEmpty {
-              throw IllegalStateException("No downloadable pages found for chapter ${chIndex + 1}.")
-            }
-          runCatching { manifestFile.writeText(loaded.joinToString("\n"), Charsets.UTF_8) }
-          loaded
+          emptyList()
         }
+      if (imageUrls.isEmpty()) {
+        loadedFromCache = false
+        val statusMsg =
+          if (totalChapters == 1) {
+            "Loading manga chapter pages..."
+          } else {
+            "Loading chapter ${chIndex + 1}/$totalChapters..."
+          }
+        onProgress(DownloadProgress(-1f, -1L, statusMsg))
+        imageUrls =
+          mangaPageLoader(chapterId)?.imageUrls.orEmpty().ifEmpty {
+            throw IllegalStateException("No downloadable pages found for chapter ${chIndex + 1}.")
+          }
+        runCatching { manifestFile.writeText(imageUrls.joinToString("\n"), Charsets.UTF_8) }
+      }
 
+      var refreshedChapterUrls = false
       val totalPages = imageUrls.size.coerceAtLeast(1)
-      imageUrls.forEachIndexed { pageIndex, pageUrl ->
+      var pageIndex = 0
+      while (pageIndex < imageUrls.size) {
+        val pageUrl = imageUrls[pageIndex]
         checkPauseOrCancel(isPaused, isCancelled)
         val ext =
           pageUrl.substringBefore('?').substringAfterLast('.', "jpg")
@@ -216,17 +241,43 @@ object BookDocumentDownloader {
           }
         val pageFile = File(pagesDir, fileName)
         if (!pageFile.isFile || pageFile.length() == 0L) {
-          downloadBinaryWithResume(
-            urlStr = pageUrl,
-            targetFile = pageFile,
-            supportRangeResume = false,
-            headers = options.headers,
-            fallbackPageUrl = options.pageUrl,
-            isPaused = isPaused,
-            isCancelled = isCancelled,
-            activeConnectionRef = activeConnectionRef,
-            onBytesProgress = null,
-          )
+          val pagePartFile = File(pagesDir, "$fileName.part")
+          try {
+            downloadBinaryWithResume(
+              urlStr = pageUrl,
+              targetFile = pagePartFile,
+              supportRangeResume = false,
+              headers = options.headers,
+              fallbackPageUrl = options.pageUrl,
+              rejectHtmlResponse = true,
+              isPaused = isPaused,
+              isCancelled = isCancelled,
+              activeConnectionRef = activeConnectionRef,
+              onBytesProgress = null,
+            )
+            if (pageFile.exists()) pageFile.delete()
+            if (!pagePartFile.renameTo(pageFile)) {
+              pagePartFile.copyTo(pageFile, overwrite = true)
+              pagePartFile.delete()
+            }
+          } catch (e: Exception) {
+            runCatching { pagePartFile.delete() }
+            val msg = e.message.orEmpty()
+            val isExpiredUrl =
+              msg.contains("HTTP Error 403") || msg.contains("HTTP Error 404") || msg.contains("HTTP Error 410")
+            if (loadedFromCache && !refreshedChapterUrls && isExpiredUrl) {
+              refreshedChapterUrls = true
+              loadedFromCache = false
+              runCatching { manifestFile.delete() }
+              val freshUrls = mangaPageLoader(chapterId)?.imageUrls.orEmpty()
+              if (freshUrls.isNotEmpty()) {
+                runCatching { manifestFile.writeText(freshUrls.joinToString("\n"), Charsets.UTF_8) }
+                imageUrls = freshUrls
+                continue
+              }
+            }
+            throw e
+          }
         }
         allPageFiles += pageFile
         val fraction =
@@ -243,6 +294,7 @@ object BookDocumentDownloader {
             "Ch. ${chIndex + 1}/$totalChapters • page ${pageIndex + 1}/$totalPages"
           }
         onProgress(DownloadProgress(pct, -1L, label))
+        pageIndex++
       }
     }
 
@@ -257,7 +309,7 @@ object BookDocumentDownloader {
     return if (options.preferredBookFormat == BookFormat.CBZ) {
       onProgress(DownloadProgress(98f, -1L, "Packing CBZ archive..."))
       val cbzOut = File(outputDir, "$baseName.cbz")
-      packPagesAsCbz(allPageFiles, cbzOut)
+      packPagesAsCbz(allPageFiles, cbzOut, isPaused = isPaused, isCancelled = isCancelled)
       onProgress(DownloadProgress(100f, 0L, "Completed"))
       cbzOut
     } else {
@@ -269,10 +321,16 @@ object BookDocumentDownloader {
     }
   }
 
-  internal fun packPagesAsCbz(pageFiles: List<File>, outputCbz: File) {
+  internal fun packPagesAsCbz(
+    pageFiles: List<File>,
+    outputCbz: File,
+    isPaused: () -> Boolean = { false },
+    isCancelled: () -> Boolean = { false },
+  ) {
     require(pageFiles.isNotEmpty()) { "No pages to pack into CBZ" }
     ZipOutputStream(FileOutputStream(outputCbz)).use { zos ->
       pageFiles.forEach { pageFile ->
+        checkPauseOrCancel(isPaused, isCancelled)
         zos.putNextEntry(ZipEntry(pageFile.name))
         pageFile.inputStream().use { input -> input.copyTo(zos) }
         zos.closeEntry()
@@ -292,9 +350,14 @@ object BookDocumentDownloader {
     activeConnectionRef: AtomicReference<HttpURLConnection?>,
     onProgress: (DownloadProgress) -> Unit,
   ): File {
+    val cleanFallbackName =
+      fallbackName.substringAfterLast('/').substringAfterLast('\\')
+        .substringBeforeLast('.')
+        .let { MediaSniffer.sanitizeFileTitle(it)?.replace(' ', '_') }
+        ?: "book"
     val cleanTitle =
       MediaSniffer.sanitizeFileTitle(baseTitle)?.replace(' ', '_')
-        ?: fallbackName.substringBeforeLast('.').ifBlank { "book" }
+        ?: cleanFallbackName
     val targetFile = File(outputDir, "$cleanTitle.$fallbackExt")
     val partFile = File(outputDir, "$cleanTitle.$fallbackExt.part")
     val startTimeMs = System.currentTimeMillis()
@@ -304,6 +367,7 @@ object BookDocumentDownloader {
       supportRangeResume = true,
       headers = headers,
       fallbackPageUrl = headers?.referer,
+      rejectHtmlResponse = fallbackExt != "html" && fallbackExt != "htm",
       isPaused = isPaused,
       isCancelled = isCancelled,
       activeConnectionRef = activeConnectionRef,
@@ -321,6 +385,7 @@ object BookDocumentDownloader {
         }
       onProgress(DownloadProgress(pct, eta, line))
     }
+    if (targetFile.exists()) targetFile.delete()
     if (!partFile.renameTo(targetFile)) {
       partFile.copyTo(targetFile, overwrite = true)
       partFile.delete()
@@ -334,20 +399,21 @@ object BookDocumentDownloader {
     supportRangeResume: Boolean,
     headers: DownloadHttpHeaders? = null,
     fallbackPageUrl: String? = null,
+    rejectHtmlResponse: Boolean = false,
     isPaused: () -> Boolean,
     isCancelled: () -> Boolean,
     activeConnectionRef: AtomicReference<HttpURLConnection?>,
     onBytesProgress: ((downloaded: Long, total: Long) -> Unit)?,
   ) {
     checkPauseOrCancel(isPaused, isCancelled)
-    val existingBytes = if (supportRangeResume && targetFile.isFile) targetFile.length() else 0L
+    var existingBytes = if (supportRangeResume && targetFile.isFile) targetFile.length() else 0L
     var currentUrl = urlStr
     var conn: HttpURLConnection? = null
     try {
       for (hop in 0..5) {
         checkPauseOrCancel(isPaused, isCancelled)
         val nextConn =
-          (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+          NetworkProxyHelper.openConnection(currentUrl).apply {
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             instanceFollowRedirects = false
@@ -375,11 +441,31 @@ object BookDocumentDownloader {
           continue
         }
         if (code == 416 && existingBytes > 0L) {
-          return
+          val totalFromRange =
+            nextConn.getHeaderField("Content-Range")
+              ?.substringAfterLast('/')
+              ?.trim()
+              ?.takeIf { it != "*" }
+              ?.toLongOrNull()
+          nextConn.disconnect()
+          if (totalFromRange != null && totalFromRange == existingBytes) {
+            return
+          }
+          existingBytes = 0L
+          runCatching { targetFile.delete() }
+          currentUrl = urlStr
+          continue
         }
         if (code !in 200..299) {
           throw IllegalStateException("HTTP Error $code while downloading file")
         }
+        val responseMime = nextConn.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        if (rejectHtmlResponse &&
+          (responseMime.startsWith("text/html") || responseMime == "application/xhtml+xml")
+        ) {
+          throw IllegalStateException("Server returned HTML page instead of downloadable file ($responseMime)")
+        }
+
         val append = supportRangeResume && code == 206 && existingBytes > 0L
         val baseOffset = if (append) existingBytes else 0L
         val contentLen = nextConn.contentLengthLong.takeIf { it > 0L } ?: -1L
@@ -406,6 +492,9 @@ object BookDocumentDownloader {
             }
           }
         }
+        if (totalBytes > 0L && downloaded < totalBytes) {
+          throw IOException("Incomplete document download: $downloaded of $totalBytes bytes")
+        }
         if (targetFile.length() <= 0L) {
           throw IllegalStateException("Downloaded document was empty")
         }
@@ -429,15 +518,23 @@ object BookDocumentDownloader {
     val map = headers?.cookiesByUrl.orEmpty()
     if (map.isEmpty()) return null
     map[currentUrl]?.takeIf { it.isNotBlank() }?.let { return it }
-    map[initialUrl]?.takeIf { it.isNotBlank() }?.let { return it }
-    fallbackPageUrl?.let { map[it] }?.takeIf { it.isNotBlank() }?.let { return it }
-    val targetHost = runCatching { URL(currentUrl).host?.lowercase() }.getOrNull()
-    if (targetHost != null) {
-      map.entries.firstOrNull { (k, v) ->
-        v.isNotBlank() && runCatching { URL(k).host?.lowercase() == targetHost }.getOrDefault(false)
-      }?.value?.let { return it }
+    val targetHost = runCatching { URL(currentUrl).host?.lowercase() }.getOrNull() ?: return null
+    map.entries.firstOrNull { (k, v) ->
+      v.isNotBlank() &&
+        runCatching {
+          val kh = URL(k).host?.lowercase() ?: return@runCatching false
+          kh == targetHost || targetHost.endsWith(".$kh") || kh.endsWith(".$targetHost")
+        }.getOrDefault(false)
+    }?.value?.let { return it }
+    val initialHost = runCatching { URL(initialUrl).host?.lowercase() }.getOrNull()
+    if (initialHost != null && (initialHost == targetHost || targetHost.endsWith(".$initialHost"))) {
+      map[initialUrl]?.takeIf { it.isNotBlank() }?.let { return it }
     }
-    return map.values.firstOrNull { it.isNotBlank() }
+    val fallbackHost = fallbackPageUrl?.let { runCatching { URL(it).host?.lowercase() }.getOrNull() }
+    if (fallbackHost != null && (fallbackHost == targetHost || targetHost.endsWith(".$fallbackHost"))) {
+      fallbackPageUrl.let { map[it] }?.takeIf { it.isNotBlank() }?.let { return it }
+    }
+    return null
   }
 
   private fun checkPauseOrCancel(

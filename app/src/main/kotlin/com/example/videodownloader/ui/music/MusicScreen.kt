@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -59,15 +60,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.videodownloader.R
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DownloadRequestOptions
@@ -96,6 +98,7 @@ fun MusicScreen(
   queueStatusMessage: String? = null,
   queueErrorMessage: String? = null,
   onOpenDownloaderTab: () -> Unit = {},
+  onOpenSettings: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -115,14 +118,20 @@ fun MusicScreen(
       TopAppBar(
         title = {
           Text(
-            text = "Music",
+            text = stringResource(R.string.title_music),
             modifier = Modifier.padding(start = 8.dp),
           )
+        },
+        actions = {
+          IconButton(onClick = onOpenSettings) {
+            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
+          }
         },
         colors =
           TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
           ),
       )
     },
@@ -138,8 +147,8 @@ fun MusicScreen(
           value = state.queryInput,
           onValueChange = viewModel::onQueryChanged,
           modifier = Modifier.fillMaxWidth(),
-          label = { Text("Song, artist, or Spotify link") },
-          placeholder = { Text("e.g. Linkin Park Numb or open.spotify.com/...") },
+          label = { Text(stringResource(R.string.music_search_label)) },
+          placeholder = { Text("e.g. Linkin Park Numb, open.spotify.com/... or deezer.com/...") },
           singleLine = true,
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
           keyboardActions =
@@ -256,7 +265,7 @@ fun MusicScreen(
           } else {
             Icon(Icons.Default.Search, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Find music")
+            Text(stringResource(R.string.music_find_btn))
           }
         }
       }
@@ -329,6 +338,22 @@ fun MusicScreen(
                 }
               }
             }
+          }
+        }
+      }
+
+      if (state.isTruncated) {
+        item {
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = stringResource(R.string.music_spotify_truncated),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onTertiaryContainer,
+              modifier = Modifier.padding(12.dp),
+            )
           }
         }
       }
@@ -442,12 +467,13 @@ private fun MusicTrackCard(
 
 @Composable
 private fun MusicArtworkThumbnail(url: String?) {
+  val context = LocalContext.current
   var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
 
   LaunchedEffect(url) {
     bitmap =
       if (!url.isNullOrBlank()) {
-        loadRemoteImageBitmap(url)
+        loadRemoteImageBitmap(url, context)
       } else {
         null
       }

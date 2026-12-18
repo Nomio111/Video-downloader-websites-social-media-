@@ -186,6 +186,128 @@ object CinemaJsonParser {
     }
   }
 
+  fun parseAniLibriaSearchJson(jsonText: String): List<CinemaSearchResult> {
+    val root = parseObj(jsonText) ?: return emptyList()
+    val list = root.array("list").ifEmpty { root.array("data") }
+    return list.mapNotNull { node ->
+      val obj = node as? PlaylistJsonParser.JsonValue.Obj ?: return@mapNotNull null
+      val id = obj.long("id")?.toString() ?: obj.string("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+      val names = obj.obj("names")
+      val ruName = names?.string("ru")?.trim()?.takeIf { it.isNotEmpty() }
+      val enName = names?.string("en")?.trim()?.takeIf { it.isNotEmpty() }
+      val title = ruName ?: enName ?: obj.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+      val year = obj.obj("season")?.int("year")?.takeIf { it > 0 }?.toString()
+        ?: obj.int("year")?.takeIf { it > 0 }?.toString()
+      val posterPath =
+        obj.obj("posters")?.obj("medium")?.string("url")
+          ?: obj.obj("posters")?.obj("small")?.string("url")
+          ?: obj.obj("poster")?.string("src")
+      val thumb = resolveAniLibriaUrl(posterPath)
+      val episodesCount = obj.obj("player")?.obj("episodes")?.int("last")
+      val categoryLabel =
+        if (episodesCount != null && episodesCount > 0) "AniLibria • $episodesCount ep." else "AniLibria"
+
+      CinemaSearchResult(
+        id = "al_$id",
+        title = title,
+        author = "AniLibria",
+        authorId = "anilibria:$id",
+        categoryLabel = categoryLabel,
+        year = year,
+        durationSeconds = null,
+        thumbnailUrl = thumb,
+        downloadUrl = "anilibria://$id",
+        sourceLabel = "AniLibria",
+      )
+    }
+  }
+
+  fun parseAniLibriaEpisodesJson(jsonText: String): List<CinemaSearchResult> {
+    val obj = parseObj(jsonText) ?: return emptyList()
+    val titleId = obj.long("id")?.toString() ?: obj.string("id")?.trim().orEmpty()
+    val names = obj.obj("names")
+    val seriesName =
+      names?.string("ru")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: names?.string("en")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: "AniLibria"
+    val posterPath =
+      obj.obj("posters")?.obj("medium")?.string("url")
+        ?: obj.obj("posters")?.obj("small")?.string("url")
+    val thumb = resolveAniLibriaUrl(posterPath)
+    val year = obj.obj("season")?.int("year")?.takeIf { it > 0 }?.toString()
+
+    val player = obj.obj("player") ?: return emptyList()
+    val hostPrefix =
+      player.string("host")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { h -> if (h.startsWith("http")) h.trimEnd('/') else "https://${h.trimEnd('/')}" }
+        ?: "https://cache.libria.fun"
+
+    val listObj = player.obj("list")
+    val listArr = player.array("list")
+    val episodeNodes =
+      if (listArr.isNotEmpty()) {
+        listArr
+      } else {
+        listObj?.fields?.values?.toList().orEmpty()
+      }
+
+    return episodeNodes.mapIndexedNotNull { idx, node ->
+      val epObj = node as? PlaylistJsonParser.JsonValue.Obj ?: return@mapIndexedNotNull null
+      val epNum = epObj.int("episode") ?: epObj.string("episode")?.toIntOrNull() ?: (idx + 1)
+      val epName = epObj.string("name")?.trim()?.takeIf { it.isNotEmpty() }
+      val hls = epObj.obj("hls") ?: return@mapIndexedNotNull null
+      val rawHls =
+        hls.string("fhd")?.trim()?.takeIf { it.isNotEmpty() }
+          ?: hls.string("hd")?.trim()?.takeIf { it.isNotEmpty() }
+          ?: hls.string("sd")?.trim()?.takeIf { it.isNotEmpty() }
+          ?: return@mapIndexedNotNull null
+      val hlsUrl =
+        if (rawHls.startsWith("http://") || rawHls.startsWith("https://")) {
+          rawHls
+        } else {
+          "$hostPrefix/${rawHls.trimStart('/')}"
+        }
+      val fullTitle =
+        if (epName != null) {
+          "$seriesName — $epNum серия ($epName)"
+        } else {
+          "$seriesName — $epNum серия"
+        }
+      val previewUrl = resolveAniLibriaUrl(epObj.string("preview")) ?: thumb
+      CinemaSearchResult(
+        id = "al_${titleId}_$epNum",
+        title = fullTitle,
+        author = "AniLibria",
+        authorId = if (titleId.isNotEmpty()) "anilibria:$titleId" else null,
+        categoryLabel = "AniLibria • Аниме",
+        year = year,
+        durationSeconds = null,
+        thumbnailUrl = previewUrl,
+        downloadUrl = hlsUrl,
+        sourceLabel = "AniLibria",
+      )
+    }.sortedBy { CinemaSeriesHelper.extractEpisodeNumber(it.title) ?: Int.MAX_VALUE }
+  }
+
+  private fun resolveAniLibriaUrl(rawPath: String?): String? {
+    val clean = rawPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (clean.startsWith("http://") || clean.startsWith("https://")) return clean
+    return "https://anilibria.top/${clean.trimStart('/')}"
+  }
+
+  fun extractAniLibriaTitleId(rawUrl: String?): String? {
+    val trimmed = rawUrl?.trim().orEmpty()
+    return when {
+      trimmed.startsWith("anilibria://", ignoreCase = true) ->
+        trimmed.substring("anilibria://".length).trim().takeIf { it.isNotEmpty() }
+      trimmed.startsWith("anilibria:", ignoreCase = true) ->
+        trimmed.substring("anilibria:".length).trim().takeIf { it.isNotEmpty() }
+      else -> null
+    }
+  }
+
   private fun parseObj(jsonText: String): PlaylistJsonParser.JsonValue.Obj? {
     val trimmed = jsonText.trim()
     if (trimmed.isEmpty()) return null
@@ -293,7 +415,7 @@ object CinemaSeriesHelper {
         val minRequiredOverlap =
           when {
             baseTokens.size <= 1 -> 1
-            else -> 1
+            else -> minOf(2, baseTokens.size)
           }
         val titleMatches =
           isSeed ||
@@ -335,7 +457,13 @@ object CinemaMetadataClient {
   private const val CONNECT_TIMEOUT_MS = 6_000
   private const val READ_TIMEOUT_MS = 10_000
   private const val USER_AGENT =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+  private val activeConnections = java.util.Collections.synchronizedSet(HashSet<HttpURLConnection>())
+
+  fun cancelActiveRequests() {
+    val snapshot = synchronized(activeConnections) { activeConnections.toList() }
+    snapshot.forEach { runCatching { it.disconnect() } }
+  }
 
   fun searchRutube(query: String, perPage: Int = 20): List<CinemaSearchResult> {
     val clean = query.trim()
@@ -355,8 +483,25 @@ object CinemaMetadataClient {
     return CinemaJsonParser.parseRutubeJson(json)
   }
 
-  fun searchArchiveOrg(query: String): List<CinemaSearchResult> {
+  fun searchAniLibria(query: String): List<CinemaSearchResult> {
     val clean = query.trim()
+    if (clean.isEmpty()) return emptyList()
+    val url =
+      "https://api.anilibria.tv/v3/title/search?search=${URLEncoder.encode(clean, "UTF-8")}&limit=12"
+    val json = fetchJsonText(url) ?: return emptyList()
+    return CinemaJsonParser.parseAniLibriaSearchJson(json)
+  }
+
+  fun fetchAniLibriaEpisodes(titleId: String): List<CinemaSearchResult> {
+    val cleanId = titleId.trim()
+    if (cleanId.isEmpty()) return emptyList()
+    val url = "https://api.anilibria.tv/v3/title?id=${URLEncoder.encode(cleanId, "UTF-8")}"
+    val json = fetchJsonText(url) ?: return emptyList()
+    return CinemaJsonParser.parseAniLibriaEpisodesJson(json)
+  }
+
+  fun searchArchiveOrg(query: String): List<CinemaSearchResult> {
+    val clean = escapeLuceneQuery(query.trim())
     if (clean.isEmpty()) return emptyList()
     val lucene = "($clean) AND mediatype:(movies)"
     val url =
@@ -365,6 +510,9 @@ object CinemaMetadataClient {
     val json = fetchJsonText(url) ?: return emptyList()
     return CinemaJsonParser.parseArchiveOrgJson(json)
   }
+
+  internal fun escapeLuceneQuery(raw: String): String =
+    raw.replace(Regex("""([+\-&|!(){}\[\]^"~*?:\\/])"""), """\\$1""")
 
   fun buildBrowserSearchUrl(query: String, category: CinemaCategory): String {
     val clean = query.trim()
@@ -381,16 +529,18 @@ object CinemaMetadataClient {
 
   private fun fetchJsonText(urlStr: String): String? =
     runCatching {
-      val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+      val conn = NetworkProxyHelper.openConnection(urlStr).apply {
         connectTimeout = CONNECT_TIMEOUT_MS
         readTimeout = READ_TIMEOUT_MS
         setRequestProperty("User-Agent", USER_AGENT)
         setRequestProperty("Accept", "application/json, */*;q=0.8")
       }
+      activeConnections.add(conn)
       try {
         if (conn.responseCode !in 200..299) return@runCatching null
         conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
       } finally {
+        activeConnections.remove(conn)
         conn.disconnect()
       }
     }.getOrNull()

@@ -26,6 +26,13 @@ object UrlParser {
   fun normalizeUserUrl(text: String?): String? {
     val trimmed = text?.trim().orEmpty()
     if (trimmed.isEmpty()) return null
+    Regex("""^spotify:(track|album|playlist):([A-Za-z0-9]{10,40})$""", RegexOption.IGNORE_CASE)
+      .matchEntire(trimmed)
+      ?.let { match ->
+        val kind = match.groupValues[1].lowercase()
+        val id = match.groupValues[2]
+        return "https://open.spotify.com/$kind/$id"
+      }
     extractUrl(trimmed)?.let { return it }
 
     if (trimmed.any { it.isWhitespace() }) return null
@@ -73,6 +80,15 @@ object UrlParser {
     if (host == "open.spotify.com" && (path.contains("/album/") || path.contains("/playlist/"))) {
       return true
     }
+    if (host.contains("deezer.com") && (path.contains("/album/") || path.contains("/playlist/"))) {
+      return true
+    }
+    if (host.endsWith(".bandcamp.com") && path.contains("/album/")) {
+      return true
+    }
+    if (host.contains("music.yandex.") && (path.contains("/album/") || path.contains("/playlists/"))) {
+      return true
+    }
     if ((host == "youtube.com" || host.endsWith(".youtube.com")) &&
       (path.endsWith("/videos") || path.endsWith("/playlists") || path.endsWith("/streams"))
     ) {
@@ -90,7 +106,8 @@ object UrlParser {
     return Regex("""(?:^|&)list=[^&]+""").containsMatchIn(query) ||
       path.contains("playlist") ||
       path.contains("/sets/") ||
-      path.contains("/album")
+      path.contains("/album") ||
+      path.contains("/playlists/")
   }
 
   private fun validateHttpUrl(candidate: String): String? =

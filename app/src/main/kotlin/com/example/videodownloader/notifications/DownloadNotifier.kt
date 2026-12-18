@@ -17,6 +17,7 @@ import com.example.videodownloader.MainActivity
 import com.example.videodownloader.R
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.PausedDownloadTask
+import com.example.videodownloader.data.formatEta
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.service.DownloadService
 
@@ -45,12 +46,13 @@ object DownloadNotifier {
     val progressInt = percent.toInt().coerceIn(0, 100)
     val indeterminate = progressInt <= 0
     val queueSuffix = if (queuedCount > 0) " (queued: $queuedCount)" else ""
-    val etaSuffix = if (etaSeconds > 0) " • ~${etaSeconds}s left" else ""
+    val formattedEta = formatEta(etaSeconds)
+    val etaSuffix = if (formattedEta.isNotEmpty()) " • ~$formattedEta left" else ""
     val title = "Downloading $progressInt%$etaSuffix$queueSuffix"
-    val body = statusLine?.takeIf { it.isNotBlank() } ?: "Downloading video..."
+    val body = statusLine?.takeIf { it.isNotBlank() } ?: "Downloading media..."
 
     return NotificationCompat.Builder(context, PROGRESS_CHANNEL_ID)
-      .setSmallIcon(R.mipmap.ic_launcher_round)
+      .setSmallIcon(R.drawable.ic_stat_download)
       .setContentTitle(title)
       .setContentText(body)
       .setOngoing(true)
@@ -92,16 +94,16 @@ object DownloadNotifier {
     val progressInt = pausedTask.progressPercent.toInt().coerceIn(0, 100)
     val queueSuffix = if (queuedCount > 0) " • queued: $queuedCount" else ""
     val title =
-      if (pausedTask.waitingForWifi) {
-        "Waiting for Wi-Fi ($progressInt%)$queueSuffix"
-      } else {
-        "Download paused ($progressInt%)$queueSuffix"
+      when {
+        pausedTask.waitingForWifi -> "Waiting for Wi-Fi ($progressInt%)$queueSuffix"
+        pausedTask.waitingForNetwork -> "Waiting for connection ($progressInt%)$queueSuffix"
+        else -> "Download paused ($progressInt%)$queueSuffix"
       }
     val body = pausedTask.task.options.customTitle ?: pausedTask.task.options.url
 
     val notification =
       NotificationCompat.Builder(context, PROGRESS_CHANNEL_ID)
-        .setSmallIcon(R.mipmap.ic_launcher_round)
+        .setSmallIcon(R.drawable.ic_stat_download)
         .setContentTitle(title)
         .setContentText(body)
         .setOngoing(false)
@@ -133,11 +135,12 @@ object DownloadNotifier {
         setDataAndType(Uri.parse(item.contentUri), item.mimeType)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
       }
+    val notifId = 2_000 + ((item.id.hashCode() and 0x7FFF_FFFF) % 100_000)
     val pendingIntent =
       PendingIntent.getActivity(
         context,
-        item.id.hashCode(),
-        Intent.createChooser(viewIntent, item.fileName),
+        notifId,
+        viewIntent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
 
@@ -146,7 +149,7 @@ object DownloadNotifier {
 
     val notification =
       NotificationCompat.Builder(context, COMPLETE_CHANNEL_ID)
-        .setSmallIcon(R.mipmap.ic_launcher_round)
+        .setSmallIcon(R.drawable.ic_stat_download)
         .setContentTitle("Download complete")
         .setContentText(detail)
         .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
@@ -156,7 +159,7 @@ object DownloadNotifier {
         .build()
 
     runCatching {
-      NotificationManagerCompat.from(context).notify(item.id.hashCode(), notification)
+      NotificationManagerCompat.from(context).notify(notifId, notification)
     }
   }
 

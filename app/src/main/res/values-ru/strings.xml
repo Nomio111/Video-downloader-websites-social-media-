@@ -1,0 +1,74 @@
+<resources>
+    <string name="app_name">Video Downloader</string>
+
+    <!-- Navigation Tabs -->
+    <string name="tab_downloader">Загрузки</string>
+    <string name="tab_music">Музыка</string>
+    <string name="tab_movies">Кино</string>
+    <string name="tab_books">Книги</string>
+    <string name="tab_browser">Браузер</string>
+
+    <!-- Screen Titles -->
+    <string name="title_music">Музыка</string>
+    <string name="title_movies">Кино и Аниме</string>
+    <string name="title_books">Книги, Манга и Аудио</string>
+
+    <!-- Common Actions -->
+    <string name="action_download">Скачать</string>
+    <string name="action_add_to_queue">В очередь</string>
+    <string name="action_pause">Пауза</string>
+    <string name="action_resume">Продолжить</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_clear">Очистить</string>
+    <string name="action_paste">Вставить</string>
+    <string name="action_open">Открыть</string>
+    <string name="action_share">Поделиться</string>
+    <string name="action_delete">Удалить</string>
+    <string name="action_retry">Повторить</string>
+    <string name="action_save">Сохранить</string>
+    <string name="action_reset">Сбросить</string>
+    <string name="action_settings">Настройки</string>
+    <string name="action_update_engine">Обновить yt-dlp</string>
+    <string name="action_view">Открыть</string>
+
+    <!-- Main Screen -->
+    <string name="label_video_link">Ссылка на видео или сайт</string>
+    <string name="placeholder_video_link">https://example.com/video или прямой .mp4 / .m3u8</string>
+    <string name="btn_open_in_browser">Открыть в Браузере и перехватить</string>
+    <string name="btn_load_playlist">Загрузить плейлист</string>
+    <string name="btn_loading_playlist">Загрузка плейлиста...</string>
+    <string name="initializing_engine">Инициализация yt-dlp и FFmpeg...</string>
+    <string name="engine_init_failed">Ошибка инициализации движка</string>
+    <string name="downloaded_files_header">Скачанные файлы (%1$d)</string>
+    <string name="clear_history">Очистить историю</string>
+    <string name="search_history_hint">Поиск по скачанным файлам</string>
+    <string name="delete_confirm_title">Удалить файл с устройства?</string>
+    <string name="delete_confirm_body">Файл «%1$s» будет безвозвратно удалён из памяти устройства.</string>
+    <string name="no_matching_files">Нет файлов, подходящих под фильтр.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Настройки загрузок и приложения</string>
+    <string name="settings_sec_appearance">Внешний вид и язык</string>
+    <string name="settings_sec_network">Сеть и Прокси</string>
+    <string name="settings_sec_downloads">Загрузки и Аудио</string>
+    <string name="settings_sec_books">Книги и OPDS-каталог</string>
+    <string name="settings_sec_engine">Движок и Cookies</string>
+    <string name="settings_sec_updates">Обновления приложения</string>
+    <string name="settings_theme_label">Тема</string>
+    <string name="settings_dynamic_color">Цвета Material You</string>
+    <string name="settings_dynamic_color_desc">Подстраивать цвета под обои рабочего стола (Android 12+)</string>
+    <string name="settings_language_label">Язык</string>
+    <string name="settings_proxy_label">Прокси (HTTP / SOCKS5)</string>
+    <string name="settings_proxy_hint">http://host:port или socks5://host:port (пусто = без прокси)</string>
+    <string name="settings_opds_label">Свой OPDS-каталог (URL)</string>
+    <string name="settings_opds_hint">Пусто = Standard Ebooks OPDS по умолчанию</string>
+
+    <!-- Secondary Tabs -->
+    <string name="music_search_label">Трек, исполнитель, ссылка Spotify или Deezer</string>
+    <string name="music_find_btn">Найти музыку</string>
+    <string name="music_spotify_truncated">Предпросмотр Spotify отдаёт до 100 треков. Часть треков из больших плейлистов может отсутствовать.</string>
+    <string name="cinema_search_label">Название фильма, сериала или аниме</string>
+    <string name="cinema_find_btn">Найти кино и аниме</string>
+    <string name="books_search_label">Книга, манга, автор или RSS-лента</string>
+    <string name="books_find_btn">Найти книги и мангу</string>
+</resources>

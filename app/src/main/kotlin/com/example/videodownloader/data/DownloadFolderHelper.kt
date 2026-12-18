@@ -103,5 +103,9 @@ object DownloadFolderHelper {
     )
 
   private val SUPPORTED_MEDIA_EXTENSIONS =
-    setOf("mp4", "m4v", "webm", "mkv", "mov", "gif", "m4a", "mp3", "aac", "opus", "flac", "pdf", "epub", "cbz", "fb2")
+    setOf(
+      "mp4", "m4v", "webm", "mkv", "mov", "3gp", "flv", "gif",
+      "m4a", "m4b", "mp3", "aac", "opus", "ogg", "oga", "wav", "flac",
+      "pdf", "epub", "cbz", "fb2",
+    )
 }

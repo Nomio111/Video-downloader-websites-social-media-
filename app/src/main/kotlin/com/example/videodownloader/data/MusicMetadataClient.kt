@@ -55,7 +55,9 @@ object SpotifyLinkParser {
 
     val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
     val host = uri.host?.lowercase().orEmpty()
-    if (host != "open.spotify.com" && host != "play.spotify.com") return null
+    if (host != "open.spotify.com" && host != "play.spotify.com" && host != "spotify.com" && host != "m.spotify.com") {
+      return null
+    }
 
     val segments =
       uri.path.orEmpty()
@@ -126,6 +128,7 @@ object SpotifyLinkParser {
         collectionTitle = entityName.ifEmpty { "Spotify" },
         tracks = tracks,
         isSpotifyCollection = tracks.size > 1 || entityType == "album" || entityType == "playlist",
+        isTruncated = rawTrackList.size >= 100,
       )
     }
 
@@ -202,6 +205,14 @@ object SpotifyLinkParser {
         .joinToString(" - ")
         .trim()
     return "ytsearch1:$query audio"
+  }
+
+  fun buildYouTubeMusicSearchSpec(title: String, artist: String?, limit: Int = 5): String {
+    val query =
+      listOfNotNull(artist?.trim()?.takeIf { it.isNotEmpty() }, title.trim())
+        .joinToString(" - ")
+        .trim()
+    return "ytmsearch$limit:$query"
   }
 
   private fun extractEmbedCoverUrl(entity: PlaylistJsonParser.JsonValue.Obj): String? {
@@ -396,12 +407,146 @@ object LyricsJsonParser {
   }
 }
 
-/** Network helpers for public Spotify metadata resolution and LRCLIB lyrics fetching. */
+/** Parses Deezer public REST API responses and deezer.com URLs. */
+object DeezerLinkParser {
+  private val deezerUrlRegex =
+    Regex("""https?://(?:www\.)?deezer\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(track|album|playlist)/(\d+)""", RegexOption.IGNORE_CASE)
+
+  fun isDeezerUrl(rawInput: String?): Boolean {
+    val trimmed = rawInput?.trim().orEmpty()
+    if (trimmed.isEmpty()) return false
+    return deezerUrlRegex.containsMatchIn(trimmed)
+  }
+
+  fun parseUrl(rawInput: String?): Pair<String, String>? {
+    val match = deezerUrlRegex.find(rawInput?.trim().orEmpty()) ?: return null
+    val kind = match.groupValues[1].lowercase()
+    val id = match.groupValues[2]
+    return kind to id
+  }
+
+  fun parseSearchTracksJson(jsonText: String): List<MusicSearchResult> {
+    val root =
+      PlaylistJsonParser.JsonScanner(jsonText.trim()).parseValue() as? PlaylistJsonParser.JsonValue.Obj
+        ?: return emptyList()
+    return parseTrackArray(root.array("data"), collectionAlbum = null, collectionCover = null)
+  }
+
+  fun parseCollectionJson(jsonText: String, kind: String): MusicCollectionResult? {
+    val root =
+      PlaylistJsonParser.JsonScanner(jsonText.trim()).parseValue() as? PlaylistJsonParser.JsonValue.Obj
+        ?: return null
+    return when (kind) {
+      "track" -> {
+        val track = parseTrackObj(root, fallbackAlbum = null, fallbackCover = null) ?: return null
+        MusicCollectionResult(
+          collectionTitle = track.title,
+          tracks = listOf(track),
+          isSpotifyCollection = false,
+        )
+      }
+      "album" -> {
+        val albumTitle = root.string("title")?.trim()?.takeIf { it.isNotEmpty() }
+        val cover =
+          root.string("cover_xl")?.takeIf { it.startsWith("http") }
+            ?: root.string("cover_big")?.takeIf { it.startsWith("http") }
+            ?: root.string("cover_medium")?.takeIf { it.startsWith("http") }
+        val trackArr = root.obj("tracks")?.array("data").orEmpty()
+        val tracks = parseTrackArray(trackArr, collectionAlbum = albumTitle, collectionCover = cover)
+        if (tracks.isEmpty()) return null
+        MusicCollectionResult(
+          collectionTitle = albumTitle ?: "Deezer Album",
+          tracks = tracks,
+          isSpotifyCollection = tracks.size > 1,
+        )
+      }
+      "playlist" -> {
+        val title = root.string("title")?.trim()?.takeIf { it.isNotEmpty() }
+        val cover =
+          root.string("picture_xl")?.takeIf { it.startsWith("http") }
+            ?: root.string("picture_big")?.takeIf { it.startsWith("http") }
+            ?: root.string("picture_medium")?.takeIf { it.startsWith("http") }
+        val trackArr = root.obj("tracks")?.array("data").orEmpty()
+        val tracks = parseTrackArray(trackArr, collectionAlbum = null, collectionCover = cover)
+        if (tracks.isEmpty()) return null
+        MusicCollectionResult(
+          collectionTitle = title ?: "Deezer Playlist",
+          tracks = tracks,
+          isSpotifyCollection = tracks.size > 1,
+        )
+      }
+      else -> null
+    }
+  }
+
+  private fun parseTrackArray(
+    arr: List<PlaylistJsonParser.JsonValue>,
+    collectionAlbum: String?,
+    collectionCover: String?,
+  ): List<MusicSearchResult> =
+    arr.mapNotNull { item ->
+      val obj = item as? PlaylistJsonParser.JsonValue.Obj ?: return@mapNotNull null
+      parseTrackObj(obj, fallbackAlbum = collectionAlbum, fallbackCover = collectionCover)
+    }
+
+  private fun parseTrackObj(
+    obj: PlaylistJsonParser.JsonValue.Obj,
+    fallbackAlbum: String?,
+    fallbackCover: String?,
+  ): MusicSearchResult? {
+    val title = obj.string("title")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val id = obj.long("id")?.toString() ?: obj.string("id")?.trim() ?: title
+    val artist = obj.obj("artist")?.string("name")?.trim()?.takeIf { it.isNotEmpty() }
+    val albumObj = obj.obj("album")
+    val album = albumObj?.string("title")?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackAlbum
+    val duration = obj.int("duration")?.takeIf { it > 0 }
+    val cover =
+      albumObj?.string("cover_xl")?.takeIf { it.startsWith("http") }
+        ?: albumObj?.string("cover_big")?.takeIf { it.startsWith("http") }
+        ?: albumObj?.string("cover_medium")?.takeIf { it.startsWith("http") }
+        ?: fallbackCover
+    return MusicSearchResult(
+      id = "dz_$id",
+      title = title,
+      artist = artist,
+      album = album,
+      durationSeconds = duration,
+      thumbnailUrl = cover,
+      downloadUrl = SpotifyLinkParser.buildMusicSearchSpec(title = title, artist = artist),
+      isSpotifySource = false,
+      sourceLabel = "Deezer",
+    )
+  }
+}
+
+/** Network helpers for Spotify, Deezer metadata resolution and LRCLIB lyrics fetching. */
 object MusicMetadataClient {
   private const val CONNECT_TIMEOUT_MS = 6_000
   private const val READ_TIMEOUT_MS = 8_000
   private const val DESKTOP_UA =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+  private const val LRCLIB_UA = "VideoDownloaderAndroid/1.9 (https://github.com/Nomio111/Video-downloader-websites-social-media-)"
+  private val activeConnections = java.util.Collections.synchronizedSet(HashSet<HttpURLConnection>())
+
+  fun cancelActiveRequests() {
+    val snapshot = synchronized(activeConnections) { activeConnections.toList() }
+    snapshot.forEach { runCatching { it.disconnect() } }
+  }
+
+  fun searchDeezer(query: String): List<MusicSearchResult> {
+    val clean = query.trim()
+    if (clean.isEmpty()) return emptyList()
+    val url = "https://api.deezer.com/search?q=${URLEncoder.encode(clean, "UTF-8")}&limit=15"
+    val json = fetchUrlText(url) ?: return emptyList()
+    return DeezerLinkParser.parseSearchTracksJson(json)
+  }
+
+  fun resolveDeezerUrl(rawUrl: String): MusicCollectionResult? {
+    val (kind, id) = DeezerLinkParser.parseUrl(rawUrl) ?: return null
+    val url = "https://api.deezer.com/$kind/$id"
+    val json = fetchUrlText(url) ?: return null
+    return DeezerLinkParser.parseCollectionJson(json, kind)
+  }
 
   fun resolveSpotifyCollection(rawInput: String): MusicCollectionResult? {
     val resolvedUrl = resolveRedirectIfShortSpotifyUrl(rawInput.trim())
@@ -453,14 +598,14 @@ object MusicMetadataClient {
             append(durationSeconds)
           }
         }
-      fetchUrlText(getUrl)?.let { json ->
+      fetchUrlText(getUrl, userAgent = LRCLIB_UA)?.let { json ->
         LyricsJsonParser.parseGetResponse(json)?.let { return it }
       }
     }
 
     val query = listOfNotNull(cleanArtist, cleanTitle).joinToString(" ")
     val searchUrl = "https://lrclib.net/api/search?q=${URLEncoder.encode(query, "UTF-8")}"
-    val searchJson = fetchUrlText(searchUrl) ?: return null
+    val searchJson = fetchUrlText(searchUrl, userAgent = LRCLIB_UA) ?: return null
     return LyricsJsonParser.parseSearchResponse(searchJson, targetDurationSeconds = durationSeconds)
   }
 
@@ -468,33 +613,40 @@ object MusicMetadataClient {
     val host = runCatching { URI(rawUrl).host?.lowercase() }.getOrNull().orEmpty()
     if (host != "spotify.link" && !host.endsWith(".app.goo.gl")) return rawUrl
     return runCatching {
-      val conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
+      val conn = NetworkProxyHelper.openConnection(rawUrl).apply {
         instanceFollowRedirects = true
         connectTimeout = CONNECT_TIMEOUT_MS
         readTimeout = READ_TIMEOUT_MS
         setRequestProperty("User-Agent", DESKTOP_UA)
       }
+      activeConnections.add(conn)
       try {
         conn.responseCode
         conn.url.toString()
       } finally {
+        activeConnections.remove(conn)
         conn.disconnect()
       }
     }.getOrDefault(rawUrl)
   }
 
-  private fun fetchUrlText(urlStr: String): String? =
+  private fun fetchUrlText(
+    urlStr: String,
+    userAgent: String = DESKTOP_UA,
+  ): String? =
     runCatching {
-      val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+      val conn = NetworkProxyHelper.openConnection(urlStr).apply {
         connectTimeout = CONNECT_TIMEOUT_MS
         readTimeout = READ_TIMEOUT_MS
-        setRequestProperty("User-Agent", DESKTOP_UA)
+        setRequestProperty("User-Agent", userAgent)
         setRequestProperty("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
       }
+      activeConnections.add(conn)
       try {
         if (conn.responseCode !in 200..299) return@runCatching null
         conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
       } finally {
+        activeConnections.remove(conn)
         conn.disconnect()
       }
     }.getOrNull()

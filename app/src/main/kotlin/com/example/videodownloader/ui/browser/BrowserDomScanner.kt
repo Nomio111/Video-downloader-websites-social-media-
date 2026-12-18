@@ -32,6 +32,44 @@ data class DomScanOutput(
  * including nested same-origin iframes, open Shadow DOM roots, and cross-origin iframe players.
  */
 object BrowserDomScanner {
+  val networkHookScript: String =
+    """
+    (function() {
+      if (window.__vdHookInstalled) return;
+      window.__vdHookInstalled = true;
+      window.__vdCapturedUrls = window.__vdCapturedUrls || [];
+      function recordUrl(raw) {
+        if (!raw || typeof raw !== 'string') return;
+        var u = raw.trim();
+        if (!u || u.indexOf('blob:') === 0 || u.indexOf('data:') === 0) return;
+        var lower = u.toLowerCase();
+        if (/(?:\.m3u8|\.mpd|\.mp4|\.webm|\.mp3|\.m4a|\.aac|\.opus|\.flac|\/manifest|\/master|\/videoplayback|mime=video|mime=audio)/.test(lower)) {
+          try { u = new URL(u, window.location.href).href; } catch (e) {}
+          if (window.__vdCapturedUrls.indexOf(u) < 0 && window.__vdCapturedUrls.length < 60) {
+            window.__vdCapturedUrls.push(u);
+          }
+        }
+      }
+      if (typeof window.fetch === 'function') {
+        var origFetch = window.fetch;
+        window.fetch = function(input) {
+          try {
+            var url = (typeof input === 'string') ? input : (input && input.url);
+            recordUrl(url);
+          } catch (e) {}
+          return origFetch.apply(this, arguments);
+        };
+      }
+      if (window.XMLHttpRequest && XMLHttpRequest.prototype && XMLHttpRequest.prototype.open) {
+        var origOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function(method, url) {
+          try { recordUrl(url); } catch (e) {}
+          return origOpen.apply(this, arguments);
+        };
+      }
+    })();
+    """.trimIndent()
+
   val extractionScript: String =
     """
     (function() {
@@ -301,6 +339,11 @@ object BrowserDomScanner {
       }
       try {
         walkRoot(document, document.baseURI || window.location.href, 0);
+        if (window.__vdCapturedUrls && window.__vdCapturedUrls.length) {
+          for (var cu = 0; cu < window.__vdCapturedUrls.length && results.length < 60; cu++) {
+            addMedia(window.__vdCapturedUrls[cu], '', 0, 0, 0, false, false, document.baseURI || window.location.href, '');
+          }
+        }
       } catch (e) {}
       return JSON.stringify(results);
     })();

@@ -4,10 +4,19 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.webkit.CookieManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Download
@@ -32,9 +41,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,6 +64,7 @@ import com.example.videodownloader.ui.browser.BrowserViewModel
 import com.example.videodownloader.ui.browser.rememberBrowserWebViewHolder
 import com.example.videodownloader.ui.cinema.CinemaScreen
 import com.example.videodownloader.ui.cinema.CinemaViewModel
+import com.example.videodownloader.ui.main.GlobalEngineSettingsSheetHost
 import com.example.videodownloader.ui.main.MainScreen
 import com.example.videodownloader.ui.main.MainScreenViewModel
 import com.example.videodownloader.ui.main.MainUiState
@@ -61,12 +73,12 @@ import com.example.videodownloader.ui.music.MusicScreen
 import com.example.videodownloader.ui.music.MusicViewModel
 import kotlinx.coroutines.launch
 
-private enum class AppTab(val label: String) {
-  DOWNLOADER("Downloader"),
-  MUSIC("Music"),
-  MOVIES("Movies"),
-  BOOKS("Books"),
-  BROWSER("Browser"),
+private enum class AppTab(@param:StringRes val labelRes: Int) {
+  DOWNLOADER(R.string.tab_downloader),
+  MUSIC(R.string.tab_music),
+  MOVIES(R.string.tab_movies),
+  BOOKS(R.string.tab_books),
+  BROWSER(R.string.tab_browser),
 }
 
 private sealed interface PendingDownloadAction {
@@ -150,10 +162,17 @@ private fun VideoDownloaderShell(
   }
   val webViewHolder = rememberBrowserWebViewHolder()
   val snackbarHostState = remember { SnackbarHostState() }
+  val tabSnackbarStubState = remember { SnackbarHostState() }
+  val saveableStateHolder = rememberSaveableStateHolder()
   val scope = rememberCoroutineScope()
 
   var selectedTab by rememberSaveable { mutableStateOf(AppTab.DOWNLOADER) }
   var pendingAction by remember { mutableStateOf<PendingDownloadAction?>(null) }
+  var showGlobalSettingsSheet by remember { mutableStateOf(false) }
+
+  BackHandler(enabled = selectedTab != AppTab.DOWNLOADER && selectedTab != AppTab.BROWSER) {
+    selectedTab = AppTab.DOWNLOADER
+  }
 
   val mainState by mainViewModel.uiState.collectAsStateWithLifecycle()
   val browserState by browserViewModel.uiState.collectAsStateWithLifecycle()
@@ -263,6 +282,7 @@ private fun VideoDownloaderShell(
 
   val notificationPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+      app.preferences.setPromptedNotificationPermission(true)
       val action = pendingAction
       pendingAction = null
       if (action != null) {
@@ -285,7 +305,8 @@ private fun VideoDownloaderShell(
       val notifGranted =
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
           PackageManager.PERMISSION_GRANTED
-      if (!notifGranted) {
+      if (!notifGranted && !app.preferences.hasPromptedNotificationPermission()) {
+        app.preferences.setPromptedNotificationPermission(true)
         pendingAction = action
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         return
@@ -298,6 +319,11 @@ private fun VideoDownloaderShell(
     val activeQueueCount =
       (if (mainState.isDownloading || mainState.isPaused) 1 else 0) + mainState.queuedTasks.size
     val detectedCount = browserState.detectedMedia.size
+    val downloaderLabel = stringResource(AppTab.DOWNLOADER.labelRes)
+    val musicLabel = stringResource(AppTab.MUSIC.labelRes)
+    val moviesLabel = stringResource(AppTab.MOVIES.labelRes)
+    val booksLabel = stringResource(AppTab.BOOKS.labelRes)
+    val browserLabel = stringResource(AppTab.BROWSER.labelRes)
 
     NavigationBar {
       NavigationBarItem(
@@ -311,34 +337,34 @@ private fun VideoDownloaderShell(
               }
             },
           ) {
-            Icon(Icons.Default.Download, contentDescription = AppTab.DOWNLOADER.label)
+            Icon(Icons.Default.Download, contentDescription = downloaderLabel)
           }
         },
-        label = { Text(AppTab.DOWNLOADER.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+        label = { Text(downloaderLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
       NavigationBarItem(
         selected = selectedTab == AppTab.MUSIC,
         onClick = { selectedTab = AppTab.MUSIC },
         icon = {
-          Icon(Icons.Default.MusicNote, contentDescription = AppTab.MUSIC.label)
+          Icon(Icons.Default.MusicNote, contentDescription = musicLabel)
         },
-        label = { Text(AppTab.MUSIC.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+        label = { Text(musicLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
       NavigationBarItem(
         selected = selectedTab == AppTab.MOVIES,
         onClick = { selectedTab = AppTab.MOVIES },
         icon = {
-          Icon(Icons.Default.Movie, contentDescription = AppTab.MOVIES.label)
+          Icon(Icons.Default.Movie, contentDescription = moviesLabel)
         },
-        label = { Text(AppTab.MOVIES.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+        label = { Text(moviesLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
       NavigationBarItem(
         selected = selectedTab == AppTab.BOOKS,
         onClick = { selectedTab = AppTab.BOOKS },
         icon = {
-          Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = AppTab.BOOKS.label)
+          Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = booksLabel)
         },
-        label = { Text(AppTab.BOOKS.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+        label = { Text(booksLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
       NavigationBarItem(
         selected = selectedTab == AppTab.BROWSER,
@@ -351,152 +377,188 @@ private fun VideoDownloaderShell(
               }
             },
           ) {
-            Icon(Icons.Default.Language, contentDescription = AppTab.BROWSER.label)
+            Icon(Icons.Default.Language, contentDescription = browserLabel)
           }
         },
-        label = { Text(AppTab.BROWSER.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+        label = { Text(browserLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
     }
   }
 
-  when (selectedTab) {
-    AppTab.DOWNLOADER -> {
-      MainScreen(
-        sharedText = sharedText,
-        onSharedTextConsumed = onSharedTextConsumed,
-        providedViewModel = mainViewModel,
-        snackbarHostState = snackbarHostState,
-        useExternalPermissionHandler = true,
-        onRequestDownloadWithPermissions = { fromClipboard ->
-          launchWithPermissions(
-            if (fromClipboard) {
-              PendingDownloadAction.AcceptClipboard
-            } else {
-              PendingDownloadAction.StartMain
-            },
-          )
-        },
-        onRequestPlaylistDownloadWithPermissions = {
-          launchWithPermissions(PendingDownloadAction.DownloadPlaylistSelection)
-        },
-        onOpenUrlInBrowser = { targetUrl ->
-          browserViewModel.openUrl(targetUrl)
-          selectedTab = AppTab.BROWSER
-        },
-        bottomBar = bottomBar,
-      )
-    }
+  Scaffold(
+    modifier = Modifier.fillMaxSize(),
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+    bottomBar = bottomBar,
+  ) { outerPadding ->
+    Box(
+      modifier =
+        Modifier
+          .fillMaxSize()
+          .padding(outerPadding)
+          .consumeWindowInsets(outerPadding),
+    ) {
+      saveableStateHolder.SaveableStateProvider(selectedTab) {
+        when (selectedTab) {
+          AppTab.DOWNLOADER -> {
+            MainScreen(
+              sharedText = sharedText,
+              onSharedTextConsumed = onSharedTextConsumed,
+              providedViewModel = mainViewModel,
+              snackbarHostState = snackbarHostState,
+              useExternalPermissionHandler = true,
+              onRequestDownloadWithPermissions = { fromClipboard ->
+                launchWithPermissions(
+                  if (fromClipboard) {
+                    PendingDownloadAction.AcceptClipboard
+                  } else {
+                    PendingDownloadAction.StartMain
+                  },
+                )
+              },
+              onRequestPlaylistDownloadWithPermissions = {
+                launchWithPermissions(PendingDownloadAction.DownloadPlaylistSelection)
+              },
+              onOpenUrlInBrowser = { targetUrl ->
+                browserViewModel.openUrl(targetUrl)
+                selectedTab = AppTab.BROWSER
+              },
+              bottomBar = {},
+              showSnackbarHost = false,
+            )
+          }
 
-    AppTab.MUSIC -> {
-      val queueSummary = mainState.queueSummaryFor(DownloadOrigin.MUSIC)
-      MusicScreen(
-        viewModel = musicViewModel,
-        snackbarHostState = snackbarHostState,
-        bottomBar = bottomBar,
-        onEnqueueDownload = { options ->
-          launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
-        },
-        onEnqueueDownloadAll = { optionsList ->
-          launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
-        },
-        isQueueDownloading = queueSummary.isDownloading,
-        isQueuePaused = queueSummary.isPaused,
-        activeTrackLabel = queueSummary.activeTrackLabel,
-        queueProgressPercent = queueSummary.progressPercent,
-        queueStatusMessage = queueSummary.statusMessage,
-        queueErrorMessage = queueSummary.errorMessage,
-        onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
-      )
-    }
+          AppTab.MUSIC -> {
+            val queueSummary = mainState.queueSummaryFor(DownloadOrigin.MUSIC)
+            MusicScreen(
+              viewModel = musicViewModel,
+              snackbarHostState = tabSnackbarStubState,
+              bottomBar = {},
+              onEnqueueDownload = { options ->
+                launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
+              },
+              onEnqueueDownloadAll = { optionsList ->
+                launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
+              },
+              isQueueDownloading = queueSummary.isDownloading,
+              isQueuePaused = queueSummary.isPaused,
+              activeTrackLabel = queueSummary.activeTrackLabel,
+              queueProgressPercent = queueSummary.progressPercent,
+              queueStatusMessage = queueSummary.statusMessage,
+              queueErrorMessage = queueSummary.errorMessage,
+              onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
+              onOpenSettings = { showGlobalSettingsSheet = true },
+            )
+          }
 
-    AppTab.MOVIES -> {
-      val queueSummary = mainState.queueSummaryFor(DownloadOrigin.MOVIES)
-      CinemaScreen(
-        viewModel = cinemaViewModel,
-        snackbarHostState = snackbarHostState,
-        bottomBar = bottomBar,
-        onEnqueueDownload = { options ->
-          launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
-        },
-        onEnqueueDownloadAll = { optionsList ->
-          launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
-        },
-        onOpenInBrowser = { targetUrl ->
-          browserViewModel.openUrl(targetUrl)
-          selectedTab = AppTab.BROWSER
-        },
-        isQueueDownloading = queueSummary.isDownloading,
-        isQueuePaused = queueSummary.isPaused,
-        activeTrackLabel = queueSummary.activeTrackLabel,
-        queueProgressPercent = queueSummary.progressPercent,
-        queueStatusMessage = queueSummary.statusMessage,
-        queueErrorMessage = queueSummary.errorMessage,
-        onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
-      )
-    }
+          AppTab.MOVIES -> {
+            val queueSummary = mainState.queueSummaryFor(DownloadOrigin.MOVIES)
+            CinemaScreen(
+              viewModel = cinemaViewModel,
+              snackbarHostState = tabSnackbarStubState,
+              bottomBar = {},
+              onEnqueueDownload = { options ->
+                launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
+              },
+              onEnqueueDownloadAll = { optionsList ->
+                launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
+              },
+              onOpenInBrowser = { targetUrl ->
+                browserViewModel.openUrl(targetUrl)
+                selectedTab = AppTab.BROWSER
+              },
+              isQueueDownloading = queueSummary.isDownloading,
+              isQueuePaused = queueSummary.isPaused,
+              activeTrackLabel = queueSummary.activeTrackLabel,
+              queueProgressPercent = queueSummary.progressPercent,
+              queueStatusMessage = queueSummary.statusMessage,
+              queueErrorMessage = queueSummary.errorMessage,
+              onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
+              onOpenSettings = { showGlobalSettingsSheet = true },
+            )
+          }
 
-    AppTab.BOOKS -> {
-      val queueSummary = mainState.queueSummaryFor(DownloadOrigin.BOOKS)
-      BooksScreen(
-        viewModel = booksViewModel,
-        snackbarHostState = snackbarHostState,
-        bottomBar = bottomBar,
-        onEnqueueDownload = { options ->
-          launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
-        },
-        onEnqueueDownloadAll = { optionsList ->
-          launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
-        },
-        onOpenInBrowser = { targetUrl ->
-          browserViewModel.openUrl(targetUrl)
-          selectedTab = AppTab.BROWSER
-        },
-        isQueueDownloading = queueSummary.isDownloading,
-        isQueuePaused = queueSummary.isPaused,
-        activeTrackLabel = queueSummary.activeTrackLabel,
-        queueProgressPercent = queueSummary.progressPercent,
-        queueStatusMessage = queueSummary.statusMessage,
-        queueErrorMessage = queueSummary.errorMessage,
-        onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
-      )
-    }
+          AppTab.BOOKS -> {
+            val queueSummary = mainState.queueSummaryFor(DownloadOrigin.BOOKS)
+            BooksScreen(
+              viewModel = booksViewModel,
+              snackbarHostState = tabSnackbarStubState,
+              bottomBar = {},
+              onEnqueueDownload = { options ->
+                launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
+              },
+              onEnqueueDownloadAll = { optionsList ->
+                launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
+              },
+              onOpenInBrowser = { targetUrl ->
+                browserViewModel.openUrl(targetUrl)
+                selectedTab = AppTab.BROWSER
+              },
+              isQueueDownloading = queueSummary.isDownloading,
+              isQueuePaused = queueSummary.isPaused,
+              activeTrackLabel = queueSummary.activeTrackLabel,
+              queueProgressPercent = queueSummary.progressPercent,
+              queueStatusMessage = queueSummary.statusMessage,
+              queueErrorMessage = queueSummary.errorMessage,
+              onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
+              onOpenSettings = { showGlobalSettingsSheet = true },
+            )
+          }
 
-    AppTab.BROWSER -> {
-      Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        bottomBar = bottomBar,
-      ) { innerPadding ->
-        BrowserScreen(
-          viewModel = browserViewModel,
-          webViewHolder = webViewHolder,
-          isTabVisible = true,
-          selectedQuality = mainState.selectedQuality,
-          selectedAudioFormat = mainState.selectedAudioFormat,
-          selectedAudioBitrate = mainState.selectedAudioBitrate,
-          includeSubtitles = mainState.includeSubtitles,
-          removeSponsors = mainState.removeSponsors,
-          embedAudioMetadata = mainState.embedAudioMetadata,
-          embedLyrics = mainState.embedLyrics,
-          onQualitySelected = mainViewModel::onQualitySelected,
-          onAudioFormatSelected = mainViewModel::onAudioFormatSelected,
-          onEnqueueDownload = { options ->
-            launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
-          },
-          onEnqueueDownloadAll = { optionsList ->
-            launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
-          },
-          onShowMessage = { msg ->
-            scope.launch {
-              snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
-            }
-          },
-          onExitBrowserToDownloads = { selectedTab = AppTab.DOWNLOADER },
-          modifier = Modifier.padding(innerPadding),
-        )
+          AppTab.BROWSER -> {
+            BrowserScreen(
+              viewModel = browserViewModel,
+              webViewHolder = webViewHolder,
+              isTabVisible = true,
+              selectedQuality = mainState.selectedQuality,
+              selectedAudioFormat = mainState.selectedAudioFormat,
+              selectedAudioBitrate = mainState.selectedAudioBitrate,
+              includeSubtitles = mainState.includeSubtitles,
+              removeSponsors = mainState.removeSponsors,
+              embedAudioMetadata = mainState.embedAudioMetadata,
+              embedLyrics = mainState.embedLyrics,
+              onQualitySelected = mainViewModel::onQualitySelected,
+              onAudioFormatSelected = mainViewModel::onAudioFormatSelected,
+              onEnqueueDownload = { options ->
+                launchWithPermissions(PendingDownloadAction.EnqueueCustom(options))
+              },
+              onEnqueueDownloadAll = { optionsList ->
+                launchWithPermissions(PendingDownloadAction.EnqueueCustomList(optionsList))
+              },
+              onShowMessage = { msg ->
+                scope.launch {
+                  snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                }
+              },
+              onExitBrowserToDownloads = { selectedTab = AppTab.DOWNLOADER },
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(
+                      WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                    ),
+                  ),
+            )
+          }
+        }
       }
     }
   }
+
+  GlobalEngineSettingsSheetHost(
+    visible = showGlobalSettingsSheet,
+    onDismiss = { showGlobalSettingsSheet = false },
+    viewModel = mainViewModel,
+    onOpenUrlInBrowser = { targetUrl ->
+      browserViewModel.openUrl(targetUrl)
+      selectedTab = AppTab.BROWSER
+    },
+    onOpenAppUpdate = {
+      mainViewModel.openAppUpdateDialog()
+      selectedTab = AppTab.DOWNLOADER
+    },
+  )
 }
 
 internal data class TabQueueSummaryState(

@@ -486,4 +486,51 @@ class MediaSnifferTest {
     assertTrue(MediaSniffer.isDirectGifUrl("https://cdn.example.com/media?id=1&format=gif"))
     assertFalse(MediaSniffer.isDirectGifUrl("https://i.imgur.com/cat.gifv"))
   }
+
+  @Test
+  fun moviePartOneIsKeptAndAacSegmentsDifferFromAudioTracks() {
+    val partMovie =
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/videos/movie_part_1.mp4",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      )
+    assertNotNull(partMovie)
+    assertEquals(DetectedMediaType.VIDEO, partMovie?.type)
+
+    val aacChunk =
+      MediaSniffer.inspectNetworkRequest(
+        url = "https://cdn.example.com/hls/audio_00001.aac",
+        method = "GET",
+        headers = emptyMap(),
+        pageUrl = null,
+        pageTitle = null,
+      )
+    assertNull(aacChunk)
+
+    val domAac =
+      MediaSniffer.fromDomCandidate(
+        url = "https://cdn.example.com/tracks/song.aac",
+        mimeType = "audio/aac",
+        pageUrl = null,
+        pageTitle = "Song",
+      )
+    assertNotNull(domAac)
+    assertEquals(DetectedMediaType.AUDIO, domAac?.type)
+
+    val triggerAac =
+      MediaSniffer.fromDownloadTrigger(
+        url = "https://cdn.example.com/tracks/song.aac",
+        mimeType = "audio/aac",
+        contentDisposition = null,
+        contentLengthBytes = 512_000L,
+        pageUrl = null,
+        pageTitle = "Song",
+        userAgent = null,
+      )
+    assertNotNull(triggerAac)
+    assertEquals(DetectedMediaType.AUDIO, triggerAac?.type)
+  }
 }

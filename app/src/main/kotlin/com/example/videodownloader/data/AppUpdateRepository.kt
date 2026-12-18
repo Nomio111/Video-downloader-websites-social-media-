@@ -1,11 +1,14 @@
 package com.example.videodownloader.data
 
 import android.content.Context
+import android.os.Build
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
@@ -24,6 +27,7 @@ data class AppReleaseInfo(
   val apkFileName: String,
   val apkSizeBytes: Long,
   val releasePageUrl: String,
+  val expectedSha256: String? = null,
 )
 
 sealed interface AppUpdateDownloadEvent {
@@ -107,18 +111,24 @@ object GitHubReleaseParser {
         val obj = item as? PlaylistJsonParser.JsonValue.Obj ?: return@mapNotNull null
         val name = obj.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
         if (!name.endsWith(".apk", ignoreCase = true)) return@mapNotNull null
-        val downloadUrl = obj.string("browser_download_url")?.trim()?.takeIf(::isHttpUrl)
+        val downloadUrl = obj.string("browser_download_url")?.trim()?.takeIf(::isHttpsUrl)
           ?: return@mapNotNull null
         val size = obj.long("size") ?: 0L
         Triple(name, downloadUrl, size)
       }
 
+    val supportedAbis = runCatching { Build.SUPPORTED_ABIS.toList() }.getOrDefault(emptyList())
     val selectedApk =
-      apkAssets.firstOrNull { (name, _, _) ->
-        name.contains("arm64", ignoreCase = true) ||
-          name.contains("release", ignoreCase = true) ||
-          name.contains("video", ignoreCase = true)
-      } ?: apkAssets.firstOrNull() ?: return null
+      supportedAbis.firstNotNullOfOrNull { abi ->
+        apkAssets.firstOrNull { (name, _, _) -> name.contains(abi, ignoreCase = true) }
+      }
+        ?: apkAssets.firstOrNull { (name, _, _) ->
+          name.contains("arm64", ignoreCase = true) ||
+            name.contains("release", ignoreCase = true) ||
+            name.contains("video", ignoreCase = true)
+        }
+        ?: apkAssets.firstOrNull()
+        ?: return null
 
     return AppReleaseInfo(
       tagName = tagName,
@@ -129,8 +139,16 @@ object GitHubReleaseParser {
       apkFileName = selectedApk.first,
       apkSizeBytes = selectedApk.third.coerceAtLeast(0L),
       releasePageUrl = releasePageUrl,
+      expectedSha256 = extractSha256(root.string("body").orEmpty()),
     )
   }
+
+  private fun extractSha256(rawBody: String): String? =
+    Regex("""(?:sha-?256|checksum)\s*[:=]\s*`?([a-fA-F0-9]{64})`?""", RegexOption.IGNORE_CASE)
+      .find(rawBody)
+      ?.groupValues
+      ?.getOrNull(1)
+      ?.lowercase()
 
   private fun formatReleaseNotes(rawBody: String): String {
     if (rawBody.isBlank()) return ""
@@ -153,6 +171,12 @@ object GitHubReleaseParser {
       val scheme = uri.scheme?.lowercase()
       (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
     }.getOrDefault(false)
+
+  private fun isHttpsUrl(url: String): Boolean =
+    runCatching {
+      val uri = URI(url)
+      uri.scheme?.lowercase() == "https" && !uri.host.isNullOrBlank()
+    }.getOrDefault(false)
 }
 
 /** Fetches latest release metadata and downloads APK installers from GitHub Releases. */
@@ -171,7 +195,7 @@ class GitHubAppUpdateRepository(
       var conn: HttpURLConnection? = null
       try {
         conn =
-          (URL(endpoint).openConnection() as HttpURLConnection).apply {
+          NetworkProxyHelper.openConnection(endpoint).apply {
             requestMethod = "GET"
             connectTimeout = 12_000
             readTimeout = 15_000
@@ -195,10 +219,9 @@ class GitHubAppUpdateRepository(
 
   override fun downloadUpdateApk(release: AppReleaseInfo): Flow<AppUpdateDownloadEvent> =
     flow {
+      val localCancel = AtomicBoolean(false)
       cancelledFlag.set(false)
       val updatesDir = File(appContext.cacheDir, "app_updates").apply { mkdirs() }
-      // Keep cache lean by removing previous update APKs before downloading a new one.
-      updatesDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
 
       val safeName =
         release.apkFileName
@@ -211,9 +234,12 @@ class GitHubAppUpdateRepository(
       var conn: HttpURLConnection? = null
       try {
         for (hop in 0..MAX_REDIRECTS) {
-          if (cancelledFlag.get()) throw CancellationException("APK download cancelled")
+          if (cancelledFlag.get() || localCancel.get()) throw CancellationException("APK download cancelled")
+          if (!currentUrl.startsWith("https://", ignoreCase = true)) {
+            throw SecurityException("Insecure APK download URL rejected: must use HTTPS")
+          }
           val nextConn =
-            (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+            NetworkProxyHelper.openConnection(currentUrl).apply {
               requestMethod = "GET"
               connectTimeout = 15_000
               readTimeout = 30_000
@@ -231,7 +257,11 @@ class GitHubAppUpdateRepository(
             if (location.isNullOrBlank()) {
               throw IllegalStateException("Redirect ($code) without Location header")
             }
-            currentUrl = URL(URL(currentUrl), location).toString()
+            val nextUrl = URL(URL(currentUrl), location).toString()
+            if (!nextUrl.startsWith("https://", ignoreCase = true)) {
+              throw SecurityException("Insecure redirect rejected for APK download")
+            }
+            currentUrl = nextUrl
             continue
           }
 
@@ -246,16 +276,21 @@ class GitHubAppUpdateRepository(
               ?: -1L
           var downloaded = 0L
           var lastEmitMs = 0L
+          val sha256Digest = release.expectedSha256?.let { MessageDigest.getInstance("SHA-256") }
 
           emit(AppUpdateDownloadEvent.Progress(0f, 0L, totalBytes))
           nextConn.inputStream.use { input ->
             FileOutputStream(partFile, false).use { output ->
               val buffer = ByteArray(64 * 1024)
               while (true) {
-                if (cancelledFlag.get()) throw CancellationException("APK download cancelled")
+                if (cancelledFlag.get()) {
+                  localCancel.set(true)
+                  throw CancellationException("APK download cancelled")
+                }
                 val read = input.read(buffer)
                 if (read < 0) break
                 output.write(buffer, 0, read)
+                sha256Digest?.update(buffer, 0, read)
                 downloaded += read
                 val now = System.currentTimeMillis()
                 if (now - lastEmitMs >= 150L) {
@@ -269,10 +304,23 @@ class GitHubAppUpdateRepository(
             }
           }
 
-          if (cancelledFlag.get()) throw CancellationException("APK download cancelled")
+          if (cancelledFlag.get() || localCancel.get()) throw CancellationException("APK download cancelled")
+          if (totalBytes > 0L && downloaded < totalBytes) {
+            throw IOException("Incomplete APK download ($downloaded of $totalBytes bytes)")
+          }
+          if (sha256Digest != null && release.expectedSha256 != null) {
+            val actualHex = sha256Digest.digest().joinToString("") { "%02x".format(it) }
+            if (!actualHex.equals(release.expectedSha256, ignoreCase = true)) {
+              throw SecurityException("APK SHA-256 verification failed")
+            }
+          }
+          if (finalFile.exists()) finalFile.delete()
           if (!partFile.renameTo(finalFile)) {
             partFile.copyTo(finalFile, overwrite = true)
             partFile.delete()
+          }
+          updatesDir.listFiles()?.forEach { old ->
+            if (old != finalFile) runCatching { old.delete() }
           }
           emit(AppUpdateDownloadEvent.Progress(100f, downloaded, downloaded))
           emit(AppUpdateDownloadEvent.Completed(finalFile))
@@ -281,11 +329,13 @@ class GitHubAppUpdateRepository(
         throw IllegalStateException("Too many redirects while downloading APK")
       } catch (e: Exception) {
         runCatching { partFile.delete() }
-        if (cancelledFlag.get()) throw CancellationException("APK download cancelled", e)
+        if (cancelledFlag.get() || localCancel.get()) throw CancellationException("APK download cancelled", e)
         throw e
       } finally {
-        activeConnectionRef.getAndSet(null)?.disconnect()
-        conn?.disconnect()
+        conn?.let {
+          activeConnectionRef.compareAndSet(it, null)
+          runCatching { it.disconnect() }
+        }
       }
     }.flowOn(Dispatchers.IO)
 

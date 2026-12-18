@@ -39,22 +39,29 @@ class AndroidNetworkConnectivityMonitor(
   private val callback =
     object : ConnectivityManager.NetworkCallback() {
       override fun onAvailable(network: Network) {
-        updateStatus()
+        updateStatusFromCapabilities(
+          runCatching { connectivityManager?.getNetworkCapabilities(network) }.getOrNull(),
+        )
       }
 
       override fun onCapabilitiesChanged(
         network: Network,
         networkCapabilities: NetworkCapabilities,
       ) {
-        updateStatus()
+        updateStatusFromCapabilities(networkCapabilities)
       }
 
       override fun onLost(network: Network) {
-        updateStatus()
+        val active = runCatching { connectivityManager?.activeNetwork }.getOrNull()
+        if (active == null || active == network) {
+          _status.value = NetworkTransportStatus.OFFLINE
+        } else {
+          updateStatus()
+        }
       }
 
       override fun onUnavailable() {
-        updateStatus()
+        _status.value = NetworkTransportStatus.OFFLINE
       }
     }
 
@@ -64,25 +71,48 @@ class AndroidNetworkConnectivityMonitor(
     }
   }
 
+  fun unregister() {
+    runCatching { connectivityManager?.unregisterNetworkCallback(callback) }
+  }
+
   private fun updateStatus() {
     _status.value = readCurrentStatus()
+  }
+
+  private fun updateStatusFromCapabilities(caps: NetworkCapabilities?) {
+    if (caps == null) {
+      updateStatus()
+      return
+    }
+    _status.value = evaluateCapabilities(caps)
   }
 
   private fun readCurrentStatus(): NetworkTransportStatus {
     val cm = connectivityManager ?: return NetworkTransportStatus.OFFLINE
     val network = cm.activeNetwork ?: return NetworkTransportStatus.OFFLINE
     val caps = cm.getNetworkCapabilities(network) ?: return NetworkTransportStatus.OFFLINE
+    return evaluateCapabilities(caps)
+  }
+
+  private fun evaluateCapabilities(caps: NetworkCapabilities): NetworkTransportStatus {
+    val cm = connectivityManager ?: return NetworkTransportStatus.OFFLINE
     if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
       return NetworkTransportStatus.OFFLINE
     }
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M &&
+      !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    ) {
+      return NetworkTransportStatus.OFFLINE
+    }
     val isCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+    val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
     val isWifiOrEthernet =
       caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
         caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     val isUnmetered =
       caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) || !cm.isActiveNetworkMetered
 
-    return if (!isCellular && isWifiOrEthernet && isUnmetered) {
+    return if (!isCellular && (isWifiOrEthernet || isVpn) && isUnmetered) {
       NetworkTransportStatus.UNMETERED_WIFI
     } else {
       NetworkTransportStatus.METERED_OR_MOBILE

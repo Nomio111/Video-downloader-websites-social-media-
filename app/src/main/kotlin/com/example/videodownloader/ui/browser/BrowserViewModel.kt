@@ -66,7 +66,9 @@ data class BrowserUiState(
   val quickSites: List<QuickSiteShortcut> = emptyList(),
   val historyItems: List<BrowserHistoryItem> = emptyList(),
   val pendingNavigationUrl: String? = null,
+  val pendingNavigationReferer: String? = null,
   val blockedPopupUrl: String? = null,
+  val spaScanNonce: Long = 0L,
 ) {
   val isOnStartPage: Boolean
     get() = currentUrl == null && pendingNavigationUrl == null
@@ -84,8 +86,13 @@ class BrowserViewModel(
       QuickSiteShortcut("Dailymotion", "https://www.dailymotion.com", "News, sports & clips"),
       QuickSiteShortcut("Rutube", "https://rutube.ru", "Russian video platform"),
       QuickSiteShortcut("VK Video", "https://vkvideo.ru", "VK videos & streams"),
+      QuickSiteShortcut("OK.ru", "https://ok.ru/video", "Odnoklassniki video"),
+      QuickSiteShortcut("Dzen", "https://dzen.ru/video", "Dzen channels & shows"),
+      QuickSiteShortcut("AniLibria", "https://anilibria.top", "Anime in Russian"),
       QuickSiteShortcut("Archive.org", "https://archive.org/details/movies", "Open public films"),
       QuickSiteShortcut("Twitch", "https://m.twitch.tv", "Streams & VODs"),
+      QuickSiteShortcut("TikTok", "https://www.tiktok.com", "Short clips"),
+      QuickSiteShortcut("Instagram", "https://www.instagram.com", "Reels & posts"),
       QuickSiteShortcut("YouTube", "https://m.youtube.com", "Mobile web player"),
     )
 
@@ -165,7 +172,7 @@ class BrowserViewModel(
     openUrl(resolved)
   }
 
-  fun openUrl(url: String) {
+  fun openUrl(url: String, refererUrl: String? = null) {
     val normalized = UrlParser.normalizeUserUrl(url) ?: return
     resetProbeSession()
     _uiState.update {
@@ -183,13 +190,14 @@ class BrowserViewModel(
         suspectedAds = emptyList(),
         detectedEmbeds = emptyList(),
         pendingNavigationUrl = normalized,
+        pendingNavigationReferer = refererUrl,
         blockedPopupUrl = null,
       )
     }
   }
 
   fun consumePendingNavigation() {
-    _uiState.update { it.copy(pendingNavigationUrl = null) }
+    _uiState.update { it.copy(pendingNavigationUrl = null, pendingNavigationReferer = null) }
   }
 
   fun goHome() {
@@ -262,12 +270,27 @@ class BrowserViewModel(
     canGoBack: Boolean,
     canGoForward: Boolean,
   ) {
+    val cleanUrl = url?.takeIf { it != "about:blank" }
+    val prevBase = _uiState.value.currentUrl?.substringBefore('#')
+    val nextBase = cleanUrl?.substringBefore('#')
+    val spaChanged = nextBase != null && prevBase != null && nextBase != prevBase
+    if (spaChanged) {
+      resetProbeSession()
+    }
     _uiState.update { current ->
       current.copy(
-        addressBarInput = url?.takeIf { it != "about:blank" } ?: current.addressBarInput,
-        currentUrl = url?.takeIf { it != "about:blank" } ?: current.currentUrl,
+        addressBarInput = cleanUrl ?: current.addressBarInput,
+        currentUrl = cleanUrl ?: current.currentUrl,
         canGoBack = canGoBack,
         canGoForward = canGoForward,
+        blockedAdsCount = if (spaChanged) 0 else current.blockedAdsCount,
+        isProbingMedia = if (spaChanged) false else current.isProbingMedia,
+        allCapturedMedia = if (spaChanged) emptyList() else current.allCapturedMedia,
+        allDetectedEmbeds = if (spaChanged) emptyList() else current.allDetectedEmbeds,
+        detectedMedia = if (spaChanged) emptyList() else current.detectedMedia,
+        suspectedAds = if (spaChanged) emptyList() else current.suspectedAds,
+        detectedEmbeds = if (spaChanged) emptyList() else current.detectedEmbeds,
+        spaScanNonce = if (spaChanged) current.spaScanNonce + 1 else current.spaScanNonce,
       )
     }
   }
@@ -625,9 +648,10 @@ class BrowserViewModel(
         }
       if (toProbe.isEmpty()) return
       activeProbesCount += toProbe.size
+      _uiState.update { current ->
+        if (epoch == navigationEpoch) current.copy(isProbingMedia = true) else current
+      }
     }
-
-    _uiState.update { it.copy(isProbingMedia = true) }
 
     toProbe.forEach { candidate ->
       viewModelScope.launch {

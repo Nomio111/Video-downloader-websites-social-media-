@@ -24,6 +24,15 @@ object NetscapeCookieFormatter {
 
     val expiry = (nowEpochSeconds + ONE_YEAR_SECONDS).coerceAtLeast(1L)
     val seenEntries = HashSet<String>()
+    existingLines.forEach { line ->
+      val trimmed = line.trimStart()
+      if (!trimmed.startsWith("#")) {
+        val cols = line.split('\t')
+        if (cols.size >= 6) {
+          seenEntries.add("${cols[0].lowercase()}\t${cols[5]}")
+        }
+      }
+    }
 
     for ((url, rawCookieHeader) in cookiesByUrl) {
       if (rawCookieHeader.isBlank()) continue
@@ -80,17 +89,74 @@ object NetscapeCookieFormatter {
         result += "https://$stripped/"
       }
     }
-    if (isYouTubeTarget(trimmed)) {
-      result += "https://www.youtube.com/"
-      result += "https://m.youtube.com/"
-      result += "https://youtube.com/"
-      result += "https://music.youtube.com/"
-      result += "https://accounts.google.com/"
-    } else if (host != null && (host == "vk.com" || host.endsWith(".vk.com") || host == "vkvideo.ru" || host.endsWith(".vkvideo.ru"))) {
-      result += "https://vk.com/"
-      result += "https://vkvideo.ru/"
-    } else if (host != null && (host == "rutube.ru" || host.endsWith(".rutube.ru"))) {
-      result += "https://rutube.ru/"
+    when {
+      isYouTubeTarget(trimmed) -> {
+        result += "https://www.youtube.com/"
+        result += "https://m.youtube.com/"
+        result += "https://youtube.com/"
+        result += "https://music.youtube.com/"
+        result += "https://accounts.google.com/"
+      }
+      host != null && (host == "vk.com" || host.endsWith(".vk.com") || host == "vkvideo.ru" || host.endsWith(".vkvideo.ru")) -> {
+        result += "https://vk.com/"
+        result += "https://vkvideo.ru/"
+      }
+      host != null && (host == "rutube.ru" || host.endsWith(".rutube.ru")) -> {
+        result += "https://rutube.ru/"
+      }
+      host != null && (host == "instagram.com" || host.endsWith(".instagram.com")) -> {
+        result += "https://www.instagram.com/"
+        result += "https://i.instagram.com/"
+      }
+      host != null && (host == "tiktok.com" || host.endsWith(".tiktok.com")) -> {
+        result += "https://www.tiktok.com/"
+        result += "https://m.tiktok.com/"
+      }
+      host != null && (host == "twitch.tv" || host.endsWith(".twitch.tv")) -> {
+        result += "https://www.twitch.tv/"
+        result += "https://m.twitch.tv/"
+        result += "https://passport.twitch.tv/"
+      }
+      host != null && (host == "x.com" || host.endsWith(".x.com") || host == "twitter.com" || host.endsWith(".twitter.com")) -> {
+        result += "https://x.com/"
+        result += "https://twitter.com/"
+      }
+      host != null && (host == "ok.ru" || host.endsWith(".ok.ru")) -> {
+        result += "https://ok.ru/"
+        result += "https://m.ok.ru/"
+      }
+      host != null && (host == "dzen.ru" || host.endsWith(".dzen.ru")) -> {
+        result += "https://dzen.ru/"
+      }
+      host != null && (host == "boosty.to" || host.endsWith(".boosty.to")) -> {
+        result += "https://boosty.to/"
+      }
+      host != null && (host == "bilibili.com" || host.endsWith(".bilibili.com")) -> {
+        result += "https://www.bilibili.com/"
+        result += "https://m.bilibili.com/"
+      }
+      host != null && (host == "soundcloud.com" || host.endsWith(".soundcloud.com")) -> {
+        result += "https://soundcloud.com/"
+      }
+      host != null && (host == "yandex.ru" || host.endsWith(".yandex.ru")) -> {
+        result += "https://music.yandex.ru/"
+        result += "https://yandex.ru/"
+      }
+      host != null && (host == "vimeo.com" || host.endsWith(".vimeo.com")) -> {
+        result += "https://vimeo.com/"
+        result += "https://player.vimeo.com/"
+      }
+      host != null && (host == "reddit.com" || host.endsWith(".reddit.com")) -> {
+        result += "https://www.reddit.com/"
+      }
+      host != null && (host == "facebook.com" || host.endsWith(".facebook.com")) -> {
+        result += "https://www.facebook.com/"
+        result += "https://m.facebook.com/"
+      }
+      host != null && (host == "t.me" || host.endsWith(".t.me") || host.endsWith(".telegram.org")) -> {
+        result += "https://t.me/"
+        result += "https://web.telegram.org/"
+      }
     }
     return result.toList()
   }
@@ -98,8 +164,21 @@ object NetscapeCookieFormatter {
   private fun parentWildcardDomain(host: String, cookieName: String): String? {
     if (cookieName.startsWith("__Host-", ignoreCase = true)) return null
     val base = stripSubdomainPrefix(host)
-    if (base == host || !base.contains('.')) return null
-    return ".$base"
+    if (base != host && base.contains('.')) {
+      return ".$base"
+    }
+    val parts = host.split('.').filter { it.isNotBlank() }
+    if (parts.size >= 3) {
+      val sld = parts[parts.size - 2]
+      val tld = parts[parts.size - 1]
+      val isSecondLevelCountry =
+        tld.length == 2 && sld in setOf("co", "com", "org", "net", "gov", "edu", "ac")
+      val keepCount = if (isSecondLevelCountry && parts.size >= 4) 3 else 2
+      if (parts.size > keepCount) {
+        return "." + parts.takeLast(keepCount).joinToString(".")
+      }
+    }
+    return null
   }
 
   private fun stripSubdomainPrefix(host: String): String =

@@ -228,4 +228,88 @@ class CinemaMetadataClientTest {
     assertEquals(3, sameAuthorOnly.size)
     assertTrue(sameAuthorOnly.all { it.authorId == "100" })
   }
+
+  @Test
+  fun parseAniLibriaSearchAndEpisodesAndEscapeLucene() {
+    val searchJson =
+      """
+      {
+        "list": [
+          {
+            "id": 9100,
+            "names": {"ru": "Стальной алхимик", "en": "Fullmetal Alchemist"},
+            "season": {"year": 2009},
+            "posters": {"medium": {"url": "/storage/releases/posters/9100/medium.jpg"}},
+            "player": {"episodes": {"last": 64}}
+          }
+        ]
+      }
+      """.trimIndent()
+    val parsed = CinemaJsonParser.parseAniLibriaSearchJson(searchJson)
+    assertEquals(1, parsed.size)
+    assertEquals("al_9100", parsed[0].id)
+    assertEquals("Стальной алхимик", parsed[0].title)
+    assertEquals("2009", parsed[0].year)
+    assertEquals("anilibria://9100", parsed[0].downloadUrl)
+    assertTrue(parsed[0].thumbnailUrl?.startsWith("https://") == true)
+
+    val releaseJson =
+      """
+      {
+        "id": 9100,
+        "names": {"ru": "Стальной алхимик"},
+        "season": {"year": 2009},
+        "player": {
+          "host": "cache.libria.fun",
+          "list": {
+            "2": {"episode": 2, "name": "День первый", "hls": {"hd": "/videos/ep2_hd.m3u8"}},
+            "1": {"episode": 1, "name": "Бросить вызов солнцу", "hls": {"fhd": "/videos/ep1_fhd.m3u8"}}
+          }
+        }
+      }
+      """.trimIndent()
+    val episodes = CinemaJsonParser.parseAniLibriaEpisodesJson(releaseJson)
+    assertEquals(2, episodes.size)
+    assertEquals("https://cache.libria.fun/videos/ep1_fhd.m3u8", episodes[0].downloadUrl)
+    assertEquals("https://cache.libria.fun/videos/ep2_hd.m3u8", episodes[1].downloadUrl)
+
+    val escaped = CinemaMetadataClient.escapeLuceneQuery("A+B: (C-1) / Test!")
+    assertTrue(escaped.contains("\\+"))
+    assertTrue(escaped.contains("\\:"))
+    assertTrue(escaped.contains("\\("))
+    assertTrue(escaped.contains("\\)"))
+    assertTrue(escaped.contains("\\-"))
+    assertTrue(escaped.contains("\\/"))
+    assertTrue(escaped.contains("\\!"))
+  }
+
+  @Test
+  fun cinemaSeriesHelperSupportsSingleTokenShowTitles() {
+    val seed =
+      CinemaSearchResult(
+        id = "1",
+        title = "Naruto 1 серия",
+        author = "StudioA",
+        authorId = "100",
+        categoryLabel = "Video",
+        year = null,
+        durationSeconds = 1400,
+        thumbnailUrl = null,
+        downloadUrl = "https://rutube.ru/video/naruto1/",
+        sourceLabel = "Rutube",
+      )
+    val ep2 = seed.copy(id = "2", title = "Naruto 2 серия", author = "StudioB", authorId = "200", downloadUrl = "https://rutube.ru/video/naruto2/")
+    val unrelated = seed.copy(id = "3", title = "Bleach 2 серия", author = "StudioC", authorId = "300", downloadUrl = "https://rutube.ru/video/bleach2/")
+
+    val ranked =
+      CinemaSeriesHelper.rankAndFilterSeriesEpisodes(
+        seed = seed,
+        candidates = listOf(unrelated, ep2),
+        sameAuthorOnly = false,
+      )
+    assertEquals(
+      listOf("https://rutube.ru/video/naruto1/", "https://rutube.ru/video/naruto2/"),
+      ranked.map { it.downloadUrl },
+    )
+  }
 }

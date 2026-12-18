@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -72,11 +73,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.videodownloader.R
 import com.example.videodownloader.data.AudiobookChapter
 import com.example.videodownloader.data.BookCategory
 import com.example.videodownloader.data.BookFormat
@@ -114,6 +117,7 @@ fun BooksScreen(
   queueStatusMessage: String? = null,
   queueErrorMessage: String? = null,
   onOpenDownloaderTab: () -> Unit = {},
+  onOpenSettings: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -137,7 +141,7 @@ fun BooksScreen(
       TopAppBar(
         title = {
           Text(
-            text = "Books, Manga & Audio",
+            text = stringResource(R.string.title_books),
             modifier = Modifier.padding(start = 8.dp),
           )
         },
@@ -154,11 +158,15 @@ fun BooksScreen(
               Icon(Icons.Default.Bookmarks, contentDescription = "Read later bookmarks")
             }
           }
+          IconButton(onClick = onOpenSettings) {
+            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
+          }
         },
         colors =
           TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
           ),
       )
     },
@@ -174,7 +182,7 @@ fun BooksScreen(
           value = state.queryInput,
           onValueChange = viewModel::onQueryChanged,
           modifier = Modifier.fillMaxWidth(),
-          label = { Text("Book, manga, author, or audiobook") },
+          label = { Text(stringResource(R.string.books_search_label)) },
           placeholder = { Text("e.g. Sherlock Holmes, Chainsaw Man, Dostoevsky") },
           singleLine = true,
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -281,7 +289,7 @@ fun BooksScreen(
           } else {
             Icon(Icons.Default.Search, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Find books & manga")
+            Text(stringResource(R.string.books_find_btn))
           }
         }
       }
@@ -965,12 +973,13 @@ private fun AudiobookChaptersSheet(
 
 @Composable
 private fun BookCoverThumbnail(url: String?) {
+  val context = LocalContext.current
   var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
 
   LaunchedEffect(url) {
     bitmap =
       if (!url.isNullOrBlank()) {
-        loadRemoteImageBitmap(url)
+        loadRemoteImageBitmap(url, context)
       } else {
         null
       }

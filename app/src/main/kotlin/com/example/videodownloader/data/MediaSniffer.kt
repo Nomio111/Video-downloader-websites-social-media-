@@ -42,6 +42,7 @@ data class DetectedMedia(
   val availableHeights: List<Int> = emptyList(),
   val extensionHint: String? = null,
   val detectedAtMs: Long = 0L,
+  val isDrmProtected: Boolean = false,
 ) {
   val isDirectVideoFile: Boolean
     get() = type == DetectedMediaType.VIDEO
@@ -115,7 +116,7 @@ object MediaSniffer {
 
   private val obviousJunkUrlRegex =
     Regex(
-      """(?:^|[/_-])(?:1x1|vpaid|vast|imasdk|adserver|adsystem|trickplay|iframes?)(?:[._/?=-]|$)|/(?:ads?|preroll)/""",
+      """(?:^|[/_-])(?:1x1|vpaid|vast|imasdk|adserver|adsystem|trickplay)(?:[._/?=-]|$)|/(?:ads?|preroll)/""",
       RegexOption.IGNORE_CASE,
     )
 
@@ -127,7 +128,7 @@ object MediaSniffer {
 
   private val segmentNameRegex =
     Regex(
-      """(?:^|[/_-])(?:seg|segment|chunk|frag|fragment|part|slice)(?:[_-]?[a-z]+\d*)*[_-]?\d+(?:[_-][a-z0-9]+)*(?:\.|$)""",
+      """(?:^|[/_-])(?:seg|segment|chunk|frag|fragment|slice)(?:[_-]?[a-z]+\d*)*[_-]?\d+(?:[_-][a-z0-9]+)*(?:\.|$)|/(?:segments?|chunks?)/[^/]*part[_-]?\d+""",
       RegexOption.IGNORE_CASE,
     )
   private val initSegmentRegex =
@@ -215,7 +216,7 @@ object MediaSniffer {
     val path = uri.path.orEmpty()
     val query = uri.rawQuery.orEmpty()
     val ext = extractExtension(path)
-    if (ext in ignoredExtensions) return null
+    if (ext in ignoredExtensions && ext !in audioExtensions) return null
     if (ext in gifExtensions && junkGifNameRegex.containsMatchIn(path)) return null
     if (isSegmentOrRangeUrl(path, query)) return null
     if (obviousJunkUrlRegex.containsMatchIn(url)) return null

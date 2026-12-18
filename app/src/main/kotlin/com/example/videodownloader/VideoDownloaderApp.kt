@@ -11,6 +11,7 @@ import com.example.videodownloader.data.AppPreferences
 import com.example.videodownloader.data.FileDownloadQueueStore
 import com.example.videodownloader.data.GitHubAppUpdateRepository
 import com.example.videodownloader.data.NetscapeCookieFormatter
+import com.example.videodownloader.data.NetworkProxyHelper
 import com.example.videodownloader.data.YoutubeDlVideoRepository
 import com.example.videodownloader.notifications.DownloadNotifier
 import com.example.videodownloader.service.DownloadQueueManager
@@ -18,6 +19,8 @@ import com.example.videodownloader.service.DownloadService
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,9 +58,13 @@ class VideoDownloaderApp : Application() {
 
   val currentVersionName: String by lazy { resolveInstalledVersionName() }
 
+  private val initInProgress = AtomicBoolean(false)
+  private val queuePersistExecutor = Executors.newSingleThreadExecutor()
+
   override fun onCreate() {
     super.onCreate()
     preferences = AppPreferences(this)
+    NetworkProxyHelper.proxyUrl = preferences.getProxyUrl()
     repository =
       YoutubeDlVideoRepository(
         appContext = this,
@@ -65,7 +72,11 @@ class VideoDownloaderApp : Application() {
         browserCookieProvider = ::collectWebViewCookiesForUrl,
       )
     appUpdateRepository = GitHubAppUpdateRepository(this, currentVersionName)
-    val queueStore = FileDownloadQueueStore(File(filesDir, "download_queue_state.json"))
+    val queueStore =
+      FileDownloadQueueStore(
+        file = File(filesDir, "download_queue_state.json"),
+        asyncExecutor = queuePersistExecutor,
+      )
     val networkMonitor = AndroidNetworkConnectivityMonitor(this)
     queueManager =
       DownloadQueueManager(
@@ -73,16 +84,21 @@ class VideoDownloaderApp : Application() {
         engineInitState = initState,
         scope = appScope,
         onStartForegroundService = {
-          ContextCompat.startForegroundService(
-            this,
-            Intent(this, DownloadService::class.java),
-          )
+          runCatching {
+            ContextCompat.startForegroundService(
+              this,
+              Intent(this, DownloadService::class.java),
+            )
+          }
         },
         onTaskCompleted = { item ->
           DownloadNotifier.showDownloadComplete(this, item)
         },
         onPausedStateCleared = {
           DownloadNotifier.cancelPausedNotification(this)
+        },
+        onPausedStateShown = { paused, queuedCount ->
+          DownloadNotifier.showPausedNotification(this, paused, queuedCount)
         },
         queueStore = queueStore,
         networkMonitor = networkMonitor,
@@ -101,13 +117,30 @@ class VideoDownloaderApp : Application() {
 
     appScope.launch {
       repository.pruneOrphanedPartialJobs(retainedIds)
+    }
+    initializeEngine(checkUpdates = true)
+  }
+
+  fun retryEngineInit() {
+    if (_initState.value is EngineInitState.Ready) return
+    initializeEngine(checkUpdates = true)
+  }
+
+  private fun initializeEngine(checkUpdates: Boolean) {
+    if (!initInProgress.compareAndSet(false, true)) return
+    _initState.value = EngineInitState.Initializing
+    appScope.launch {
       try {
         YoutubeDL.getInstance().init(this@VideoDownloaderApp)
         FFmpeg.getInstance().init(this@VideoDownloaderApp)
+        if (checkUpdates && queueManager.state.value.activeTask == null) {
+          autoCheckEngineUpdatesIfDue()
+        }
         _initState.value = EngineInitState.Ready
-        autoCheckEngineUpdatesIfDue()
       } catch (e: Exception) {
         _initState.value = EngineInitState.Error(e.message ?: "Failed to initialize downloader")
+      } finally {
+        initInProgress.set(false)
       }
     }
   }
@@ -116,11 +149,13 @@ class VideoDownloaderApp : Application() {
     val now = System.currentTimeMillis()
     val lastCheck = preferences.getLastAutoUpdateCheckMs()
     val currentVersion = repository.getEngineVersion().orEmpty().trim()
-    val needsImmediateRefresh = currentVersion.isEmpty() || currentVersion.startsWith("2025.")
+    val needsImmediateRefresh = currentVersion.isEmpty()
     if (!needsImmediateRefresh && now - lastCheck < AUTO_UPDATE_INTERVAL_MS) return
 
-    preferences.setLastAutoUpdateCheckMs(now)
-    runCatching { repository.updateEngine(preferences.getUpdateChannel()) }
+    val updated = runCatching { repository.updateEngine(preferences.getUpdateChannel()) }.isSuccess
+    if (updated) {
+      preferences.setLastAutoUpdateCheckMs(now)
+    }
   }
 
   private fun collectWebViewCookiesForUrl(targetUrl: String): Map<String, String> {

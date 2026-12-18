@@ -21,10 +21,20 @@ class DownloadService : Service() {
   private var observerJob: Job? = null
   private var lastNotificationUpdateMs = 0L
 
+  private var clearedPausedNotification = false
+  private var lastNotifiedStatusCategory: String? = null
+
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val app = application as VideoDownloaderApp
+    if (intent?.action == ACTION_CANCEL_ALL) {
+      app.queueManager.cancelAll()
+      DownloadNotifier.cancelPausedNotification(this)
+      stopForegroundAndSelf()
+      return START_NOT_STICKY
+    }
+
     val current = app.queueManager.state.value
     val initialNotification =
       DownloadNotifier.buildProgressNotification(
@@ -40,34 +50,54 @@ class DownloadService : Service() {
       } else {
         0
       }
-    ServiceCompat.startForeground(
-      this,
-      DownloadNotifier.PROGRESS_NOTIFICATION_ID,
-      initialNotification,
-      foregroundType,
-    )
+    val startedForeground =
+      runCatching {
+        ServiceCompat.startForeground(
+          this,
+          DownloadNotifier.PROGRESS_NOTIFICATION_ID,
+          initialNotification,
+          foregroundType,
+        )
+      }.isSuccess
+
+    if (!startedForeground) {
+      stopSelf()
+      return START_NOT_STICKY
+    }
 
     when (intent?.action) {
-      ACTION_CANCEL_ALL -> {
-        app.queueManager.cancelAll()
-        DownloadNotifier.cancelPausedNotification(this)
-        stopForegroundAndSelf()
-        return START_NOT_STICKY
-      }
       ACTION_PAUSE -> {
         app.queueManager.pauseActive()
       }
       ACTION_RESUME -> {
         DownloadNotifier.cancelPausedNotification(this)
+        clearedPausedNotification = true
         app.queueManager.resumePaused()
       }
       else -> {
         DownloadNotifier.cancelPausedNotification(this)
+        clearedPausedNotification = true
       }
     }
 
     observeQueue(app)
     return START_NOT_STICKY
+  }
+
+  override fun onTimeout(startId: Int, fgsType: Int) {
+    val app = application as? VideoDownloaderApp
+    if (app != null) {
+      app.queueManager.pauseActive()
+      val paused = app.queueManager.state.value.pausedTask
+      if (paused != null) {
+        DownloadNotifier.showPausedNotification(
+          context = this,
+          pausedTask = paused,
+          queuedCount = app.queueManager.state.value.queuedTasks.size,
+        )
+      }
+    }
+    stopForegroundAndSelf()
   }
 
   private fun observeQueue(app: VideoDownloaderApp) {
@@ -78,6 +108,7 @@ class DownloadService : Service() {
           val paused = state.pausedTask
           when {
             state.activeTask == null && paused != null -> {
+              clearedPausedNotification = false
               DownloadNotifier.showPausedNotification(
                 context = this@DownloadService,
                 pausedTask = paused,
@@ -87,13 +118,20 @@ class DownloadService : Service() {
             }
             state.activeTask == null && state.queuedTasks.isEmpty() -> {
               DownloadNotifier.cancelPausedNotification(this@DownloadService)
+              clearedPausedNotification = true
               stopForegroundAndSelf()
             }
             state.activeTask != null -> {
-              DownloadNotifier.cancelPausedNotification(this@DownloadService)
+              if (!clearedPausedNotification) {
+                DownloadNotifier.cancelPausedNotification(this@DownloadService)
+                clearedPausedNotification = true
+              }
               val now = System.currentTimeMillis()
-              if (now - lastNotificationUpdateMs >= 350L) {
+              val category = statusCategory(state.statusMessage)
+              val categoryChanged = category != lastNotifiedStatusCategory
+              if (categoryChanged || now - lastNotificationUpdateMs >= 350L) {
                 lastNotificationUpdateMs = now
+                lastNotifiedStatusCategory = category
                 DownloadNotifier.updateProgressNotification(
                   context = this@DownloadService,
                   percent = state.progressPercent,
@@ -108,8 +146,19 @@ class DownloadService : Service() {
       }
   }
 
+  private fun statusCategory(statusMessage: String?): String {
+    val msg = statusMessage?.lowercase().orEmpty()
+    return when {
+      msg.contains("retry") -> "retry"
+      msg.contains("gif") -> "gif"
+      msg.contains("prepar") -> "preparing"
+      msg.contains("resum") -> "resuming"
+      else -> "progress"
+    }
+  }
+
   private fun stopForegroundAndSelf() {
-    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
     stopSelf()
   }
 

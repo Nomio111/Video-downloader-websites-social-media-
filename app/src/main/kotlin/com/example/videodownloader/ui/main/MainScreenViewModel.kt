@@ -3,7 +3,9 @@ package com.example.videodownloader.ui.main
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.videodownloader.EngineInitState
+import com.example.videodownloader.data.AppLanguage
 import com.example.videodownloader.data.AppReleaseInfo
+import com.example.videodownloader.data.AppThemeMode
 import com.example.videodownloader.data.AppUpdateDownloadEvent
 import com.example.videodownloader.data.AppUpdateRepository
 import com.example.videodownloader.data.AppVersionComparator
@@ -15,6 +17,7 @@ import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.EngineUpdateStatus
 import com.example.videodownloader.data.MediaSniffer
+import com.example.videodownloader.data.NetworkProxyHelper
 import com.example.videodownloader.data.PausedDownloadTask
 import com.example.videodownloader.data.PlaylistInfo
 import com.example.videodownloader.data.QueuedDownloadTask
@@ -43,6 +46,27 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+enum class HistoryMediaFilter(val label: String) {
+  ALL("All"),
+  VIDEO("Video"),
+  AUDIO("Audio"),
+  BOOKS("Books"),
+  GIF("GIF"),
+  ;
+
+  fun matches(item: DownloadedItem): Boolean =
+    when (this) {
+      ALL -> true
+      VIDEO -> item.mimeType.startsWith("video/")
+      AUDIO -> item.mimeType.startsWith("audio/")
+      GIF -> item.mimeType.startsWith("image/")
+      BOOKS ->
+        !item.mimeType.startsWith("video/") &&
+          !item.mimeType.startsWith("audio/") &&
+          !item.mimeType.startsWith("image/")
+    }
+}
 
 data class MainUiState(
   val urlInput: String = "",
@@ -97,7 +121,23 @@ data class MainUiState(
   val appUpdateDownloadError: String? = null,
   val completedBannerItem: DownloadedItem? = null,
   val downloadedItems: List<DownloadedItem> = emptyList(),
-)
+  val historyFilter: HistoryMediaFilter = HistoryMediaFilter.ALL,
+  val historySearchQuery: String = "",
+  val proxyUrl: String = "",
+  val opdsCatalogUrl: String = "",
+  val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+  val dynamicColorEnabled: Boolean = false,
+  val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+) {
+  val filteredDownloadedItems: List<DownloadedItem>
+    get() {
+      val q = historySearchQuery.trim()
+      return downloadedItems.filter { item ->
+        historyFilter.matches(item) &&
+          (q.isEmpty() || item.fileName.contains(q, ignoreCase = true) || item.savedLocation.contains(q, ignoreCase = true))
+      }
+    }
+}
 
 private data class LocalScreenState(
   val urlInput: String = "",
@@ -140,6 +180,13 @@ private data class LocalScreenState(
   val localStatusMessage: String? = null,
   val localErrorMessage: String? = null,
   val downloadedItems: List<DownloadedItem> = emptyList(),
+  val historyFilter: HistoryMediaFilter = HistoryMediaFilter.ALL,
+  val historySearchQuery: String = "",
+  val proxyUrl: String = "",
+  val opdsCatalogUrl: String = "",
+  val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+  val dynamicColorEnabled: Boolean = false,
+  val appLanguage: AppLanguage = AppLanguage.SYSTEM,
 )
 
 class MainScreenViewModel(
@@ -171,6 +218,11 @@ class MainScreenViewModel(
         hasCookies = repository.hasCookies(),
         useBrowserCookies = settings.isUseBrowserCookiesEnabled(),
         autoCheckAppUpdates = settings.isAutoCheckAppUpdatesEnabled(),
+        proxyUrl = settings.getProxyUrl().orEmpty(),
+        opdsCatalogUrl = settings.getOpdsCatalogUrl().orEmpty(),
+        themeMode = settings.getThemeMode(),
+        dynamicColorEnabled = settings.isDynamicColorEnabled(),
+        appLanguage = settings.getAppLanguage(),
       ),
     )
 
@@ -280,6 +332,13 @@ class MainScreenViewModel(
       appUpdateDownloadError = local.appUpdateDownloadError,
       completedBannerItem = queue.completedBannerItem,
       downloadedItems = local.downloadedItems,
+      historyFilter = local.historyFilter,
+      historySearchQuery = local.historySearchQuery,
+      proxyUrl = local.proxyUrl,
+      opdsCatalogUrl = local.opdsCatalogUrl,
+      themeMode = local.themeMode,
+      dynamicColorEnabled = local.dynamicColorEnabled,
+      appLanguage = local.appLanguage,
     )
 
   fun refreshSavedItems() {
@@ -627,6 +686,60 @@ class MainScreenViewModel(
   fun onUpdateChannelSelected(channel: EngineUpdateChannel) {
     settings.setUpdateChannel(channel)
     localState.update { it.copy(updateChannel = channel) }
+  }
+
+  fun onHistoryFilterSelected(filter: HistoryMediaFilter) {
+    localState.update { it.copy(historyFilter = filter) }
+  }
+
+  fun onHistorySearchQueryChanged(query: String) {
+    localState.update { it.copy(historySearchQuery = query) }
+  }
+
+  fun onProxyUrlSaved(rawProxyUrl: String): Boolean {
+    val clean = rawProxyUrl.trim()
+    if (!NetworkProxyHelper.isValidProxyUrl(clean)) {
+      localState.update {
+        it.copy(localErrorMessage = "Invalid proxy format. Use http://host:port or socks5://host:port")
+      }
+      return false
+    }
+    settings.setProxyUrl(clean.ifEmpty { null })
+    NetworkProxyHelper.proxyUrl = clean.ifEmpty { null }
+    localState.update {
+      it.copy(
+        proxyUrl = clean,
+        localErrorMessage = null,
+        localStatusMessage = if (clean.isEmpty()) "Proxy disabled" else "Proxy saved: $clean",
+      )
+    }
+    return true
+  }
+
+  fun onOpdsCatalogUrlSaved(rawUrl: String) {
+    val clean = rawUrl.trim()
+    settings.setOpdsCatalogUrl(clean.ifEmpty { null })
+    localState.update {
+      it.copy(
+        opdsCatalogUrl = clean,
+        localStatusMessage = if (clean.isEmpty()) "OPDS catalog reset to default" else "OPDS catalog saved",
+      )
+    }
+  }
+
+  fun onThemeModeSelected(mode: AppThemeMode) {
+    settings.setThemeMode(mode)
+    localState.update { it.copy(themeMode = mode) }
+  }
+
+  fun onDynamicColorChanged(enabled: Boolean) {
+    settings.setDynamicColorEnabled(enabled)
+    localState.update { it.copy(dynamicColorEnabled = enabled) }
+  }
+
+  fun onAppLanguageSelected(language: AppLanguage) {
+    settings.setAppLanguage(language)
+    localState.update { it.copy(appLanguage = language) }
   }
 
   fun startDownload() {

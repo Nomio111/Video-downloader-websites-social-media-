@@ -43,6 +43,7 @@ enum class AudioBitrate(val label: String, val ytDlpQualityArg: String) {
 enum class MusicSource(val label: String) {
   AUTO("Auto"),
   SOUNDCLOUD("SoundCloud"),
+  DEEZER("Deezer"),
   YOUTUBE("YouTube"),
 }
 
@@ -55,6 +56,7 @@ enum class CinemaCategory(val label: String) {
 enum class CinemaSource(val label: String) {
   AUTO("Auto"),
   RUTUBE("Rutube"),
+  ANILIBRIA("AniLibria"),
   ARCHIVE("Archive.org"),
   YOUTUBE("YouTube"),
 }
@@ -69,6 +71,7 @@ enum class BookCategory(val label: String) {
 enum class BookFormat(val label: String, val extension: String) {
   PDF("PDF", "pdf"),
   EPUB("EPUB", "epub"),
+  FB2("FB2", "fb2"),
   CBZ("CBZ", "cbz"),
 }
 
@@ -78,6 +81,20 @@ enum class BookSource(val label: String) {
   LIBRIVOX("LibriVox"),
   ARCHIVE("Archive.org"),
   OPEN_LIBRARY("Open Library"),
+  GUTENDEX("Gutenberg"),
+  OPDS("OPDS"),
+}
+
+enum class AppThemeMode(val label: String) {
+  SYSTEM("System"),
+  LIGHT("Light"),
+  DARK("Dark"),
+}
+
+enum class AppLanguage(val label: String, val languageTag: String?) {
+  SYSTEM("System", null),
+  EN("English", "en"),
+  RU("Русский", "ru"),
 }
 
 enum class BrowserCaptureFilter(val label: String, val description: String) {
@@ -165,6 +182,7 @@ data class MusicCollectionResult(
   val collectionTitle: String? = null,
   val tracks: List<MusicSearchResult> = emptyList(),
   val isSpotifyCollection: Boolean = false,
+  val isTruncated: Boolean = false,
 )
 
 data class CinemaSearchResult(
@@ -298,6 +316,7 @@ data class PausedDownloadTask(
   val etaSeconds: Long,
   val statusMessage: String?,
   val waitingForWifi: Boolean = false,
+  val waitingForNetwork: Boolean = false,
 )
 
 class DownloadPausedException : Exception("Download paused")
@@ -533,9 +552,28 @@ internal fun isSoundCloudUrl(url: String?): Boolean {
     host == "on.soundcloud.com"
 }
 
-/** Formats a byte count in human-readable KB or MB units. */
+/** Formats a byte count in human-readable KB, MB, or GB units. */
 fun formatFileSize(bytes: Long): String {
-  val kb = bytes / 1024.0
+  val safe = bytes.coerceAtLeast(0L)
+  val kb = safe / 1024.0
   val mb = kb / 1024.0
-  return if (mb >= 1.0) String.format("%.1f MB", mb) else String.format("%.0f KB", kb)
+  val gb = mb / 1024.0
+  return when {
+    gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
+    mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
+    else -> String.format(Locale.US, "%.0f KB", kb)
+  }
+}
+
+/** Formats remaining seconds into compact human-readable duration (e.g. `45s`, `7m 05s`, `1h 05m`). */
+fun formatEta(etaSeconds: Long): String {
+  if (etaSeconds <= 0L) return ""
+  val hours = etaSeconds / 3600L
+  val minutes = (etaSeconds % 3600L) / 60L
+  val seconds = etaSeconds % 60L
+  return when {
+    hours > 0L -> String.format(Locale.US, "%dh %02dm", hours, minutes)
+    minutes > 0L -> String.format(Locale.US, "%dm %02ds", minutes, seconds)
+    else -> String.format(Locale.US, "%ds", seconds)
+  }
 }

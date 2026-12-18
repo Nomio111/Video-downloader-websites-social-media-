@@ -2,8 +2,6 @@ package com.example.videodownloader.ui.common
 
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,17 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.videodownloader.data.MediaBookmark
 import com.example.videodownloader.data.SavedMediaKind
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** Renders active download progress, paused state, or queue error in secondary search tabs. */
 @Composable
@@ -141,42 +133,9 @@ fun QueueStatusSummaryCard(
   }
 }
 
-/** Downloads and decodes a bounded thumbnail bitmap on [Dispatchers.IO]. */
-suspend fun loadRemoteImageBitmap(imageUrl: String): ImageBitmap? =
-  withContext(Dispatchers.IO) {
-    runCatching {
-      val conn =
-        (URL(imageUrl).openConnection() as HttpURLConnection).apply {
-          connectTimeout = 5_000
-          readTimeout = 6_000
-          instanceFollowRedirects = true
-        }
-      try {
-        if (conn.responseCode !in 200..299) return@runCatching null
-        val bytes =
-          conn.inputStream.use { input ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(8 * 1024)
-            var total = 0
-            while (true) {
-              val read = input.read(buf)
-              if (read < 0) break
-              total += read
-              if (total > 1_500_000) break
-              out.write(buf, 0, read)
-            }
-            out.toByteArray()
-          }
-        val opts =
-          BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.RGB_565
-          }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
-      } finally {
-        conn.disconnect()
-      }
-    }.getOrNull()
-  }
+/** Downloads, downsamples, and caches a remote thumbnail bitmap via [RemoteImageCache]. */
+suspend fun loadRemoteImageBitmap(imageUrl: String, context: Context? = null): ImageBitmap? =
+  RemoteImageCache.load(url = imageUrl, context = context)
 
 fun readClipboardTextOrNull(context: Context): String? {
   val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

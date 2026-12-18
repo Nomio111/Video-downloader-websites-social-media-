@@ -270,4 +270,53 @@ class BookMetadataClientTest {
     assertEquals("https://archive.org/download/adventures_holmes_librivox/holmes_02.mp3", iaChapters[1].downloadUrl)
     assertEquals(860, iaChapters[1].durationSeconds)
   }
+
+  @Test
+  fun mangaDexFeedPageTracksRawCountAcrossExternalOnlyPagesAndArchivePrefersFb2() {
+    val externalOnlyPage =
+      """
+      {
+        "total": 200,
+        "data": [
+          {
+            "id": "ext-1",
+            "attributes": {
+              "chapter": "1",
+              "externalUrl": "https://mangaplus.shueisha.co.jp/titles/1",
+              "pages": 0,
+              "translatedLanguage": "en"
+            }
+          },
+          {
+            "id": "hosted-2",
+            "attributes": {
+              "chapter": "2",
+              "externalUrl": null,
+              "pages": 18,
+              "translatedLanguage": "en"
+            }
+          }
+        ]
+      }
+      """.trimIndent()
+    val page = BookJsonParser.parseMangaDexFeedPage(externalOnlyPage)
+    assertEquals(2, page.rawCount)
+    assertEquals(200, page.total)
+    assertEquals(1, page.chapters.size)
+    assertEquals("hosted-2", page.chapters[0].id)
+
+    val metadataJson =
+      """
+      {
+        "result": [
+          {"name": "novel.epub", "format": "EPUB"},
+          {"name": "novel.fb2", "format": "FictionBook"}
+        ]
+      }
+      """.trimIndent()
+    val fb2Choice = BookJsonParser.selectBestArchiveBookFile(metadataJson, "my_book", BookFormat.FB2)
+    assertNotNull(fb2Choice)
+    assertEquals("fb2", fb2Choice!!.extension)
+    assertEquals("https://archive.org/download/my_book/novel.fb2", fb2Choice.downloadUrl)
+  }
 }

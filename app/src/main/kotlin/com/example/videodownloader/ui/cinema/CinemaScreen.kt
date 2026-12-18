@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Badge
@@ -73,11 +74,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.videodownloader.R
 import com.example.videodownloader.data.CinemaCategory
 import com.example.videodownloader.data.CinemaMetadataClient
 import com.example.videodownloader.data.CinemaSearchResult
@@ -113,6 +116,7 @@ fun CinemaScreen(
   queueStatusMessage: String? = null,
   queueErrorMessage: String? = null,
   onOpenDownloaderTab: () -> Unit = {},
+  onOpenSettings: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -136,7 +140,7 @@ fun CinemaScreen(
       TopAppBar(
         title = {
           Text(
-            text = "Movies & Anime",
+            text = stringResource(R.string.title_movies),
             modifier = Modifier.padding(start = 8.dp),
           )
         },
@@ -153,11 +157,15 @@ fun CinemaScreen(
               Icon(Icons.Default.Bookmarks, contentDescription = "Watch later bookmarks")
             }
           }
+          IconButton(onClick = onOpenSettings) {
+            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
+          }
         },
         colors =
           TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
           ),
       )
     },
@@ -173,7 +181,7 @@ fun CinemaScreen(
           value = state.queryInput,
           onValueChange = viewModel::onQueryChanged,
           modifier = Modifier.fillMaxWidth(),
-          label = { Text("Movie, series, or anime title") },
+          label = { Text(stringResource(R.string.cinema_search_label)) },
           placeholder = { Text("e.g. Брат, Наруто 1 серия, Attack on Titan") },
           singleLine = true,
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -330,7 +338,7 @@ fun CinemaScreen(
           } else {
             Icon(Icons.Default.Search, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Find movies & anime")
+            Text(stringResource(R.string.cinema_find_btn))
           }
         }
       }
@@ -797,12 +805,13 @@ private fun CinemaEpisodesSheet(
 
 @Composable
 private fun CinemaPosterThumbnail(url: String?) {
+  val context = LocalContext.current
   var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
 
   LaunchedEffect(url) {
     bitmap =
       if (!url.isNullOrBlank()) {
-        loadRemoteImageBitmap(url)
+        loadRemoteImageBitmap(url, context)
       } else {
         null
       }

@@ -1,6 +1,8 @@
 package com.example.videodownloader.data
 
 import java.io.File
+import java.util.Locale
+import java.util.concurrent.ExecutorService
 
 data class PersistedDownloadQueueState(
   val activeTask: QueuedDownloadTask? = null,
@@ -23,6 +25,7 @@ interface DownloadQueueStore {
 /** Atomically persists queue and paused download state to a private JSON file. */
 class FileDownloadQueueStore(
   private val file: File,
+  private val asyncExecutor: ExecutorService? = null,
 ) : DownloadQueueStore {
   private val lock = Any()
 
@@ -34,6 +37,14 @@ class FileDownloadQueueStore(
     }
 
   override fun save(state: PersistedDownloadQueueState) {
+    if (asyncExecutor != null) {
+      asyncExecutor.execute { saveSync(state) }
+    } else {
+      saveSync(state)
+    }
+  }
+
+  private fun saveSync(state: PersistedDownloadQueueState) {
     synchronized(lock) {
       if (state.isEmpty) {
         deleteFiles()
@@ -51,12 +62,18 @@ class FileDownloadQueueStore(
           tmpFile.copyTo(file, overwrite = true)
           tmpFile.delete()
         }
+      }.onFailure {
+        runCatching { if (tmpFile.exists()) tmpFile.delete() }
       }
     }
   }
 
   override fun clear() {
-    synchronized(lock) { deleteFiles() }
+    if (asyncExecutor != null) {
+      asyncExecutor.execute { synchronized(lock) { deleteFiles() } }
+    } else {
+      synchronized(lock) { deleteFiles() }
+    }
   }
 
   private fun deleteFiles() {
@@ -114,12 +131,14 @@ object DownloadQueueCodec {
     val eta = (map["etaSeconds"] as? Number)?.toLong() ?: -1L
     val status = map["statusMessage"] as? String
     val waitingForWifi = (map["waitingForWifi"] as? Boolean) ?: false
+    val waitingForNetwork = (map["waitingForNetwork"] as? Boolean) ?: false
     return PausedDownloadTask(
       task = task,
       progressPercent = progress,
       etaSeconds = eta,
       statusMessage = status,
       waitingForWifi = waitingForWifi,
+      waitingForNetwork = waitingForNetwork,
     )
   }
 
@@ -248,6 +267,7 @@ object DownloadQueueCodec {
     appendNumberField("etaSeconds", paused.etaSeconds)
     appendNullableStringField("statusMessage", paused.statusMessage)
     appendBooleanField("waitingForWifi", paused.waitingForWifi)
+    appendBooleanField("waitingForNetwork", paused.waitingForNetwork)
     append('}')
   }
 
@@ -394,7 +414,7 @@ object DownloadQueueCodec {
         '\t' -> append("\\t")
         else -> {
           if (ch.code < 0x20) {
-            append(String.format("\\u%04x", ch.code))
+            append(String.format(Locale.US, "\\u%04x", ch.code))
           } else {
             append(ch)
           }

@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class YoutubeDlVideoRepository(
   private val appContext: Context,
@@ -69,15 +71,24 @@ class YoutubeDlVideoRepository(
       var keepJobDirOnRetry = false
       try {
         val effectiveOptions =
-          if (SpotifyLinkParser.isSpotifyUrl(options.url)) {
-            trySend(
-              DownloadEvent.Progress(
-                DownloadProgress(-1f, -1L, "Resolving Spotify track metadata..."),
-              ),
-            )
-            resolveSpotifyDownloadOptions(options)
-          } else {
-            options
+          when {
+            SpotifyLinkParser.isSpotifyUrl(options.url) -> {
+              trySend(
+                DownloadEvent.Progress(
+                  DownloadProgress(-1f, -1L, "Resolving Spotify track metadata..."),
+                ),
+              )
+              resolveSpotifyDownloadOptions(options)
+            }
+            TelegramPublicParser.isTelegramPostUrl(options.url) -> {
+              trySend(
+                DownloadEvent.Progress(
+                  DownloadProgress(-1f, -1L, "Resolving Telegram post media..."),
+                ),
+              )
+              resolveTelegramDownloadOptions(options)
+            }
+            else -> options
           }
 
         val fetchedLyrics =
@@ -216,8 +227,24 @@ class YoutubeDlVideoRepository(
                 ),
               )
               try {
+                val fallbackOpts =
+                  if (enrichedDirectOptions.headers?.cookiesByUrl.isNullOrEmpty() &&
+                    settingsStore?.isUseBrowserCookiesEnabled() != false
+                  ) {
+                    val autoCookies =
+                      runCatching { browserCookieProvider(effectiveOptions.url) }.getOrDefault(emptyMap())
+                    if (autoCookies.isNotEmpty()) {
+                      val mergedHeaders =
+                        (effectiveOptions.headers ?: DownloadHttpHeaders()).copy(cookiesByUrl = autoCookies)
+                      effectiveOptions.copy(headers = mergedHeaders)
+                    } else {
+                      effectiveOptions
+                    }
+                  } else {
+                    effectiveOptions
+                  }
                 DirectMediaDownloader.download(
-                  options = effectiveOptions,
+                  options = fallbackOpts,
                   outputDir = jobDir,
                   isPaused = { control.pausedFlag.get() },
                   isCancelled = { control.cancelledFlag.get() },
@@ -227,7 +254,20 @@ class YoutubeDlVideoRepository(
               } catch (paused: DownloadPausedException) {
                 keepJobDirOnPause = true
                 throw paused
+              } catch (canceled: CancellationException) {
+                if (control.pausedFlag.get() && !control.cancelledFlag.get()) {
+                  keepJobDirOnPause = true
+                  throw DownloadPausedException()
+                }
+                throw canceled
               } catch (directError: Exception) {
+                if (control.pausedFlag.get() && !control.cancelledFlag.get()) {
+                  keepJobDirOnPause = true
+                  throw DownloadPausedException()
+                }
+                if (control.cancelledFlag.get() || directError is InterruptedException) {
+                  throw CancellationException("Download cancelled", directError)
+                }
                 if (isTransientDownloadError(directError)) {
                   keepJobDirOnRetry = true
                 }
@@ -247,12 +287,19 @@ class YoutubeDlVideoRepository(
               convertVideoToGifWithFfmpeg(
                 inputFile = rawOutputFile,
                 outputDir = jobDir,
+                maxHeight = effectiveOptions.quality.maxHeight ?: 480,
                 control = control,
                 onProgress = { progress -> trySend(DownloadEvent.Progress(progress)) },
               )
             } catch (paused: DownloadPausedException) {
               keepJobDirOnPause = true
               throw paused
+            } catch (e: InterruptedException) {
+              if (control.pausedFlag.get() && !control.cancelledFlag.get()) {
+                keepJobDirOnPause = true
+                throw DownloadPausedException()
+              }
+              throw CancellationException("GIF conversion cancelled", e)
             }
           } else {
             rawOutputFile
@@ -358,6 +405,15 @@ class YoutubeDlVideoRepository(
           }
         }
       }
+      val cookiesCache = File(appContext.cacheDir, "ytdl_cookies")
+      if (cookiesCache.isDirectory) {
+        cookiesCache.listFiles()?.forEach { file ->
+          val baseId = file.name.removeSuffix(".txt")
+          if (baseId !in retainedSafeIds) {
+            runCatching { file.delete() }
+          }
+        }
+      }
     }
   }
 
@@ -446,17 +502,19 @@ class YoutubeDlVideoRepository(
     withContext(Dispatchers.IO) {
       val uri = Uri.parse(sourceUri)
       val tempFile = File(appContext.filesDir, "cookies.tmp")
-      appContext.contentResolver.openInputStream(uri)?.use { input ->
-        tempFile.outputStream().use { output -> input.copyTo(output) }
-      } ?: return@withContext false
+      try {
+        appContext.contentResolver.openInputStream(uri)?.use { input ->
+          tempFile.outputStream().use { output -> input.copyTo(output) }
+        } ?: return@withContext false
 
-      if (tempFile.length() <= 0L) {
-        tempFile.delete()
-        return@withContext false
+        if (tempFile.length() <= 0L) {
+          return@withContext false
+        }
+        tempFile.copyTo(cookiesFile, overwrite = true)
+        true
+      } finally {
+        runCatching { tempFile.delete() }
       }
-      tempFile.copyTo(cookiesFile, overwrite = true)
-      tempFile.delete()
-      true
     }
 
   override fun clearCookies() {
@@ -588,13 +646,40 @@ class YoutubeDlVideoRepository(
           )
       }
 
+      if (DeezerLinkParser.isDeezerUrl(trimmed)) {
+        return@withContext MusicMetadataClient.resolveDeezerUrl(trimmed)
+          ?: throw IllegalStateException("Could not load Deezer track, album, or playlist info.")
+      }
+
+      if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+        val urlProcessId = "music_url_${UUID.randomUUID()}"
+        activeMusicSearchProcessId = urlProcessId
+        try {
+          return@withContext resolveDirectMusicUrl(trimmed, urlProcessId)
+        } catch (canceled: YoutubeDL.CanceledException) {
+          throw CancellationException("Music search cancelled", canceled)
+        } finally {
+          if (activeMusicSearchProcessId == urlProcessId) {
+            activeMusicSearchProcessId = null
+          }
+        }
+      }
+
       val processId = "music_search_${UUID.randomUUID()}"
       activeMusicSearchProcessId = processId
       try {
         val tracks =
           when (source) {
             MusicSource.SOUNDCLOUD -> executeSearchQuery("scsearch12:$trimmed", processId)
-            MusicSource.YOUTUBE -> executeSearchQuery("ytsearch10:$trimmed", processId)
+            MusicSource.DEEZER -> MusicMetadataClient.searchDeezer(trimmed)
+            MusicSource.YOUTUBE -> {
+              runCatching { executeSearchQuery("ytmsearch10:$trimmed", processId) }
+                .onFailure { err ->
+                  if (err is CancellationException || err is YoutubeDL.CanceledException) throw err
+                }
+                .getOrDefault(emptyList())
+                .ifEmpty { executeSearchQuery("ytsearch10:$trimmed", processId) }
+            }
             MusicSource.AUTO -> {
               val scTracks =
                 runCatching { executeSearchQuery("scsearch12:$trimmed", processId) }
@@ -602,7 +687,21 @@ class YoutubeDlVideoRepository(
                     if (err is CancellationException || err is YoutubeDL.CanceledException) throw err
                   }
                   .getOrDefault(emptyList())
-              scTracks.ifEmpty { executeSearchQuery("ytsearch10:$trimmed", processId) }
+              if (scTracks.isNotEmpty()) {
+                scTracks
+              } else {
+                val deezerTracks =
+                  runCatching { MusicMetadataClient.searchDeezer(trimmed) }
+                    .getOrDefault(emptyList())
+                deezerTracks.ifEmpty {
+                  runCatching { executeSearchQuery("ytmsearch10:$trimmed", processId) }
+                    .onFailure { err ->
+                      if (err is CancellationException || err is YoutubeDL.CanceledException) throw err
+                    }
+                    .getOrDefault(emptyList())
+                    .ifEmpty { executeSearchQuery("ytsearch10:$trimmed", processId) }
+                }
+              }
             }
           }
         MusicCollectionResult(
@@ -618,6 +717,45 @@ class YoutubeDlVideoRepository(
         }
       }
     }
+
+  private fun resolveDirectMusicUrl(url: String, processId: String): MusicCollectionResult {
+    val json = executeRawSearchJson(url, processId)
+    val parsedList = MusicSearchJsonParser.parseSearchResults(json)
+    if (parsedList.isNotEmpty()) {
+      val rootTitle =
+        runCatching {
+          (PlaylistJsonParser.JsonScanner(json.trim()).parseValue() as? PlaylistJsonParser.JsonValue.Obj)
+            ?.string("title")
+        }.getOrNull()
+      return MusicCollectionResult(
+        collectionTitle = rootTitle,
+        tracks = parsedList,
+        isSpotifyCollection = parsedList.size > 1,
+      )
+    }
+    val preview = VideoPreviewJsonParser.parse(url, json)
+    if (preview != null) {
+      val (artist, title) =
+        MusicSearchJsonParser.splitArtistAndTitle(preview.title, fallbackArtist = preview.uploader)
+      return MusicCollectionResult(
+        collectionTitle = title,
+        tracks =
+          listOf(
+            MusicSearchResult(
+              id = url,
+              title = title,
+              artist = artist,
+              durationSeconds = preview.durationSeconds,
+              thumbnailUrl = preview.thumbnailUrl,
+              downloadUrl = url,
+              sourceLabel = runCatching { java.net.URI(url).host?.removePrefix("www.") }.getOrNull(),
+            ),
+          ),
+        isSpotifyCollection = false,
+      )
+    }
+    return MusicCollectionResult()
+  }
 
   private fun executeSearchQuery(searchSpec: String, processId: String): List<MusicSearchResult> =
     MusicSearchJsonParser.parseSearchResults(executeRawSearchJson(searchSpec, processId))
@@ -645,6 +783,7 @@ class YoutubeDlVideoRepository(
   }
 
   override fun cancelMusicSearch() {
+    MusicMetadataClient.cancelActiveRequests()
     val pid = activeMusicSearchProcessId ?: return
     activeMusicSearchProcessId = null
     runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
@@ -663,26 +802,36 @@ class YoutubeDlVideoRepository(
       val rawResults =
         when (source) {
           CinemaSource.RUTUBE -> CinemaMetadataClient.searchRutube(trimmed)
+          CinemaSource.ANILIBRIA -> CinemaMetadataClient.searchAniLibria(trimmed)
           CinemaSource.ARCHIVE -> CinemaMetadataClient.searchArchiveOrg(trimmed)
           CinemaSource.YOUTUBE -> searchCinemaOnYouTube(trimmed, category)
-          CinemaSource.AUTO -> {
-            val rutubeItems = CinemaMetadataClient.searchRutube(trimmed)
-            val filteredRutube =
-              CinemaJsonParser.filterAndRankResults(rutubeItems, category, fullLengthOnly)
-            if (filteredRutube.size >= 3) {
-              rutubeItems
-            } else {
-              val archiveItems = CinemaMetadataClient.searchArchiveOrg(trimmed)
-              val combined = rutubeItems + archiveItems
-              val filteredCombined =
-                CinemaJsonParser.filterAndRankResults(combined, category, fullLengthOnly)
-              if (filteredCombined.isNotEmpty()) {
-                combined
+          CinemaSource.AUTO ->
+            coroutineScope {
+              val rutubeDeferred = async { CinemaMetadataClient.searchRutube(trimmed) }
+              val anilibriaDeferred =
+                if (category != CinemaCategory.MOVIES) {
+                  async { CinemaMetadataClient.searchAniLibria(trimmed) }
+                } else {
+                  null
+                }
+              val primary =
+                anilibriaDeferred?.await().orEmpty() + rutubeDeferred.await()
+              val filteredPrimary =
+                CinemaJsonParser.filterAndRankResults(primary, category, fullLengthOnly)
+              if (filteredPrimary.size >= 3) {
+                primary
               } else {
-                searchCinemaOnYouTube(trimmed, category)
+                val archiveItems = CinemaMetadataClient.searchArchiveOrg(trimmed)
+                val combined = primary + archiveItems
+                val filteredCombined =
+                  CinemaJsonParser.filterAndRankResults(combined, category, fullLengthOnly)
+                if (filteredCombined.isNotEmpty()) {
+                  combined
+                } else {
+                  searchCinemaOnYouTube(trimmed, category)
+                }
               }
             }
-          }
         }
 
       CinemaSearchCollection(
@@ -719,6 +868,7 @@ class YoutubeDlVideoRepository(
   }
 
   override fun cancelCinemaSearch() {
+    CinemaMetadataClient.cancelActiveRequests()
     val pid = activeCinemaSearchProcessId ?: return
     activeCinemaSearchProcessId = null
     runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
@@ -726,6 +876,14 @@ class YoutubeDlVideoRepository(
 
   override suspend fun fetchCinemaSeriesEpisodes(seed: CinemaSearchResult): List<CinemaSearchResult> =
     withContext(Dispatchers.IO) {
+      val aniLibriaId =
+        CinemaJsonParser.extractAniLibriaTitleId(seed.downloadUrl)
+          ?: CinemaJsonParser.extractAniLibriaTitleId(seed.authorId)
+      if (aniLibriaId != null) {
+        val episodes = CinemaMetadataClient.fetchAniLibriaEpisodes(aniLibriaId)
+        if (episodes.isNotEmpty()) return@withContext episodes
+      }
+
       val baseTitle = CinemaSeriesHelper.extractSeriesBaseTitle(seed.title).ifBlank { seed.title }
       val candidates =
         when (seed.sourceLabel) {
@@ -770,6 +928,7 @@ class YoutubeDlVideoRepository(
     }
 
   override fun cancelCinemaSeriesFetch() {
+    CinemaMetadataClient.cancelActiveRequests()
     val pid = activeCinemaSeriesProcessId ?: return
     activeCinemaSeriesProcessId = null
     runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
@@ -784,6 +943,30 @@ class YoutubeDlVideoRepository(
       val trimmed = query.trim()
       if (trimmed.isEmpty()) return@withContext BookSearchCollection()
 
+      BookJsonParser.extractMangaDexId(trimmed)?.let { directMangaId ->
+        return@withContext BookSearchCollection(
+          results =
+            listOf(
+              BookSearchResult(
+                id = "md_$directMangaId",
+                title = "MangaDex ($directMangaId)",
+                isManga = true,
+                hasDownloadableChapters = true,
+                targetUrl = "${BookJsonParser.MANGADEX_PREFIX}$directMangaId",
+                webUrl = "https://mangadex.org/title/$directMangaId",
+                sourceLabel = "MangaDex",
+              ),
+            ),
+        )
+      }
+
+      if (OpdsCatalogClient.isRssAudioUrl(trimmed)) {
+        val rssResults = OpdsCatalogClient.searchCatalog(trimmed)
+        return@withContext BookSearchCollection(results = rssResults)
+      }
+
+      val customOpdsUrl = settingsStore?.getOpdsCatalogUrl()
+      val preferredFormat = settingsStore?.getBookFormat() ?: BookFormat.PDF
       val combined =
         when (source) {
           BookSource.MANGADEX -> BookMetadataClient.searchMangaDex(trimmed)
@@ -800,6 +983,13 @@ class YoutubeDlVideoRepository(
                 }
             }
           BookSource.OPEN_LIBRARY -> BookMetadataClient.searchOpenLibrary(trimmed)
+          BookSource.GUTENDEX -> BookMetadataClient.searchGutendex(trimmed)
+          BookSource.OPDS ->
+            OpdsCatalogClient.searchCatalog(
+              query = trimmed,
+              catalogUrl = customOpdsUrl,
+              preferredFormat = preferredFormat,
+            )
           BookSource.AUTO ->
             coroutineScope {
               when (category) {
@@ -812,7 +1002,13 @@ class YoutubeDlVideoRepository(
                 BookCategory.BOOKS -> {
                   val archiveDeferred = async { BookMetadataClient.searchArchiveOrgBooks(trimmed) }
                   val openLibDeferred = async { BookMetadataClient.searchOpenLibrary(trimmed) }
-                  val base = archiveDeferred.await() + openLibDeferred.await()
+                  val opdsDeferred =
+                    if (!customOpdsUrl.isNullOrBlank()) {
+                      async { OpdsCatalogClient.searchCatalog(trimmed, customOpdsUrl, preferredFormat) }
+                    } else {
+                      null
+                    }
+                  val base = opdsDeferred?.await().orEmpty() + archiveDeferred.await() + openLibDeferred.await()
                   if (base.size >= 3) base else base + BookMetadataClient.searchGutendex(trimmed)
                 }
                 BookCategory.AUDIOBOOKS -> {
@@ -825,7 +1021,17 @@ class YoutubeDlVideoRepository(
                   val archiveDeferred = async { BookMetadataClient.searchArchiveOrgBooks(trimmed) }
                   val openLibDeferred = async { BookMetadataClient.searchOpenLibrary(trimmed) }
                   val libriDeferred = async { BookMetadataClient.searchLibriVox(trimmed) }
-                  mangaDeferred.await() + archiveDeferred.await() + openLibDeferred.await() + libriDeferred.await()
+                  val opdsDeferred =
+                    if (!customOpdsUrl.isNullOrBlank()) {
+                      async { OpdsCatalogClient.searchCatalog(trimmed, customOpdsUrl, preferredFormat) }
+                    } else {
+                      null
+                    }
+                  opdsDeferred?.await().orEmpty() +
+                    mangaDeferred.await() +
+                    archiveDeferred.await() +
+                    openLibDeferred.await() +
+                    libriDeferred.await()
                 }
               }
             }
@@ -842,6 +1048,11 @@ class YoutubeDlVideoRepository(
       BookSearchCollection(results = filtered)
     }
 
+  override fun cancelBookSearch() {
+    BookMetadataClient.cancelActiveRequests()
+    OpdsCatalogClient.cancelActiveRequests()
+  }
+
   override suspend fun fetchMangaChapters(mangaId: String): List<MangaChapter> =
     withContext(Dispatchers.IO) {
       BookMetadataClient.fetchMangaDexChapters(mangaId)
@@ -849,6 +1060,9 @@ class YoutubeDlVideoRepository(
 
   override suspend fun fetchAudiobookChapters(book: BookSearchResult): List<AudiobookChapter> =
     withContext(Dispatchers.IO) {
+      if (OpdsCatalogClient.isRssAudioUrl(book.targetUrl)) {
+        return@withContext OpdsCatalogClient.fetchRssAudioChapters(book.targetUrl)
+      }
       val lvId = BookJsonParser.extractLibriVoxId(book.targetUrl)
       if (lvId != null) {
         return@withContext BookMetadataClient.fetchLibriVoxChapters(lvId)
@@ -1031,12 +1245,16 @@ class YoutubeDlVideoRepository(
     checkNotPausedOrCancelled(control)
     clearJobDirFiles(jobDir)
     val ytSpec =
-      SpotifyLinkParser.buildYouTubeAudioSearchSpec(
+      resolveBestYouTubeAudioCandidate(
+        query = query,
         title = options.musicMetadata?.title ?: query,
         artist = options.musicMetadata?.artist,
+        targetDurationSeconds = options.musicMetadata?.durationSeconds,
+        processId = processId,
+        control = control,
       )
     val ytOptions = options.copy(url = ytSpec)
-    onProgress(DownloadProgress(-1f, -1L, "Trying YouTube audio search..."))
+    onProgress(DownloadProgress(-1f, -1L, "Trying YouTube Music audio..."))
     return executeYouTubeWithClientFallback(
       options = ytOptions,
       jobDir = jobDir,
@@ -1048,6 +1266,43 @@ class YoutubeDlVideoRepository(
       alreadyTriedPlayerClient = false,
       priorError = lastError,
     )
+  }
+
+  private fun resolveBestYouTubeAudioCandidate(
+    query: String,
+    title: String,
+    artist: String?,
+    targetDurationSeconds: Int?,
+    processId: String,
+    control: ActiveJobControl,
+  ): String {
+    val fallbackSpec = SpotifyLinkParser.buildYouTubeAudioSearchSpec(title = title, artist = artist)
+    val auxPid = "${processId}_ytm_${UUID.randomUUID()}"
+    control.auxProcessIdRef.set(auxPid)
+    return try {
+      val ytmSpec = SpotifyLinkParser.buildYouTubeMusicSearchSpec(title = title, artist = artist, limit = 5)
+      val ytmCandidates =
+        runCatching { executeSearchQuery(ytmSpec, auxPid) }
+          .onFailure { err ->
+            if (err is YoutubeDL.CanceledException || err is CancellationException) throw err
+          }
+          .getOrDefault(emptyList())
+      val pool =
+        ytmCandidates.ifEmpty {
+          runCatching { executeSearchQuery("ytsearch3:$query audio", auxPid) }
+            .onFailure { err ->
+              if (err is YoutubeDL.CanceledException || err is CancellationException) throw err
+            }
+            .getOrDefault(emptyList())
+        }
+      MusicTrackMatcher.rankCandidates(
+        candidates = pool,
+        query = query,
+        targetDurationSeconds = targetDurationSeconds,
+      ).firstOrNull()?.downloadUrl ?: fallbackSpec
+    } finally {
+      control.auxProcessIdRef.compareAndSet(auxPid, null)
+    }
   }
 
   private fun recoverYouTubeFailure(
@@ -1229,6 +1484,12 @@ class YoutubeDlVideoRepository(
     checkNotPausedOrCancelled(control)
     clearJobDirFiles(jobDir)
     onProgress(DownloadProgress(-1f, -1L, "YouTube returned 403 — retrying alternative client..."))
+    val fallbackArgs =
+      if (mergedCookiesFile != null && mergedCookiesFile.isFile) {
+        YOUTUBE_COOKIE_FALLBACK_EXTRACTOR_ARGS
+      } else {
+        YOUTUBE_FALLBACK_EXTRACTOR_ARGS
+      }
     return try {
       executeAttempt(
         options = options,
@@ -1236,7 +1497,7 @@ class YoutubeDlVideoRepository(
         mergedCookiesFile = mergedCookiesFile,
         fetchedLyrics = fetchedLyrics,
         processId = processId,
-        youtubeExtractorArgs = YOUTUBE_FALLBACK_EXTRACTOR_ARGS,
+        youtubeExtractorArgs = fallbackArgs,
         onProgress = onProgress,
       )
     } catch (e: Exception) {
@@ -1256,21 +1517,111 @@ class YoutubeDlVideoRepository(
     youtubeExtractorArgs: String? = null,
     onProgress: (DownloadProgress) -> Unit,
   ): File {
-    val request = buildRequest(options, jobDir, mergedCookiesFile, fetchedLyrics, youtubeExtractorArgs)
+    return try {
+      executeSingleRequest(
+        options = options,
+        jobDir = jobDir,
+        mergedCookiesFile = mergedCookiesFile,
+        fetchedLyrics = fetchedLyrics,
+        processId = processId,
+        youtubeExtractorArgs = youtubeExtractorArgs,
+        enableEjsRemote = true,
+        onProgress = onProgress,
+      )
+    } catch (e: Exception) {
+      val msg = e.message?.lowercase().orEmpty()
+      when {
+        isRemoteComponentsUnsupportedError(msg) -> {
+          clearJobDirFiles(jobDir)
+          executeSingleRequest(
+            options = options,
+            jobDir = jobDir,
+            mergedCookiesFile = mergedCookiesFile,
+            fetchedLyrics = fetchedLyrics,
+            processId = processId,
+            youtubeExtractorArgs = youtubeExtractorArgs,
+            enableEjsRemote = false,
+            onProgress = onProgress,
+          )
+        }
+        options.includeSubtitles && !options.quality.isAudioOnly && !options.quality.isGif &&
+          (msg.contains("timedtext") || msg.contains("subtitle") || msg.contains("http error 429")) -> {
+          clearJobDirFiles(jobDir)
+          executeSingleRequest(
+            options = options.copy(includeSubtitles = false),
+            jobDir = jobDir,
+            mergedCookiesFile = mergedCookiesFile,
+            fetchedLyrics = fetchedLyrics,
+            processId = processId,
+            youtubeExtractorArgs = youtubeExtractorArgs,
+            enableEjsRemote = true,
+            onProgress = onProgress,
+          )
+        }
+        else -> throw e
+      }
+    }
+  }
+
+  private fun executeSingleRequest(
+    options: DownloadRequestOptions,
+    jobDir: File,
+    mergedCookiesFile: File?,
+    fetchedLyrics: LyricsData?,
+    processId: String,
+    youtubeExtractorArgs: String?,
+    enableEjsRemote: Boolean,
+    onProgress: (DownloadProgress) -> Unit,
+  ): File {
+    val request =
+      buildRequest(
+        options = options,
+        outputDir = jobDir,
+        effectiveCookiesFile = mergedCookiesFile,
+        lyrics = fetchedLyrics,
+        youtubeExtractorArgs = youtubeExtractorArgs,
+        enableEjsRemote = enableEjsRemote,
+      )
     var lastEmittedTime = 0L
     val response =
       YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
         val now = System.currentTimeMillis()
         if (now - lastEmittedTime >= 200L) {
           lastEmittedTime = now
-          onProgress(DownloadProgress(progress, etaInSeconds, line))
+          onProgress(DownloadProgress(progress, etaInSeconds, formatYtDlpStatusLine(line)))
         }
       }
-    return findOutputFile(jobDir, preferGif = options.quality.isGif)
-      ?: throw IllegalStateException(
-        response.err.ifBlank { "Downloaded file was not found" },
+    val output = findOutputFile(jobDir, preferGif = options.quality.isGif)
+    if (output != null) return output
+    val combinedOut = "${response.out}\n${response.err}"
+    if (options.timeRange == null &&
+      (combinedOut.contains("does not pass filter", ignoreCase = true) ||
+        combinedOut.contains("is_live", ignoreCase = true))
+    ) {
+      throw IllegalStateException(
+        "This looks like an active live stream. Set a time range (Cut fragment) or wait until the stream finishes.",
       )
+    }
+    throw IllegalStateException(response.err.ifBlank { "Downloaded file was not found" })
   }
+
+  private fun formatYtDlpStatusLine(rawLine: String): String {
+    val trimmed = rawLine.trim()
+    if (trimmed.isEmpty()) return ""
+    val downloadMatch =
+      Regex("""\[download]\s+[0-9.]+%\s+of\s+~?\s*([^\s]+)\s+at\s+([^\s]+)(?:\s+ETA\s+([^\s]+))?""")
+        .find(trimmed)
+    if (downloadMatch != null) {
+      val size = downloadMatch.groupValues[1]
+      val speed = downloadMatch.groupValues[2]
+      return "$size • $speed"
+    }
+    return trimmed
+  }
+
+  private fun isRemoteComponentsUnsupportedError(lowerMsg: String): Boolean =
+    lowerMsg.contains("no such option: --remote-components") ||
+      lowerMsg.contains("unrecognized arguments: --remote-components")
 
   private fun resolveSoundCloudCandidates(
     query: String,
@@ -1323,10 +1674,16 @@ class YoutubeDlVideoRepository(
     request: YoutubeDLRequest,
     targetUrl: String,
     extraYoutubeExtractorArgs: String? = null,
+    enableEjsRemote: Boolean = true,
   ) {
     request.addOption("--cache-dir", ytdlCacheDir.absolutePath)
-    if (isYouTubeTarget(targetUrl)) {
+    NetworkProxyHelper.parseProxy(NetworkProxyHelper.proxyUrl)?.let { parsed ->
+      request.addOption("--proxy", parsed.normalizedUrl)
+    }
+    if (enableEjsRemote && isYouTubeTarget(targetUrl)) {
       request.addOption("--remote-components", "ejs:github")
+    }
+    if (isYouTubeTarget(targetUrl)) {
       extraYoutubeExtractorArgs?.let { request.addOption("--extractor-args", it) }
     }
   }
@@ -1335,9 +1692,15 @@ class YoutubeDlVideoRepository(
     val msg = error.message?.lowercase().orEmpty()
     return msg.contains("http error 403") ||
       msg.contains("403: forbidden") ||
+      msg.contains("http error 429") ||
       msg.contains("n challenge") ||
       msg.contains("signature extraction") ||
-      msg.contains("requested format is not available")
+      msg.contains("requested format is not available") ||
+      msg.contains("sign in to confirm") ||
+      msg.contains("not a bot") ||
+      msg.contains("po token") ||
+      msg.contains("confirm your age") ||
+      msg.contains("login required")
   }
 
   private fun isSoundCloudDrmOrAccessError(error: Throwable): Boolean {
@@ -1354,13 +1717,21 @@ class YoutubeDlVideoRepository(
     effectiveCookiesFile: File?,
     lyrics: LyricsData? = null,
     youtubeExtractorArgs: String? = null,
+    enableEjsRemote: Boolean = true,
   ): YoutubeDLRequest =
     YoutubeDLRequest(options.url).apply {
       addOption("--no-playlist")
       addOption("--no-update")
       addOption("--continue")
       addOption("--restrict-filenames")
-      applyEngineEnvironmentOptions(this, options.url, youtubeExtractorArgs)
+      addOption("--concurrent-fragments", "4")
+      addOption("--retries", "5")
+      addOption("--fragment-retries", "5")
+      addOption("--socket-timeout", "15")
+      if (options.timeRange == null) {
+        addOption("--match-filter", "!is_live")
+      }
+      applyEngineEnvironmentOptions(this, options.url, youtubeExtractorArgs, enableEjsRemote)
 
       val sectionSuffix = options.timeRange?.let { "_${it.toFileNameTag()}" }.orEmpty()
       val safeCustomTitle = MediaSniffer.sanitizeFileTitle(options.customTitle)?.replace(' ', '_')
@@ -1463,6 +1834,7 @@ class YoutubeDlVideoRepository(
   private fun convertVideoToGifWithFfmpeg(
     inputFile: File,
     outputDir: File,
+    maxHeight: Int,
     control: ActiveJobControl,
     onProgress: (DownloadProgress) -> Unit,
   ): File {
@@ -1486,6 +1858,7 @@ class YoutubeDlVideoRepository(
 
     onProgress(DownloadProgress(-1f, -1L, "Converting video to GIF..."))
 
+    val clampedHeight = maxHeight.coerceIn(240, 720)
     val pb =
       ProcessBuilder(
         ffmpegBin.absolutePath,
@@ -1494,7 +1867,7 @@ class YoutubeDlVideoRepository(
         inputFile.absolutePath,
         "-an",
         "-vf",
-        "fps=15,scale='min(480,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
+        "fps=15,scale='min($clampedHeight,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
         "-loop",
         "0",
         gifFile.absolutePath,
@@ -1510,11 +1883,16 @@ class YoutubeDlVideoRepository(
 
     val process = pb.start()
     control.auxFfmpegProcessRef.set(process)
+    val deadlineMs = System.currentTimeMillis() + GIF_CONVERSION_TIMEOUT_MS
     try {
       while (!process.waitFor(150L, TimeUnit.MILLISECONDS)) {
         if (control.cancelledFlag.get() || control.pausedFlag.get()) {
           process.destroyForcibly()
           checkNotPausedOrCancelled(control)
+        }
+        if (System.currentTimeMillis() > deadlineMs) {
+          process.destroyForcibly()
+          throw IllegalStateException("GIF conversion timed out after 5 minutes. Try cutting a shorter fragment.")
         }
       }
       checkNotPausedOrCancelled(control)
@@ -1533,6 +1911,17 @@ class YoutubeDlVideoRepository(
       runCatching { process.destroyForcibly() }
       runCatching { logFile.delete() }
     }
+  }
+
+  private fun resolveTelegramDownloadOptions(options: DownloadRequestOptions): DownloadRequestOptions {
+    val info = TelegramPublicParser.resolveTelegramMedia(options.url) ?: return options
+    return options.copy(
+      url = info.mediaUrl,
+      customTitle = options.customTitle?.takeIf { it.isNotBlank() } ?: info.title,
+      allowDirectFallback = true,
+      isDirectAudioFile = info.isAudio,
+      documentExtension = info.documentExtension,
+    )
   }
 
   private fun resolveSpotifyDownloadOptions(options: DownloadRequestOptions): DownloadRequestOptions {
@@ -1600,7 +1989,8 @@ class YoutubeDlVideoRepository(
         MediaStore.MediaColumns.DATE_ADDED,
         MediaStore.MediaColumns.RELATIVE_PATH,
       )
-    val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+    val selection =
+      "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
     val selectionArgs = arrayOf("%VideoDownloader%")
     val sortOrder = "${MediaStore.MediaColumns.DATE_ADDED} DESC"
 
@@ -1654,12 +2044,20 @@ class YoutubeDlVideoRepository(
       )
     dirs.forEach { (dir, label) ->
       dir.listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { file ->
+        val contentUri =
+          runCatching {
+            FileProvider.getUriForFile(
+              appContext,
+              "${appContext.packageName}.fileprovider",
+              file,
+            )
+          }.getOrElse { Uri.fromFile(file) }
         items +=
           file.lastModified() to
             DownloadedItem(
               id = file.absolutePath,
               fileName = file.name,
-              contentUri = Uri.fromFile(file).toString(),
+              contentUri = contentUri.toString(),
               mimeType = guessMimeType(file.extension),
               sizeBytes = file.length(),
               savedLocation = label,
@@ -1802,9 +2200,27 @@ class YoutubeDlVideoRepository(
         values.clear()
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
+
+        val actualDisplayName =
+          runCatching {
+            resolver
+              .query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+              ?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+              }
+          }.getOrNull() ?: displayName
+
+        if (!isDocument && !isGif && quality.isAudioOnly && !syncedLrc.isNullOrBlank()) {
+          saveLrcSidecarMediaStore(
+            resolver = resolver,
+            baseFileName = actualDisplayName,
+            syncedLrc = syncedLrc,
+          )
+        }
+
         return DownloadedItem(
           id = uri.toString(),
-          fileName = displayName,
+          fileName = actualDisplayName,
           contentUri = uri.toString(),
           mimeType = mimeType,
           sizeBytes = fileSize,
@@ -1836,7 +2252,15 @@ class YoutubeDlVideoRepository(
         File(targetDir, "${destFile.nameWithoutExtension}.lrc").writeText(syncedLrc, Charsets.UTF_8)
       }
     }
-    val scannedUri = scanMediaFile(destFile, mimeType) ?: Uri.fromFile(destFile)
+    val scannedUri =
+      withTimeoutOrNull(5_000L) { scanMediaFile(destFile, mimeType) }
+        ?: runCatching {
+          FileProvider.getUriForFile(
+            appContext,
+            "${appContext.packageName}.fileprovider",
+            destFile,
+          )
+        }.getOrElse { Uri.fromFile(destFile) }
     val folderName =
       when {
         isDocument -> "Download/VideoDownloader"
@@ -1932,6 +2356,39 @@ class YoutubeDlVideoRepository(
     )
   }
 
+  private fun saveLrcSidecarMediaStore(
+    resolver: android.content.ContentResolver,
+    baseFileName: String,
+    syncedLrc: String,
+  ) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    runCatching {
+      val lrcName = "${baseFileName.substringBeforeLast('.')}.lrc"
+      val lrcValues =
+        ContentValues().apply {
+          put(MediaStore.MediaColumns.DISPLAY_NAME, lrcName)
+          put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+          put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/VideoDownloader")
+          put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+      val lrcUri =
+        resolver.insert(
+          MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+          lrcValues,
+        ) ?: return
+      try {
+        resolver.openOutputStream(lrcUri)?.use { out ->
+          out.write(syncedLrc.toByteArray(Charsets.UTF_8))
+        }
+        lrcValues.clear()
+        lrcValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
+        resolver.update(lrcUri, lrcValues, null, null)
+      } catch (e: Exception) {
+        resolver.delete(lrcUri, null, null)
+      }
+    }
+  }
+
   private suspend fun scanMediaFile(file: File, mimeType: String): Uri? =
     suspendCancellableCoroutine { cont ->
       MediaScannerConnection.scanFile(
@@ -1946,5 +2403,8 @@ class YoutubeDlVideoRepository(
   private companion object {
     const val YOUTUBE_FALLBACK_EXTRACTOR_ARGS =
       "youtube:player_client=android_vr,web_safari,tv_simply,mweb"
+    const val YOUTUBE_COOKIE_FALLBACK_EXTRACTOR_ARGS =
+      "youtube:player_client=web_safari,tv_simply,mweb"
+    const val GIF_CONVERSION_TIMEOUT_MS = 5 * 60_000L
   }
 }

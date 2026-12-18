@@ -92,8 +92,9 @@ object BookJsonParser {
 
     val priorityOrder =
       when (preferredFormat) {
-        BookFormat.EPUB -> listOf("epub", "pdf", "cbz", "fb2", "txt")
-        BookFormat.PDF -> listOf("pdf", "epub", "cbz", "fb2", "txt")
+        BookFormat.EPUB -> listOf("epub", "fb2", "pdf", "cbz", "txt")
+        BookFormat.FB2 -> listOf("fb2", "epub", "pdf", "cbz", "txt")
+        BookFormat.PDF -> listOf("pdf", "epub", "fb2", "cbz", "txt")
         BookFormat.CBZ -> listOf("cbz", "pdf", "epub", "fb2", "txt")
       }
     val chosen =
@@ -242,13 +243,35 @@ object BookJsonParser {
     }
   }
 
+  data class MangaDexFeedPage(
+    val chapters: List<MangaChapter>,
+    val rawCount: Int,
+    val total: Int,
+  )
+
   fun parseMangaDexFeedJson(jsonText: String): List<MangaChapter> =
     sortMangaChapters(parseMangaDexFeedEntries(jsonText))
 
+  internal fun parseMangaDexFeedPage(jsonText: String): MangaDexFeedPage {
+    val root = parseObj(jsonText) ?: return MangaDexFeedPage(emptyList(), 0, 0)
+    val data = root.array("data")
+    val total = root.int("total") ?: data.size
+    return MangaDexFeedPage(
+      chapters = parseMangaDexFeedEntriesFromArray(data),
+      rawCount = data.size,
+      total = total,
+    )
+  }
+
   internal fun parseMangaDexFeedEntries(jsonText: String): List<MangaChapter> {
     val root = parseObj(jsonText) ?: return emptyList()
-    val data = root.array("data")
-    return data.mapNotNull { node ->
+    return parseMangaDexFeedEntriesFromArray(root.array("data"))
+  }
+
+  private fun parseMangaDexFeedEntriesFromArray(
+    data: List<PlaylistJsonParser.JsonValue>,
+  ): List<MangaChapter> =
+    data.mapNotNull { node ->
       val obj = node as? PlaylistJsonParser.JsonValue.Obj ?: return@mapNotNull null
       val id = obj.string("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
       val attr = obj.obj("attributes") ?: return@mapNotNull null
@@ -271,7 +294,6 @@ object BookJsonParser {
         downloadSpec = "$MANGADEX_CHAPTER_PREFIX$id",
       )
     }
-  }
 
   internal fun sortMangaChapters(chapters: List<MangaChapter>): List<MangaChapter> =
     chapters.sortedWith(
@@ -308,14 +330,21 @@ object BookJsonParser {
 
   fun extractArchiveBookId(rawUrl: String?): String? {
     val trimmed = rawUrl?.trim().orEmpty()
-    if (!trimmed.startsWith(ARCHIVE_BOOK_PREFIX, ignoreCase = true)) return null
-    return trimmed.substring(ARCHIVE_BOOK_PREFIX.length).trim().takeIf { it.isNotEmpty() }
+    if (trimmed.startsWith(ARCHIVE_BOOK_PREFIX, ignoreCase = true)) {
+      return trimmed.substring(ARCHIVE_BOOK_PREFIX.length).trim().takeIf { it.isNotEmpty() }
+    }
+    return extractArchiveIdentifierFromUrl(trimmed)
+      ?.takeIf { !trimmed.substringBefore('?').lowercase(Locale.US).endsWith(".mp3") }
   }
 
   fun extractMangaDexId(rawUrl: String?): String? {
     val trimmed = rawUrl?.trim().orEmpty()
-    if (!trimmed.startsWith(MANGADEX_PREFIX, ignoreCase = true)) return null
-    return trimmed.substring(MANGADEX_PREFIX.length).trim().takeIf { it.isNotEmpty() }
+    if (trimmed.startsWith(MANGADEX_PREFIX, ignoreCase = true)) {
+      return trimmed.substring(MANGADEX_PREFIX.length).trim().takeIf { it.isNotEmpty() }
+    }
+    val match = Regex("""https?://(?:www\.)?mangadex\.org/title/([0-9a-fA-F-]{10,48})""", RegexOption.IGNORE_CASE)
+      .find(trimmed)
+    return match?.groupValues?.getOrNull(1)
   }
 
   fun extractMangaDexChapterId(rawUrl: String?): String? {
@@ -675,14 +704,20 @@ object BookJsonParser {
 object BookMetadataClient {
   private const val CONNECT_TIMEOUT_MS = 6_000
   private const val READ_TIMEOUT_MS = 10_000
-  private const val USER_AGENT = "VideoDownloaderAndroid/1.5 (open-catalog)"
+  private const val USER_AGENT = "VideoDownloaderAndroid/1.9 (open-catalog)"
+  private val activeConnections = java.util.Collections.synchronizedSet(HashSet<HttpURLConnection>())
+
+  fun cancelActiveRequests() {
+    val snapshot = synchronized(activeConnections) { activeConnections.toList() }
+    snapshot.forEach { runCatching { it.disconnect() } }
+  }
 
   fun searchArchiveOrgBooks(query: String): List<BookSearchResult> {
-    val clean = query.trim()
+    val clean = CinemaMetadataClient.escapeLuceneQuery(query.trim())
     if (clean.isEmpty()) return emptyList()
     val lucene =
       "($clean) AND mediatype:(texts) AND NOT collection:(inlibrary) AND " +
-        "(format:(EPUB) OR format:(\"Text PDF\") OR format:(Comic Book ZIP))"
+        "(format:(EPUB) OR format:(\"Text PDF\") OR format:(Comic Book ZIP) OR format:(FictionBook) OR format:(FB2))"
     val url =
       "https://archive.org/advancedsearch.php?q=${URLEncoder.encode(lucene, "UTF-8")}" +
         "&fl[]=identifier,title,creator,year,language,format&sort[]=downloads+desc&rows=15&page=1&output=json"
@@ -691,7 +726,7 @@ object BookMetadataClient {
   }
 
   fun searchArchiveOrgAudiobooks(query: String): List<BookSearchResult> {
-    val clean = query.trim()
+    val clean = CinemaMetadataClient.escapeLuceneQuery(query.trim())
     if (clean.isEmpty()) return emptyList()
     val lucene =
       "($clean) AND mediatype:(audio) AND NOT collection:(etree) AND " +
@@ -706,8 +741,8 @@ object BookMetadataClient {
   fun searchLibriVox(query: String): List<BookSearchResult> {
     val clean = query.trim()
     if (clean.isEmpty()) return emptyList()
-    val enc = URLEncoder.encode(clean, "UTF-8")
-    val byTitleUrl = "https://librivox.org/api/feed/audiobooks/?title=$enc&extended=1&format=json&limit=20"
+    val encPrefix = URLEncoder.encode("^$clean", "UTF-8")
+    val byTitleUrl = "https://librivox.org/api/feed/audiobooks/?title=$encPrefix&extended=1&format=json&limit=20"
     val byTitle =
       fetchJsonText(byTitleUrl)?.let(BookJsonParser::parseLibriVoxSearchJson).orEmpty()
     if (byTitle.isNotEmpty()) return byTitle
@@ -740,8 +775,8 @@ object BookMetadataClient {
     val clean = query.trim()
     if (clean.isEmpty()) return emptyList()
     val url =
-      "https://openlibrary.org/search.json?q=${URLEncoder.encode(clean, "UTF-8")}" +
-        "&limit=15&fields=key,title,author_name,first_publish_year,cover_i,ia,ebook_access,language"
+      "https://openlibrary.org/search.json?q=${URLEncoder.encode("$clean ebook_access:public", "UTF-8")}" +
+        "&has_fulltext=true&limit=20&fields=key,title,author_name,first_publish_year,cover_i,ia,ebook_access,language"
     val json = fetchJsonText(url) ?: return emptyList()
     return BookJsonParser.parseOpenLibraryBooksJson(json)
   }
@@ -770,18 +805,18 @@ object BookMetadataClient {
     if (cleanId.isEmpty()) return emptyList()
     val collected = mutableListOf<MangaChapter>()
     var offset = 0
-    while (offset < 288) {
+    while (offset < 960) {
       val url =
         "https://api.mangadex.org/manga/$cleanId/feed?limit=96&offset=$offset" +
           "&order[volume]=asc&order[chapter]=asc" +
           "&translatedLanguage[]=ru&translatedLanguage[]=en" +
           "&contentRating[]=safe&contentRating[]=suggestive"
       val json = fetchJsonText(url) ?: break
-      val page = BookJsonParser.parseMangaDexFeedEntries(json)
-      if (page.isEmpty()) break
-      collected.addAll(page)
-      if (page.size < 96) break
-      offset += 96
+      val page = BookJsonParser.parseMangaDexFeedPage(json)
+      if (page.rawCount <= 0) break
+      collected.addAll(page.chapters)
+      offset += page.rawCount
+      if (offset >= page.total) break
     }
     return BookJsonParser.sortMangaChapters(collected.distinctBy { it.id })
   }
@@ -826,17 +861,19 @@ object BookMetadataClient {
   ): String? =
     runCatching {
       val conn =
-        (URL(urlStr).openConnection() as HttpURLConnection).apply {
+        NetworkProxyHelper.openConnection(urlStr).apply {
           connectTimeout = CONNECT_TIMEOUT_MS
           readTimeout = readTimeoutMs
           instanceFollowRedirects = true
           setRequestProperty("User-Agent", USER_AGENT)
           setRequestProperty("Accept", "application/json, */*;q=0.8")
         }
+      activeConnections.add(conn)
       try {
         if (conn.responseCode !in 200..299) return@runCatching null
         conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
       } finally {
+        activeConnections.remove(conn)
         conn.disconnect()
       }
     }.getOrNull()

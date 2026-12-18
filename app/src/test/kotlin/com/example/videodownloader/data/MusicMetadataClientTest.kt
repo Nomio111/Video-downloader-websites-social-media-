@@ -283,4 +283,78 @@ class MusicMetadataClientTest {
     assertEquals("0", AudioBitrate.AUTO.ytDlpQualityArgFor(AudioFormat.OPUS))
     assertEquals("320K", AudioBitrate.K320.ytDlpQualityArgFor(AudioFormat.FLAC))
   }
+
+  @Test
+  fun deezerLinkParserAndJsonParsingWork() {
+    assertTrue(DeezerLinkParser.isDeezerUrl("https://www.deezer.com/us/album/302127"))
+    assertFalse(DeezerLinkParser.isDeezerUrl("https://open.spotify.com/track/3n3Ppam7vgaVa1iaRUc9Lp"))
+
+    assertEquals("album" to "302127", DeezerLinkParser.parseUrl("https://www.deezer.com/fr/album/302127?utm=1"))
+    assertEquals("track" to "1109731", DeezerLinkParser.parseUrl("https://deezer.com/track/1109731"))
+
+    val searchJson =
+      """
+      {
+        "data": [
+          {
+            "id": 1109731,
+            "title": "One More Time",
+            "duration": 320,
+            "artist": {"name": "Daft Punk"},
+            "album": {"title": "Discovery", "cover_xl": "https://e-cdns-images.dzcdn.net/images/cover/abc/1000x1000.jpg"}
+          }
+        ]
+      }
+      """.trimIndent()
+    val searchTracks = DeezerLinkParser.parseSearchTracksJson(searchJson)
+    assertEquals(1, searchTracks.size)
+    assertEquals("One More Time", searchTracks[0].title)
+    assertEquals("Daft Punk", searchTracks[0].artist)
+    assertEquals("Discovery", searchTracks[0].album)
+    assertEquals("Deezer", searchTracks[0].sourceLabel)
+
+    val albumJson =
+      """
+      {
+        "title": "Discovery",
+        "cover_big": "https://e-cdns-images.dzcdn.net/images/cover/abc/500x500.jpg",
+        "tracks": {
+          "data": [
+            {"id": 1, "title": "One More Time", "duration": 320, "artist": {"name": "Daft Punk"}},
+            {"id": 2, "title": "Aerodynamic", "duration": 212, "artist": {"name": "Daft Punk"}}
+          ]
+        }
+      }
+      """.trimIndent()
+    val album = DeezerLinkParser.parseCollectionJson(albumJson, "album")
+    assertNotNull(album)
+    assertEquals("Discovery", album!!.collectionTitle)
+    assertEquals(2, album.tracks.size)
+    assertTrue(album.isSpotifyCollection)
+
+    assertEquals(
+      "ytmsearch5:Linkin Park - Numb",
+      SpotifyLinkParser.buildYouTubeMusicSearchSpec(title = "Numb", artist = "Linkin Park"),
+    )
+  }
+
+  @Test
+  fun spotifyEmbedFlagsTruncatedLargePlaylists() {
+    val hundredTracks =
+      (1..100).joinToString(",") { i ->
+        """{"title":"Track $i","subtitle":"Artist","duration":180000,"uri":"spotify:track:id$i"}"""
+      }
+    val html =
+      """
+      <html><body>
+      <script id="__NEXT_DATA__" type="application/json">
+      {"props":{"pageProps":{"state":{"data":{"entity":{"type":"playlist","name":"Big Mix","trackList":[$hundredTracks]}}}}}}
+      </script>
+      </body></html>
+      """.trimIndent()
+    val result = SpotifyLinkParser.parseEmbedHtml(html, "https://open.spotify.com/playlist/1234567890")
+    assertNotNull(result)
+    assertEquals(100, result!!.tracks.size)
+    assertTrue(result.isTruncated)
+  }
 }

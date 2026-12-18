@@ -25,7 +25,7 @@ object AdClassifier {
 
   private val adSignalRegex =
     Regex(
-      """(?:^|[._/&-])(?:adv|advert|adserver|adsystem|adservice|preroll|midroll|postroll|commercial|reklama|adfox|rtb|creative|vast|vpaid|sponsor|promo|teaser)(?:[._/=&-]|$)|/(?:ad|ads)/""",
+      """(?:^|[._/&-])(?:adv|advert|adserver|adsystem|adservice|preroll|midroll|postroll|commercial|reklama|adfox|rtb|creative|vast|vpaid|sponsor)(?:[._/=&-]|$)|/(?:ad|ads)/""",
       RegexOption.IGNORE_CASE,
     )
 
@@ -89,12 +89,15 @@ object AdClassifier {
       reasons += "Auto-looping muted clip"
     }
 
+    val isShortFormPlatform = isShortFormSource(item.pageUrl ?: item.url)
+
     val duration = item.durationSeconds
     var hasShortDurationReason = false
-    if (duration != null && duration <= 35) {
+    if (!isShortFormPlatform && duration != null && duration <= 35) {
       reasons += "Short clip (${duration}s)"
       hasShortDurationReason = true
     } else if (
+      !isShortFormPlatform &&
       duration != null &&
       maxDuration != null &&
       maxDuration >= 120 &&
@@ -106,7 +109,7 @@ object AdClassifier {
     }
 
     val size = item.fileSizeBytes
-    if (size != null) {
+    if (!isShortFormPlatform && size != null) {
       val smallStandalone =
         (size < SMALL_FILE_STRICT_BYTES && (duration == null || duration < 90)) ||
           (size < SMALL_FILE_SHORT_CLIP_BYTES && (duration == null || duration <= 45))
@@ -124,6 +127,16 @@ object AdClassifier {
     }
 
     return reasons
+  }
+
+  private fun isShortFormSource(url: String): Boolean {
+    val lower = url.lowercase()
+    return lower.contains("tiktok.com") ||
+      lower.contains("youtube.com/shorts/") ||
+      lower.contains("instagram.com/reel") ||
+      lower.contains("vk.com/clip") ||
+      lower.contains("vkvideo.ru/clip") ||
+      lower.contains("t.me/")
   }
 
   private fun hasAdUrlSignal(url: String): Boolean {

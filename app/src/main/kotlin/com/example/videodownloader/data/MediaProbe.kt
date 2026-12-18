@@ -65,6 +65,7 @@ class HttpMediaProbeClient(
       ManifestProbeResult.Invalid -> ProbeOutcome.Rejected("Empty or invalid HLS playlist")
       is ManifestProbeResult.MasterHls -> {
         var resolvedDuration = candidate.durationSeconds
+        var isDrm = parsed.isDrmProtected
         val variantUrl = parsed.firstVideoVariantUrl
         if (variantUrl != null) {
           val variantOutcome = probeVariantForDuration(candidate.copy(url = variantUrl))
@@ -73,6 +74,7 @@ class HttpMediaProbeClient(
           }
           if (variantOutcome is VariantDurationCheck.Valid) {
             resolvedDuration = variantOutcome.durationSeconds ?: resolvedDuration
+            isDrm = isDrm || variantOutcome.isDrmProtected
           }
         }
         val enriched =
@@ -81,6 +83,7 @@ class HttpMediaProbeClient(
             durationSeconds = resolvedDuration,
             isAdaptive = parsed.isAdaptive,
             availableHeights = parsed.availableHeights,
+            isDrmProtected = isDrm,
           )
         ProbeOutcome.Verified(
           media = enriched,
@@ -91,13 +94,25 @@ class HttpMediaProbeClient(
         when {
           parsed.isTrickPlayOnly -> ProbeOutcome.Rejected("I-frame trickplay playlist")
           parsed.isSubtitleOnly -> ProbeOutcome.Rejected("Subtitle-only HLS playlist")
-          parsed.isAudioOnly -> ProbeOutcome.Rejected("Audio-only HLS playlist")
+          parsed.isAudioOnly && parsed.segmentCount > 0 ->
+            ProbeOutcome.Verified(
+              media =
+                candidate.copy(
+                  type = DetectedMediaType.AUDIO,
+                  durationSeconds = parsed.durationSeconds ?: candidate.durationSeconds,
+                  isDrmProtected = parsed.isDrmProtected,
+                ),
+            )
           parsed.segmentCount == 0 -> ProbeOutcome.Rejected("Empty HLS playlist (0 segments)")
           parsed.hasEndList && (parsed.durationSeconds ?: 0) < MIN_HLS_DURATION_SECONDS ->
             ProbeOutcome.Rejected("Short blank HLS stub (${parsed.durationSeconds ?: 0}s)")
           else ->
             ProbeOutcome.Verified(
-              media = candidate.copy(durationSeconds = parsed.durationSeconds ?: candidate.durationSeconds),
+              media =
+                candidate.copy(
+                  durationSeconds = parsed.durationSeconds ?: candidate.durationSeconds,
+                  isDrmProtected = parsed.isDrmProtected,
+                ),
             )
         }
       }
@@ -106,7 +121,7 @@ class HttpMediaProbeClient(
   }
 
   private sealed interface VariantDurationCheck {
-    data class Valid(val durationSeconds: Int?) : VariantDurationCheck
+    data class Valid(val durationSeconds: Int?, val isDrmProtected: Boolean = false) : VariantDurationCheck
     data class EmptyOrStub(val reason: String) : VariantDurationCheck
     data object Unknown : VariantDurationCheck
   }
@@ -122,7 +137,7 @@ class HttpMediaProbeClient(
           parsed.segmentCount == 0 -> VariantDurationCheck.EmptyOrStub("Empty HLS variant playlist")
           parsed.hasEndList && (parsed.durationSeconds ?: 0) < MIN_HLS_DURATION_SECONDS ->
             VariantDurationCheck.EmptyOrStub("Short blank HLS stub (${parsed.durationSeconds ?: 0}s)")
-          else -> VariantDurationCheck.Valid(parsed.durationSeconds)
+          else -> VariantDurationCheck.Valid(parsed.durationSeconds, parsed.isDrmProtected)
         }
       }
       else -> VariantDurationCheck.Unknown
@@ -138,7 +153,16 @@ class HttpMediaProbeClient(
     }
     return when (val parsed = HlsManifestParser.parseDash(result.body)) {
       is ManifestProbeResult.DashMpd -> {
-        if (!parsed.hasVideo) {
+        if (!parsed.hasVideo && parsed.hasAudio) {
+          ProbeOutcome.Verified(
+            media =
+              candidate.copy(
+                type = DetectedMediaType.AUDIO,
+                durationSeconds = parsed.durationSeconds ?: candidate.durationSeconds,
+                isDrmProtected = parsed.isDrmProtected,
+              ),
+          )
+        } else if (!parsed.hasVideo) {
           ProbeOutcome.Rejected("DASH manifest has no video track")
         } else if (parsed.durationSeconds != null && parsed.durationSeconds < MIN_HLS_DURATION_SECONDS) {
           ProbeOutcome.Rejected("Short blank DASH stub (${parsed.durationSeconds}s)")
@@ -150,6 +174,7 @@ class HttpMediaProbeClient(
                 durationSeconds = parsed.durationSeconds ?: candidate.durationSeconds,
                 isAdaptive = parsed.isAdaptive,
                 availableHeights = parsed.availableHeights,
+                isDrmProtected = parsed.isDrmProtected,
               ),
           )
         }
@@ -213,7 +238,9 @@ class HttpMediaProbeClient(
 
     var enriched = candidate.copy(fileSizeBytes = verifiedSizeBytes)
     if (enriched.height == null || enriched.durationSeconds == null) {
-      val cookie = cookieProvider(finalUrl) ?: cookieProvider(candidate.url)
+      val cookie =
+        cookieProvider(finalUrl)?.takeIf { it.isNotBlank() }
+          ?: if (isSameOrSubdomain(finalUrl, candidate.url)) cookieProvider(candidate.url) else null
       val meta = runCatching { metadataExtractor(enriched, cookie) }.getOrNull()
       if (meta != null) {
         if ((meta.width != null && meta.width in 1..64) || (meta.height != null && meta.height in 1..64)) {
@@ -440,7 +467,7 @@ class HttpMediaProbeClient(
   ): OpenedConnection? {
     var currentUrl = candidate.url
     for (hop in 0..MAX_REDIRECTS) {
-      val conn = (URL(currentUrl).openConnection() as? HttpURLConnection) ?: return null
+      val conn = runCatching { NetworkProxyHelper.openConnection(currentUrl) }.getOrNull() ?: return null
       conn.instanceFollowRedirects = false
       conn.connectTimeout = CONNECT_TIMEOUT_MS
       conn.readTimeout = READ_TIMEOUT_MS
@@ -454,7 +481,9 @@ class HttpMediaProbeClient(
       if (sendByteRange) {
         conn.setRequestProperty("Range", byteRangeSpec)
       }
-      val cookie = cookieProvider(currentUrl) ?: cookieProvider(candidate.url)
+      val cookie =
+        cookieProvider(currentUrl)?.takeIf { it.isNotBlank() }
+          ?: if (isSameOrSubdomain(currentUrl, candidate.url)) cookieProvider(candidate.url) else null
       if (!cookie.isNullOrBlank()) {
         conn.setRequestProperty("Cookie", cookie)
       }
@@ -560,6 +589,12 @@ class HttpMediaProbeClient(
       contentType == "application/javascript" ||
       contentType == "application/xml" ||
       contentType == "application/xhtml+xml"
+  }
+
+  private fun isSameOrSubdomain(urlA: String, urlB: String): Boolean {
+    val hostA = runCatching { URL(urlA).host.lowercase() }.getOrNull() ?: return false
+    val hostB = runCatching { URL(urlB).host.lowercase() }.getOrNull() ?: return false
+    return hostA == hostB || hostA.endsWith(".$hostB") || hostB.endsWith(".$hostA")
   }
 
   companion object {

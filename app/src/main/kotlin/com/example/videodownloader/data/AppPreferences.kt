@@ -1,6 +1,9 @@
 package com.example.videodownloader.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 interface SettingsStore {
   fun getSelectedQuality(): VideoQuality
@@ -90,6 +93,24 @@ interface SettingsStore {
 
   fun getMediaBookmarks(): List<MediaBookmark> = emptyList()
   fun setMediaBookmarks(bookmarks: List<MediaBookmark>) = Unit
+
+  fun getProxyUrl(): String? = null
+  fun setProxyUrl(url: String?) = Unit
+
+  fun getThemeMode(): AppThemeMode = AppThemeMode.SYSTEM
+  fun setThemeMode(mode: AppThemeMode) = Unit
+
+  fun isDynamicColorEnabled(): Boolean = false
+  fun setDynamicColorEnabled(enabled: Boolean) = Unit
+
+  fun getAppLanguage(): AppLanguage = AppLanguage.SYSTEM
+  fun setAppLanguage(language: AppLanguage) = Unit
+
+  fun getOpdsCatalogUrl(): String? = null
+  fun setOpdsCatalogUrl(url: String?) = Unit
+
+  fun hasPromptedNotificationPermission(): Boolean = false
+  fun setPromptedNotificationPermission(prompted: Boolean) = Unit
 }
 
 /** Encodes/decodes custom quick sites as tab-separated lines for SharedPreferences storage. */
@@ -167,6 +188,25 @@ object BrowserHistoryCodec {
 /** Persists lightweight user preferences in SharedPreferences. */
 class AppPreferences(context: Context) : SettingsStore {
   private val prefs = context.getSharedPreferences("video_downloader_prefs", Context.MODE_PRIVATE)
+  private val _themeModeFlow = MutableStateFlow(readThemeMode())
+  val themeModeFlow: StateFlow<AppThemeMode> = _themeModeFlow.asStateFlow()
+  private val _dynamicColorFlow = MutableStateFlow(readDynamicColorEnabled())
+  val dynamicColorFlow: StateFlow<Boolean> = _dynamicColorFlow.asStateFlow()
+  private val _languageFlow = MutableStateFlow(readAppLanguage())
+  val languageFlow: StateFlow<AppLanguage> = _languageFlow.asStateFlow()
+
+  private fun readThemeMode(): AppThemeMode {
+    val raw = prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name)
+    return AppThemeMode.entries.firstOrNull { it.name == raw } ?: AppThemeMode.SYSTEM
+  }
+
+  private fun readDynamicColorEnabled(): Boolean =
+    prefs.getBoolean(KEY_DYNAMIC_COLOR, false)
+
+  private fun readAppLanguage(): AppLanguage {
+    val raw = prefs.getString(KEY_APP_LANGUAGE, AppLanguage.SYSTEM.name)
+    return AppLanguage.entries.firstOrNull { it.name == raw } ?: AppLanguage.SYSTEM
+  }
 
   override fun getSelectedQuality(): VideoQuality {
     val name = prefs.getString(KEY_SELECTED_QUALITY, VideoQuality.P720.name)
@@ -422,6 +462,57 @@ class AppPreferences(context: Context) : SettingsStore {
     prefs.edit().putString(KEY_MEDIA_BOOKMARKS, encoded).apply()
   }
 
+  override fun getProxyUrl(): String? =
+    prefs.getString(KEY_PROXY_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+  override fun setProxyUrl(url: String?) {
+    val clean = url?.trim()?.takeIf { it.isNotEmpty() }
+    prefs.edit().apply {
+      if (clean == null) remove(KEY_PROXY_URL) else putString(KEY_PROXY_URL, clean)
+      apply()
+    }
+    NetworkProxyHelper.proxyUrl = clean
+  }
+
+  override fun getThemeMode(): AppThemeMode = readThemeMode()
+
+  override fun setThemeMode(mode: AppThemeMode) {
+    prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+    _themeModeFlow.value = mode
+  }
+
+  override fun isDynamicColorEnabled(): Boolean = readDynamicColorEnabled()
+
+  override fun setDynamicColorEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+    _dynamicColorFlow.value = enabled
+  }
+
+  override fun getAppLanguage(): AppLanguage = readAppLanguage()
+
+  override fun setAppLanguage(language: AppLanguage) {
+    prefs.edit().putString(KEY_APP_LANGUAGE, language.name).apply()
+    _languageFlow.value = language
+  }
+
+  override fun getOpdsCatalogUrl(): String? =
+    prefs.getString(KEY_OPDS_CATALOG_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+  override fun setOpdsCatalogUrl(url: String?) {
+    val clean = url?.trim()?.takeIf { it.isNotEmpty() }
+    prefs.edit().apply {
+      if (clean == null) remove(KEY_OPDS_CATALOG_URL) else putString(KEY_OPDS_CATALOG_URL, clean)
+      apply()
+    }
+  }
+
+  override fun hasPromptedNotificationPermission(): Boolean =
+    prefs.getBoolean(KEY_PROMPTED_NOTIF_PERM, false)
+
+  override fun setPromptedNotificationPermission(prompted: Boolean) {
+    prefs.edit().putBoolean(KEY_PROMPTED_NOTIF_PERM, prompted).apply()
+  }
+
   private companion object {
     const val KEY_SELECTED_QUALITY = "selected_quality"
     const val KEY_AUDIO_FORMAT = "audio_format"
@@ -453,6 +544,12 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_BOOK_SOURCE = "book_source"
     const val KEY_USE_BROWSER_COOKIES = "use_browser_cookies"
     const val KEY_MEDIA_BOOKMARKS = "media_bookmarks"
+    const val KEY_PROXY_URL = "proxy_url"
+    const val KEY_THEME_MODE = "theme_mode"
+    const val KEY_DYNAMIC_COLOR = "dynamic_color"
+    const val KEY_APP_LANGUAGE = "app_language"
+    const val KEY_OPDS_CATALOG_URL = "opds_catalog_url"
+    const val KEY_PROMPTED_NOTIF_PERM = "prompted_notif_perm"
     const val MAX_HIDDEN_HISTORY_IDS = 500
   }
 }

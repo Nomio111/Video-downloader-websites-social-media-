@@ -1,3 +1,74 @@
 <resources>
     <string name="app_name">Video Downloader</string>
+
+    <!-- Navigation Tabs -->
+    <string name="tab_downloader">Downloader</string>
+    <string name="tab_music">Music</string>
+    <string name="tab_movies">Movies</string>
+    <string name="tab_books">Books</string>
+    <string name="tab_browser">Browser</string>
+
+    <!-- Screen Titles -->
+    <string name="title_music">Music</string>
+    <string name="title_movies">Movies &amp; Anime</string>
+    <string name="title_books">Books, Manga &amp; Audio</string>
+
+    <!-- Common Actions -->
+    <string name="action_download">Download</string>
+    <string name="action_add_to_queue">Add to queue</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_paste">Paste</string>
+    <string name="action_open">Open</string>
+    <string name="action_share">Share</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_save">Save</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_update_engine">Update yt-dlp</string>
+    <string name="action_view">View</string>
+
+    <!-- Main Screen -->
+    <string name="label_video_link">Video or website link</string>
+    <string name="placeholder_video_link">https://example.com/video or direct .mp4 / .m3u8</string>
+    <string name="btn_open_in_browser">Open in Browser &amp; detect streams</string>
+    <string name="btn_load_playlist">Load playlist</string>
+    <string name="btn_loading_playlist">Loading playlist...</string>
+    <string name="initializing_engine">Initializing yt-dlp and FFmpeg...</string>
+    <string name="engine_init_failed">Failed to initialize engine</string>
+    <string name="downloaded_files_header">Downloaded files (%1$d)</string>
+    <string name="clear_history">Clear history</string>
+    <string name="search_history_hint">Search downloaded files</string>
+    <string name="delete_confirm_title">Delete file from device?</string>
+    <string name="delete_confirm_body">\"%1$s\" will be permanently removed from storage.</string>
+    <string name="no_matching_files">No downloaded files match your filter.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Download &amp; app settings</string>
+    <string name="settings_sec_appearance">Appearance &amp; Language</string>
+    <string name="settings_sec_network">Network &amp; Proxy</string>
+    <string name="settings_sec_downloads">Downloads &amp; Audio</string>
+    <string name="settings_sec_books">Books &amp; OPDS Catalog</string>
+    <string name="settings_sec_engine">Engine &amp; Cookies</string>
+    <string name="settings_sec_updates">App Updates</string>
+    <string name="settings_theme_label">Theme</string>
+    <string name="settings_dynamic_color">Material You colors</string>
+    <string name="settings_dynamic_color_desc">Adapt app colors to your system wallpaper (Android 12+)</string>
+    <string name="settings_language_label">Language</string>
+    <string name="settings_proxy_label">Proxy (HTTP / SOCKS5)</string>
+    <string name="settings_proxy_hint">http://host:port or socks5://host:port (empty = direct)</string>
+    <string name="settings_opds_label">Custom OPDS catalog URL</string>
+    <string name="settings_opds_hint">Leave empty for Standard Ebooks OPDS</string>
+
+    <!-- Secondary Tabs -->
+    <string name="music_search_label">Song, artist, Spotify or Deezer link</string>
+    <string name="music_find_btn">Find music</string>
+    <string name="music_spotify_truncated">Spotify embed preview returns up to 100 tracks. Some tracks in large playlists may be omitted.</string>
+    <string name="cinema_search_label">Movie, series, or anime title</string>
+    <string name="cinema_find_btn">Find movies &amp; anime</string>
+    <string name="books_search_label">Book, manga, author, or RSS feed</string>
+    <string name="books_find_btn">Find books &amp; manga</string>
 </resources>

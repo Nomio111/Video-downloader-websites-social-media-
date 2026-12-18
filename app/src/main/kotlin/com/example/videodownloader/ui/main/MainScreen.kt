@@ -5,8 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -49,6 +47,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
@@ -95,7 +94,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -114,7 +112,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.R
 import com.example.videodownloader.VideoDownloaderApp
+import com.example.videodownloader.data.AppLanguage
 import com.example.videodownloader.data.AppReleaseInfo
+import com.example.videodownloader.data.AppThemeMode
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DownloadFolderHelper
@@ -128,18 +128,15 @@ import com.example.videodownloader.data.TimeRangeParser
 import com.example.videodownloader.data.UrlParser
 import com.example.videodownloader.data.VideoPreviewInfo
 import com.example.videodownloader.data.VideoQuality
+import com.example.videodownloader.data.formatEta
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
+import com.example.videodownloader.ui.common.RemoteImageCache
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun MainScreen(
@@ -153,6 +150,7 @@ fun MainScreen(
   onOpenUrlInBrowser: (String) -> Unit = {},
   bottomBar: @Composable () -> Unit = {},
   useExternalPermissionHandler: Boolean = false,
+  showSnackbarHost: Boolean = true,
 ) {
   val context = LocalContext.current
   val viewModel =
@@ -216,6 +214,7 @@ fun MainScreen(
   var pendingClipboardStart by remember { mutableStateOf(false) }
   var pendingPlaylistStart by remember { mutableStateOf(false) }
   var pendingInstallApkFile by remember { mutableStateOf<File?>(null) }
+  var pendingDeleteItem by remember { mutableStateOf<DownloadedItem?>(null) }
 
   val unknownSourcesLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -463,11 +462,119 @@ fun MainScreen(
         }
       }
     },
-    onDeleteItem = viewModel::deleteSavedItem,
+    onDeleteItem = { item -> pendingDeleteItem = item },
     onOpenUrlInBrowser = onOpenUrlInBrowser,
     bottomBar = bottomBar,
+    showSnackbarHost = showSnackbarHost,
+    onRetryEngineInit = { (context.applicationContext as VideoDownloaderApp).retryEngineInit() },
+    onHistoryFilterSelected = viewModel::onHistoryFilterSelected,
+    onHistorySearchQueryChanged = viewModel::onHistorySearchQueryChanged,
+    onProxyUrlSaved = viewModel::onProxyUrlSaved,
+    onOpdsCatalogUrlSaved = viewModel::onOpdsCatalogUrlSaved,
+    onThemeModeSelected = viewModel::onThemeModeSelected,
+    onDynamicColorChanged = viewModel::onDynamicColorChanged,
+    onAppLanguageSelected = viewModel::onAppLanguageSelected,
     modifier = modifier,
   )
+
+  pendingDeleteItem?.let { item ->
+    AlertDialog(
+      onDismissRequest = { pendingDeleteItem = null },
+      title = { Text(stringResource(R.string.delete_confirm_title)) },
+      text = { Text(stringResource(R.string.delete_confirm_body, item.fileName)) },
+      confirmButton = {
+        Button(
+          onClick = {
+            pendingDeleteItem = null
+            viewModel.deleteSavedItem(item)
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+        ) {
+          Text(stringResource(R.string.action_delete))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingDeleteItem = null }) {
+          Text(stringResource(R.string.action_cancel))
+        }
+      },
+    )
+  }
+}
+
+@Composable
+internal fun GlobalEngineSettingsSheetHost(
+  visible: Boolean,
+  onDismiss: () -> Unit,
+  viewModel: MainScreenViewModel,
+  onOpenUrlInBrowser: (String) -> Unit,
+  onOpenAppUpdate: () -> Unit = {},
+) {
+  val context = LocalContext.current
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  var showCookiesHelpDialog by remember { mutableStateOf(false) }
+
+  val cookiesPickerLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri != null) {
+        viewModel.onCookiesSelected(uri.toString())
+      }
+    }
+
+  val folderPickerLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+      if (uri != null) {
+        val flags =
+          Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+        val label = DownloadFolderHelper.resolveTreeDisplayLabel(context, uri)
+        viewModel.onDownloadFolderSelected(uri.toString(), label)
+      }
+    }
+
+  if (visible) {
+    EngineSettingsSheet(
+      state = uiState,
+      onDismiss = onDismiss,
+      onAutoDownloadSharedChanged = viewModel::onAutoDownloadSharedChanged,
+      onRemoveSponsorsChanged = viewModel::onRemoveSponsorsChanged,
+      onEmbedAudioMetadataChanged = viewModel::onEmbedAudioMetadataChanged,
+      onEmbedLyricsChanged = viewModel::onEmbedLyricsChanged,
+      onAudioBitrateSelected = viewModel::onAudioBitrateSelected,
+      onWifiOnlyDownloadsChanged = viewModel::onWifiOnlyDownloadsChanged,
+      onAutoCheckAppUpdatesChanged = viewModel::onAutoCheckAppUpdatesChanged,
+      onCheckAppUpdatesClicked = viewModel::checkForAppUpdatesManually,
+      onOpenAppUpdateDialog = {
+        onDismiss()
+        onOpenAppUpdate()
+      },
+      onUpdateChannelSelected = viewModel::onUpdateChannelSelected,
+      onUpdateEngineClicked = viewModel::updateEngine,
+      onClearCacheClicked = viewModel::clearEngineCache,
+      onAttachCookiesClicked = { cookiesPickerLauncher.launch(arrayOf("text/plain", "*/*")) },
+      onClearCookiesClicked = viewModel::onClearCookies,
+      onUseBrowserCookiesChanged = viewModel::onUseBrowserCookiesChanged,
+      onOpenYouTubeSignIn = {
+        onDismiss()
+        onOpenUrlInBrowser("https://m.youtube.com/")
+      },
+      onChooseDownloadFolderClicked = {
+        val initialUri = uiState.downloadFolderUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        folderPickerLauncher.launch(initialUri)
+      },
+      onResetDownloadFolderClicked = viewModel::onResetDownloadFolder,
+      onShowCookiesHelp = { showCookiesHelpDialog = true },
+      onProxyUrlSaved = viewModel::onProxyUrlSaved,
+      onOpdsCatalogUrlSaved = viewModel::onOpdsCatalogUrlSaved,
+      onThemeModeSelected = viewModel::onThemeModeSelected,
+      onDynamicColorChanged = viewModel::onDynamicColorChanged,
+      onAppLanguageSelected = viewModel::onAppLanguageSelected,
+    )
+  }
+
+  if (showCookiesHelpDialog) {
+    CookiesHelpDialog(onDismiss = { showCookiesHelpDialog = false })
+  }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -531,6 +638,15 @@ internal fun MainScreenContent(
   onChooseDownloadFolderClicked: () -> Unit = {},
   onResetDownloadFolderClicked: () -> Unit = {},
   onUseBrowserCookiesChanged: (Boolean) -> Unit = {},
+  showSnackbarHost: Boolean = true,
+  onRetryEngineInit: () -> Unit = {},
+  onHistoryFilterSelected: (HistoryMediaFilter) -> Unit = {},
+  onHistorySearchQueryChanged: (String) -> Unit = {},
+  onProxyUrlSaved: (String) -> Boolean = { true },
+  onOpdsCatalogUrlSaved: (String) -> Unit = {},
+  onThemeModeSelected: (AppThemeMode) -> Unit = {},
+  onDynamicColorChanged: (Boolean) -> Unit = {},
+  onAppLanguageSelected: (AppLanguage) -> Unit = {},
 ) {
   var showSettingsSheet by remember { mutableStateOf(false) }
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
@@ -538,7 +654,7 @@ internal fun MainScreenContent(
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
-    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+    snackbarHost = { if (showSnackbarHost) SnackbarHost(hostState = snackbarHostState) },
     bottomBar = bottomBar,
     topBar = {
       TopAppBar(
@@ -591,7 +707,37 @@ internal fun MainScreenContent(
             ) {
               CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
               Spacer(modifier = Modifier.width(12.dp))
-              Text("Initializing yt-dlp and FFmpeg...", style = MaterialTheme.typography.bodyMedium)
+              Text(
+                text = stringResource(R.string.initializing_engine),
+                style = MaterialTheme.typography.bodyMedium,
+              )
+            }
+          }
+        }
+      } else if (state.engineInitState is EngineInitState.Error) {
+        item {
+          Card(
+            colors =
+              CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.engine_init_failed),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+              Text(
+                text = state.engineInitState.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+              Button(onClick = onRetryEngineInit) {
+                Text(stringResource(R.string.action_retry))
+              }
             }
           }
         }
@@ -1021,8 +1167,8 @@ internal fun MainScreenContent(
                     style = MaterialTheme.typography.labelLarge,
                   )
                 } else {
-                  val etaText =
-                    if (state.etaSeconds > 0) " • ~${state.etaSeconds}s left" else ""
+                  val etaFormatted = formatEta(state.etaSeconds)
+                  val etaText = if (etaFormatted.isNotEmpty()) " • ~$etaFormatted left" else ""
                   Text(
                     text = "${state.progressPercent.toInt()}%$etaText",
                     style = MaterialTheme.typography.labelLarge,
@@ -1111,24 +1257,70 @@ internal fun MainScreenContent(
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Text(
-              text = "Downloaded files (${state.downloadedItems.size})",
+              text = stringResource(R.string.downloaded_files_header, state.downloadedItems.size),
               style = MaterialTheme.typography.titleMedium,
               modifier = Modifier.weight(1f),
             )
             TextButton(onClick = onClearHistory) {
-              Text("Clear history")
+              Text(stringResource(R.string.clear_history))
             }
           }
         }
 
-        items(state.downloadedItems, key = { it.id }) { item ->
-          DownloadedItemCard(
-            item = item,
-            onOpen = { onOpenItem(item) },
-            onShare = { onShareItem(item) },
-            onRemoveFromHistory = { onRemoveFromHistory(item) },
-            onDelete = { onDeleteItem(item) },
-          )
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              HistoryMediaFilter.entries.forEach { filter ->
+                FilterChip(
+                  selected = state.historyFilter == filter,
+                  onClick = { onHistoryFilterSelected(filter) },
+                  label = { Text(filter.label) },
+                )
+              }
+            }
+            if (state.downloadedItems.size >= 3 || state.historySearchQuery.isNotBlank()) {
+              OutlinedTextField(
+                value = state.historySearchQuery,
+                onValueChange = onHistorySearchQueryChanged,
+                label = { Text(stringResource(R.string.search_history_hint)) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                  if (state.historySearchQuery.isNotBlank()) {
+                    IconButton(onClick = { onHistorySearchQueryChanged("") }) {
+                      Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.action_clear))
+                    }
+                  }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+              )
+            }
+          }
+        }
+
+        val visibleItems = state.filteredDownloadedItems
+        if (visibleItems.isEmpty()) {
+          item {
+            Text(
+              text = stringResource(R.string.no_matching_files),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(vertical = 8.dp),
+            )
+          }
+        } else {
+          items(visibleItems, key = { it.id }) { item ->
+            DownloadedItemCard(
+              item = item,
+              onOpen = { onOpenItem(item) },
+              onShare = { onShareItem(item) },
+              onRemoveFromHistory = { onRemoveFromHistory(item) },
+              onDelete = { onDeleteItem(item) },
+            )
+          }
         }
       }
 
@@ -1165,6 +1357,11 @@ internal fun MainScreenContent(
       onChooseDownloadFolderClicked = onChooseDownloadFolderClicked,
       onResetDownloadFolderClicked = onResetDownloadFolderClicked,
       onShowCookiesHelp = { showCookiesHelpDialog = true },
+      onProxyUrlSaved = onProxyUrlSaved,
+      onOpdsCatalogUrlSaved = onOpdsCatalogUrlSaved,
+      onThemeModeSelected = onThemeModeSelected,
+      onDynamicColorChanged = onDynamicColorChanged,
+      onAppLanguageSelected = onAppLanguageSelected,
     )
   }
 
@@ -1258,9 +1455,10 @@ private fun VideoPreviewCard(
   preview: VideoPreviewInfo,
   onRefresh: () -> Unit,
 ) {
+  val context = LocalContext.current
   val thumbnailBitmap by
     produceState<ImageBitmap?>(initialValue = null, key1 = preview.thumbnailUrl) {
-      value = preview.thumbnailUrl?.let { loadPreviewThumbnailBitmap(it) }
+      value = preview.thumbnailUrl?.let { RemoteImageCache.load(it, context) }
     }
   val durationLabel = preview.durationSeconds?.takeIf { it > 0 }?.let { formatTimecode(it.toLong()) }
   val metaLine =
@@ -1358,59 +1556,6 @@ private fun VideoPreviewCard(
   }
 }
 
-private suspend fun loadPreviewThumbnailBitmap(url: String): ImageBitmap? =
-  withContext(Dispatchers.IO) {
-    var conn: HttpURLConnection? = null
-    try {
-      conn =
-        (URL(url).openConnection() as HttpURLConnection).apply {
-          connectTimeout = 8_000
-          readTimeout = 8_000
-          instanceFollowRedirects = true
-          setRequestProperty("User-Agent", "Mozilla/5.0 (Android)")
-        }
-      if (conn.responseCode !in 200..299) return@withContext null
-
-      val maxBytes = 2 * 1024 * 1024
-      val bytes =
-        conn.inputStream.use { input ->
-          val out = ByteArrayOutputStream()
-          val buf = ByteArray(8192)
-          var total = 0
-          while (true) {
-            val read = input.read(buf)
-            if (read <= 0) break
-            total += read
-            if (total > maxBytes) return@withContext null
-            out.write(buf, 0, read)
-          }
-          out.toByteArray()
-        }
-
-      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
-
-      var sampleSize = 1
-      val targetMaxDim = 480
-      while (bounds.outWidth / sampleSize > targetMaxDim * 2 ||
-        bounds.outHeight / sampleSize > targetMaxDim * 2
-      ) {
-        sampleSize *= 2
-      }
-      val decodeOpts =
-        BitmapFactory.Options().apply {
-          inSampleSize = sampleSize
-          inPreferredConfig = Bitmap.Config.RGB_565
-        }
-      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()
-    } catch (_: Exception) {
-      null
-    } finally {
-      conn?.disconnect()
-    }
-  }
-
 @Composable
 private fun TimeRangeSelectorCard(
   startInput: String,
@@ -1497,6 +1642,9 @@ private fun ActiveQueueSection(
   onRemove: (String) -> Unit,
   onClearAll: () -> Unit,
 ) {
+  var showAll by remember { mutableStateOf(false) }
+  val visibleTasks = if (showAll || queuedTasks.size <= 8) queuedTasks else queuedTasks.take(8)
+
   Card(modifier = Modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1510,10 +1658,10 @@ private fun ActiveQueueSection(
         }
       }
       Column(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        queuedTasks.forEach { task ->
+        visibleTasks.forEach { task ->
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1536,6 +1684,11 @@ private fun ActiveQueueSection(
             IconButton(onClick = { onRemove(task.id) }) {
               Icon(Icons.Default.Close, contentDescription = "Remove from queue")
             }
+          }
+        }
+        if (queuedTasks.size > 8) {
+          TextButton(onClick = { showAll = !showAll }) {
+            Text(if (showAll) "Show less" else "Show all (${queuedTasks.size})")
           }
         }
       }
@@ -1825,7 +1978,7 @@ private fun DownloadedItemCard(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun EngineSettingsSheet(
+internal fun EngineSettingsSheet(
   state: MainUiState,
   onDismiss: () -> Unit,
   onAutoDownloadSharedChanged: (Boolean) -> Unit,
@@ -1847,7 +2000,16 @@ private fun EngineSettingsSheet(
   onChooseDownloadFolderClicked: () -> Unit,
   onResetDownloadFolderClicked: () -> Unit,
   onShowCookiesHelp: () -> Unit,
+  onProxyUrlSaved: (String) -> Boolean = { true },
+  onOpdsCatalogUrlSaved: (String) -> Unit = {},
+  onThemeModeSelected: (AppThemeMode) -> Unit = {},
+  onDynamicColorChanged: (Boolean) -> Unit = {},
+  onAppLanguageSelected: (AppLanguage) -> Unit = {},
 ) {
+  var proxyInput by rememberSaveable(state.proxyUrl) { mutableStateOf(state.proxyUrl) }
+  var proxyError by remember { mutableStateOf<String?>(null) }
+  var opdsInput by rememberSaveable(state.opdsCatalogUrl) { mutableStateOf(state.opdsCatalogUrl) }
+
   ModalBottomSheet(onDismissRequest = onDismiss) {
     Column(
       modifier =
@@ -1857,8 +2019,134 @@ private fun EngineSettingsSheet(
           .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text("Download & app settings", style = MaterialTheme.typography.titleLarge)
+      Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleLarge)
 
+      Text(
+        text = stringResource(R.string.settings_sec_appearance),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+      )
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.settings_theme_label), style = MaterialTheme.typography.bodyLarge)
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          AppThemeMode.entries.forEach { mode ->
+            FilterChip(
+              selected = state.themeMode == mode,
+              onClick = { onThemeModeSelected(mode) },
+              label = { Text(mode.label) },
+            )
+          }
+        }
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(stringResource(R.string.settings_dynamic_color), style = MaterialTheme.typography.bodyLarge)
+            Text(
+              stringResource(R.string.settings_dynamic_color_desc),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = state.dynamicColorEnabled,
+            onCheckedChange = onDynamicColorChanged,
+          )
+        }
+      }
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.settings_language_label), style = MaterialTheme.typography.bodyLarge)
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          AppLanguage.entries.forEach { language ->
+            FilterChip(
+              selected = state.appLanguage == language,
+              onClick = { onAppLanguageSelected(language) },
+              label = { Text(language.label) },
+            )
+          }
+        }
+      }
+
+      HorizontalDivider()
+
+      Text(
+        text = stringResource(R.string.settings_sec_network),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+      )
+      OutlinedTextField(
+        value = proxyInput,
+        onValueChange = {
+          proxyInput = it
+          proxyError = null
+        },
+        label = { Text(stringResource(R.string.settings_proxy_label)) },
+        placeholder = { Text(stringResource(R.string.settings_proxy_hint)) },
+        isError = proxyError != null,
+        supportingText = {
+          proxyError?.let { err -> Text(err) }
+        },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton(
+          onClick = {
+            if (!onProxyUrlSaved(proxyInput)) {
+              proxyError = "Invalid proxy URL (use http://host:port or socks5://host:port)"
+            } else {
+              proxyError = null
+            }
+          },
+        ) {
+          Text(stringResource(R.string.action_save))
+        }
+        if (proxyInput.isNotBlank() || state.proxyUrl.isNotBlank()) {
+          OutlinedButton(
+            onClick = {
+              proxyInput = ""
+              proxyError = null
+              onProxyUrlSaved("")
+            },
+          ) {
+            Text(stringResource(R.string.action_clear))
+          }
+        }
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Download on Wi-Fi only", style = MaterialTheme.typography.bodyLarge)
+          Text(
+            "Pause active downloads on mobile/metered networks and auto-resume on Wi-Fi",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.wifiOnlyDownloads,
+          onCheckedChange = onWifiOnlyDownloadsChanged,
+        )
+      }
+
+      HorizontalDivider()
+
+      Text(
+        text = stringResource(R.string.settings_sec_downloads),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+      )
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1934,24 +2222,6 @@ private fun EngineSettingsSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Download on Wi-Fi only", style = MaterialTheme.typography.bodyLarge)
-          Text(
-            "Pause active downloads on mobile/metered networks and auto-resume on Wi-Fi",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Switch(
-          checked = state.wifiOnlyDownloads,
-          onCheckedChange = onWifiOnlyDownloadsChanged,
-        )
-      }
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
           Text("Skip YouTube sponsors", style = MaterialTheme.typography.bodyLarge)
           Text(
             "Automatically cut out sponsored segments from YouTube videos using SponsorBlock",
@@ -1964,8 +2234,6 @@ private fun EngineSettingsSheet(
           onCheckedChange = onRemoveSponsorsChanged,
         )
       }
-
-      HorizontalDivider()
 
       Text("Download folder", style = MaterialTheme.typography.titleSmall)
       Text(
@@ -1992,7 +2260,7 @@ private fun EngineSettingsSheet(
         }
         if (state.downloadFolderUri != null) {
           OutlinedButton(onClick = onResetDownloadFolderClicked) {
-            Text("Reset")
+            Text(stringResource(R.string.action_reset))
           }
         }
       }
@@ -2000,8 +2268,40 @@ private fun EngineSettingsSheet(
       HorizontalDivider()
 
       Text(
-        text = "App updates (v${state.currentAppVersion})",
+        text = stringResource(R.string.settings_sec_books),
         style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+      )
+      OutlinedTextField(
+        value = opdsInput,
+        onValueChange = { opdsInput = it },
+        label = { Text(stringResource(R.string.settings_opds_label)) },
+        placeholder = { Text(stringResource(R.string.settings_opds_hint)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton(onClick = { onOpdsCatalogUrlSaved(opdsInput) }) {
+          Text(stringResource(R.string.action_save))
+        }
+        if (opdsInput.isNotBlank() || state.opdsCatalogUrl.isNotBlank()) {
+          OutlinedButton(
+            onClick = {
+              opdsInput = ""
+              onOpdsCatalogUrlSaved("")
+            },
+          ) {
+            Text(stringResource(R.string.action_reset))
+          }
+        }
+      }
+
+      HorizontalDivider()
+
+      Text(
+        text = "${stringResource(R.string.settings_sec_updates)} (v${state.currentAppVersion})",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
       )
       Row(
         modifier = Modifier.fillMaxWidth(),

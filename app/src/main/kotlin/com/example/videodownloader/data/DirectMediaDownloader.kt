@@ -17,6 +17,8 @@ object DirectMediaDownloader {
   private const val CONNECT_TIMEOUT_MS = 15_000
   private const val READ_TIMEOUT_MS = 30_000
   private const val PART_SUFFIX = ".direct.part"
+  private const val DEFAULT_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
   fun download(
     options: DownloadRequestOptions,
@@ -62,6 +64,7 @@ object DirectMediaDownloader {
           // Existing partial size is invalid on server; restart cleanly from 0.
           existingBytes = 0L
           existingPartFile.delete()
+          currentUrl = options.url
           continue
         }
 
@@ -90,7 +93,11 @@ object DirectMediaDownloader {
                 isDirectAudioFile = options.isDirectAudioFile,
                 isDirectGifFile = options.isDirectGifFile,
               )
-            File(outputDir, "$resolvedName$PART_SUFFIX")
+            val newPart = File(outputDir, "$resolvedName$PART_SUFFIX")
+            if (existingPartFile != null && existingPartFile != newPart) {
+              runCatching { existingPartFile.delete() }
+            }
+            newPart
           }
 
         val totalBytes =
@@ -165,6 +172,9 @@ object DirectMediaDownloader {
         }
 
         checkPauseOrCancel(isPaused, isCancelled)
+        if (totalBytes > 0L && currentTotalDownloaded < totalBytes) {
+          throw IOException("Incomplete download: $currentTotalDownloaded of $totalBytes bytes")
+        }
         if (partFile.length() <= 0L) {
           throw IllegalStateException("Downloaded file is empty")
         }
@@ -208,13 +218,14 @@ object DirectMediaDownloader {
     rangeHeader: String?,
   ): HttpURLConnection {
     val conn =
-      (URL(url).openConnection() as HttpURLConnection).apply {
+      NetworkProxyHelper.openConnection(url).apply {
         instanceFollowRedirects = false
         connectTimeout = CONNECT_TIMEOUT_MS
         readTimeout = READ_TIMEOUT_MS
         requestMethod = "GET"
         setRequestProperty("Accept", "*/*")
-        headers?.userAgent?.takeIf { it.isNotBlank() }?.let { setRequestProperty("User-Agent", it) }
+        val ua = headers?.userAgent?.takeIf { it.isNotBlank() } ?: DEFAULT_USER_AGENT
+        setRequestProperty("User-Agent", ua)
         headers?.referer?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Referer", it) }
         headers?.origin?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Origin", it) }
         if (!rangeHeader.isNullOrBlank()) {
@@ -230,10 +241,18 @@ object DirectMediaDownloader {
     if (cookiesByUrl.isNullOrEmpty()) return null
     cookiesByUrl[url]?.takeIf { it.isNotBlank() }?.let { return it }
     val targetHost = runCatching { URL(url).host.lowercase() }.getOrNull() ?: return null
-    return cookiesByUrl.entries
+    cookiesByUrl.entries
       .firstOrNull { (key, value) ->
         value.isNotBlank() &&
           runCatching { URL(key).host.lowercase() }.getOrNull() == targetHost
+      }
+      ?.value
+      ?.let { return it }
+    return cookiesByUrl.entries
+      .firstOrNull { (key, value) ->
+        if (value.isBlank()) return@firstOrNull false
+        val keyHost = runCatching { URL(key).host.lowercase() }.getOrNull() ?: return@firstOrNull false
+        targetHost.endsWith(".$keyHost") || keyHost.endsWith(".$targetHost")
       }
       ?.value
   }

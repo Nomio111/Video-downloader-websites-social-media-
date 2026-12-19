@@ -25,6 +25,8 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.data.AppLanguage
 import com.example.videodownloader.data.AppThemeMode
+import com.example.videodownloader.ui.player.ExternalMediaHelper
+import com.example.videodownloader.ui.player.IncomingExternalMedia
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
 import java.util.Locale
 
@@ -37,6 +39,7 @@ private class LocalizedActivityContext(
 
 class MainActivity : ComponentActivity() {
   private var incomingSharedText by mutableStateOf<String?>(null)
+  private var incomingExternalMedia by mutableStateOf<IncomingExternalMedia?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -80,6 +83,8 @@ class MainActivity : ComponentActivity() {
             MainNavigation(
               sharedText = incomingSharedText,
               onSharedTextConsumed = { incomingSharedText = null },
+              externalMedia = incomingExternalMedia,
+              onExternalMediaConsumed = { incomingExternalMedia = null },
             )
           }
         }
@@ -94,10 +99,21 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun handleShareIntent(intent: Intent?) {
-    if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-      val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-      if (!text.isNullOrBlank()) {
-        incomingSharedText = text
+    when (intent?.action) {
+      Intent.ACTION_SEND -> {
+        if (intent.type == "text/plain") {
+          val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+          if (!text.isNullOrBlank()) {
+            incomingSharedText = text
+          }
+        }
+      }
+      Intent.ACTION_VIEW -> {
+        val data = intent.data ?: return
+        val resolvedType = intent.type ?: runCatching { contentResolver.getType(data) }.getOrNull()
+        if (ExternalMediaHelper.isSupportedExternalMedia(resolvedType, data.toString())) {
+          incomingExternalMedia = IncomingExternalMedia(uri = data, mimeType = resolvedType)
+        }
       }
     }
   }

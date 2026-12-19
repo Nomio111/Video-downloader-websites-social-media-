@@ -1,0 +1,632 @@
+package com.example.videodownloader.ui.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.BrightnessMedium
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.videodownloader.R
+import com.example.videodownloader.data.DownloadedItem
+
+@Composable
+internal fun PlayerGestureHud(
+  mode: PlayerGestureMode,
+  levelPercent: Int,
+  seekPreviewText: String,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = Color.Black.copy(alpha = 0.78f),
+    shape = RoundedCornerShape(18.dp),
+    modifier = modifier,
+  ) {
+    when (mode) {
+      PlayerGestureMode.SEEK_HORIZONTAL -> {
+        Text(
+          text = seekPreviewText,
+          color = Color.White,
+          fontWeight = FontWeight.Bold,
+          style = MaterialTheme.typography.titleMedium,
+          modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+        )
+      }
+      PlayerGestureMode.BRIGHTNESS_LEFT,
+      PlayerGestureMode.VOLUME_RIGHT,
+      -> {
+        val icon =
+          when {
+            mode == PlayerGestureMode.BRIGHTNESS_LEFT -> Icons.Default.BrightnessMedium
+            levelPercent <= 0 -> Icons.AutoMirrored.Filled.VolumeOff
+            else -> Icons.AutoMirrored.Filled.VolumeUp
+          }
+        val label =
+          if (mode == PlayerGestureMode.BRIGHTNESS_LEFT) {
+            stringResource(R.string.player_brightness)
+          } else {
+            stringResource(R.string.player_volume)
+          }
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp).width(140.dp),
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = Color.White,
+            modifier = Modifier.size(28.dp),
+          )
+          Text(
+            text = "$levelPercent%",
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleSmall,
+          )
+          LinearProgressIndicator(
+            progress = { (levelPercent / 100f).coerceIn(0f, 1f) },
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = Color.White.copy(alpha = 0.25f),
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+          )
+        }
+      }
+      PlayerGestureMode.NONE -> Unit
+    }
+  }
+}
+
+@Composable
+internal fun PlayerTracksDialog(
+  audioTracks: List<PlayerTrackItem>,
+  subtitleTracks: List<PlayerTrackItem>,
+  subtitlesDisabled: Boolean,
+  subtitleFontSize: SubtitleFontSize,
+  externalSubtitleName: String?,
+  onSelectAudio: (PlayerTrackItem) -> Unit,
+  onSelectSubtitle: (PlayerTrackItem) -> Unit,
+  onDisableSubtitles: () -> Unit,
+  onSubtitleFontSizeChange: (SubtitleFontSize) -> Unit,
+  onLoadExternalSubtitle: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      color = Color(0xFF1A1C20),
+      shape = RoundedCornerShape(20.dp),
+      modifier = Modifier.fillMaxWidth(0.9f).heightIn(max = 460.dp),
+    ) {
+      Column(modifier = Modifier.padding(vertical = 12.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(Icons.Default.Subtitles, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = stringResource(R.string.player_tracks_title),
+            color = Color.White,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+          )
+          IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_close), tint = Color.White)
+          }
+        }
+        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+        LazyColumn(modifier = Modifier.fillMaxWidth()) {
+          item(key = "header_audio") {
+            Text(
+              text = stringResource(R.string.player_audio_tracks),
+              color = MaterialTheme.colorScheme.primary,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+          }
+          if (audioTracks.isEmpty()) {
+            item(key = "audio_empty") {
+              Text(
+                text = stringResource(R.string.player_no_tracks),
+                color = Color.White.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+              )
+            }
+          } else {
+            itemsIndexed(audioTracks, key = { idx, t -> "a_${t.groupIndex}_${t.trackIndex}_$idx" }) { _, track ->
+              TrackRow(
+                label = track.label,
+                selected = track.isSelected,
+                onClick = {
+                  onSelectAudio(track)
+                  onDismiss()
+                },
+              )
+            }
+          }
+
+          item(key = "divider_sub") {
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+            Text(
+              text = stringResource(R.string.player_subtitles),
+              color = MaterialTheme.colorScheme.primary,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+          }
+          item(key = "sub_off") {
+            TrackRow(
+              label = stringResource(R.string.player_subtitles_off),
+              selected = subtitlesDisabled || subtitleTracks.none { it.isSelected },
+              onClick = {
+                onDisableSubtitles()
+                onDismiss()
+              },
+            )
+          }
+          if (subtitleTracks.isEmpty()) {
+            item(key = "sub_empty") {
+              Text(
+                text = stringResource(R.string.player_no_tracks),
+                color = Color.White.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+              )
+            }
+          } else {
+            itemsIndexed(subtitleTracks, key = { idx, t -> "s_${t.groupIndex}_${t.trackIndex}_$idx" }) { _, track ->
+              TrackRow(
+                label = track.label,
+                selected = !subtitlesDisabled && track.isSelected,
+                onClick = {
+                  onSelectSubtitle(track)
+                  onDismiss()
+                },
+              )
+            }
+          }
+
+          item(key = "external_sub_controls") {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedButton(
+                onClick = {
+                  onDismiss()
+                  onLoadExternalSubtitle()
+                },
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Icon(
+                  Icons.Default.FolderOpen,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                  text = stringResource(R.string.player_load_external_subtitles),
+                  color = Color.White,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              if (!externalSubtitleName.isNullOrBlank()) {
+                Text(
+                  text = stringResource(R.string.player_external_subtitle_loaded, externalSubtitleName),
+                  color = MaterialTheme.colorScheme.primary,
+                  style = MaterialTheme.typography.labelSmall,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              Text(
+                text = stringResource(R.string.player_subtitle_size),
+                color = Color.White.copy(alpha = 0.8f),
+                style = MaterialTheme.typography.labelMedium,
+              )
+              Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                SubtitleFontSize.entries.forEach { sizeOption ->
+                  val sizeLabel =
+                    when (sizeOption) {
+                      SubtitleFontSize.SMALL -> stringResource(R.string.player_subtitle_size_small)
+                      SubtitleFontSize.NORMAL -> stringResource(R.string.player_subtitle_size_normal)
+                      SubtitleFontSize.LARGE -> stringResource(R.string.player_subtitle_size_large)
+                      SubtitleFontSize.EXTRA_LARGE -> stringResource(R.string.player_subtitle_size_xl)
+                    }
+                  FilterChip(
+                    selected = subtitleFontSize == sizeOption,
+                    onClick = { onSubtitleFontSizeChange(sizeOption) },
+                    label = { Text(sizeLabel) },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        labelColor = Color.White,
+                        selectedLabelColor = Color.White,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                      ),
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun TrackRow(
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+) {
+  Row(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clickable(onClick = onClick)
+        .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
+        .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = label,
+      color = Color.White,
+      style = MaterialTheme.typography.bodyMedium,
+      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    if (selected) {
+      Icon(
+        imageVector = Icons.Default.Check,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(18.dp),
+      )
+    }
+  }
+}
+
+@Composable
+internal fun PlayerPlaylistSheet(
+  playlist: List<DownloadedItem>,
+  currentItemId: String,
+  playCounts: Map<String, Int> = emptyMap(),
+  recentExternals: List<DownloadedItem> = emptyList(),
+  onSelect: (DownloadedItem) -> Unit,
+  onOpenDeviceFile: (() -> Unit)? = null,
+  onClearRecentExternals: (() -> Unit)? = null,
+  onDismiss: () -> Unit,
+) {
+  val listState = rememberLazyListState()
+  val currentIndex = playlist.indexOfFirst { it.id == currentItemId }.coerceAtLeast(0)
+  LaunchedEffect(currentIndex) {
+    if (playlist.isNotEmpty()) {
+      listState.scrollToItem(currentIndex)
+    }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Box(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .padding(top = 80.dp)
+          .clickable(onClick = onDismiss),
+      contentAlignment = Alignment.BottomCenter,
+    ) {
+      Surface(
+        color = Color(0xFF1A1C20),
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .heightIn(max = 420.dp)
+            .clickable(enabled = false) {},
+      ) {
+        Column {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = stringResource(R.string.player_playlist_title, playlist.size),
+              color = Color.White,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.weight(1f),
+            )
+            if (onOpenDeviceFile != null) {
+              IconButton(
+                onClick = {
+                  onDismiss()
+                  onOpenDeviceFile()
+                },
+                modifier = Modifier.size(32.dp),
+              ) {
+                Icon(
+                  Icons.Default.FolderOpen,
+                  contentDescription = stringResource(R.string.player_open_device_file),
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+              }
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+              Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_close), tint = Color.White)
+            }
+          }
+          HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+          LazyColumn(state = listState, modifier = Modifier.fillMaxWidth()) {
+            itemsIndexed(playlist, key = { _, it -> it.id }) { index, entry ->
+              val isActive = entry.id == currentItemId
+              val isAudio = entry.mimeType.startsWith("audio/", ignoreCase = true)
+              Row(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                      onSelect(entry)
+                      onDismiss()
+                    }
+                    .background(if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Box(modifier = Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                  if (isActive) {
+                    Icon(
+                      imageVector = Icons.Default.PlayArrow,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  } else {
+                    Text(
+                      text = "${index + 1}",
+                      color = Color.White.copy(alpha = 0.55f),
+                      style = MaterialTheme.typography.labelMedium,
+                    )
+                  }
+                }
+                Icon(
+                  imageVector = if (isAudio) Icons.Default.MusicNote else Icons.Default.VideoFile,
+                  contentDescription = null,
+                  tint = if (isActive) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = entry.fileName,
+                  color = if (isActive) Color.White else Color.White.copy(alpha = 0.88f),
+                  fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                  style = MaterialTheme.typography.bodyMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                val count = playCounts[PlayerResumePolicy.buildKey(entry.id, entry.contentUri)] ?: 0
+                if (count > 1) {
+                  Text(
+                    text = stringResource(R.string.player_plays_count, count),
+                    color = Color.White.copy(alpha = 0.55f),
+                    style = MaterialTheme.typography.labelSmall,
+                  )
+                }
+                if (isAudio) {
+                  Icon(
+                    imageVector = Icons.Default.AudioFile,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.35f),
+                    modifier = Modifier.size(14.dp),
+                  )
+                }
+              }
+            }
+            if (recentExternals.isNotEmpty()) {
+              item(key = "recent_header") {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = stringResource(R.string.player_recent_external_title),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                  )
+                  if (onClearRecentExternals != null) {
+                    TextButton(onClick = onClearRecentExternals) {
+                      Text(
+                        text = stringResource(R.string.player_recent_clear),
+                        color = Color.White.copy(alpha = 0.7f),
+                        style = MaterialTheme.typography.labelSmall,
+                      )
+                    }
+                  }
+                }
+              }
+              itemsIndexed(recentExternals, key = { idx, it -> "recent_${it.id}_$idx" }) { _, recent ->
+                val isActive = recent.id == currentItemId
+                val isAudio = recent.mimeType.startsWith("audio/", ignoreCase = true)
+                Row(
+                  modifier =
+                    Modifier
+                      .fillMaxWidth()
+                      .clickable {
+                        onSelect(recent)
+                        onDismiss()
+                      }
+                      .background(if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent)
+                      .padding(horizontal = 16.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  Icon(
+                    imageVector = if (isAudio) Icons.Default.MusicNote else Icons.Default.VideoFile,
+                    contentDescription = null,
+                    tint = if (isActive) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text(
+                    text = recent.fileName,
+                    color = if (isActive) Color.White else Color.White.copy(alpha = 0.88f),
+                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
+                  val count = playCounts[PlayerResumePolicy.buildKey(recent.id, recent.contentUri)] ?: 0
+                  if (count > 1) {
+                    Text(
+                      text = stringResource(R.string.player_plays_count, count),
+                      color = Color.White.copy(alpha = 0.55f),
+                      style = MaterialTheme.typography.labelSmall,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun PlayerSleepTimerDialog(
+  remainingSeconds: Int?,
+  onSelectMinutes: (Int?) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  Dialog(onDismissRequest = onDismiss) {
+    Surface(
+      color = Color(0xFF1A1C20),
+      shape = RoundedCornerShape(20.dp),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+          Text(
+            text = stringResource(R.string.player_sleep_timer),
+            color = Color.White,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+        if (remainingSeconds != null) {
+          Text(
+            text = stringResource(
+              R.string.player_sleep_timer_remaining,
+              PlayerTimerAndTrackHelper.formatSleepTimerRemaining(remainingSeconds),
+            ),
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        PlayerTimerAndTrackHelper.SLEEP_TIMER_OPTIONS_MINUTES.forEach { minutes ->
+          Surface(
+            color = Color.White.copy(alpha = 0.08f),
+            shape = RoundedCornerShape(12.dp),
+            onClick = {
+              onSelectMinutes(minutes)
+              onDismiss()
+            },
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = stringResource(R.string.player_sleep_timer_minutes, minutes),
+              color = Color.White,
+              style = MaterialTheme.typography.bodyMedium,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+          }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+          if (remainingSeconds != null) {
+            TextButton(onClick = {
+              onSelectMinutes(null)
+              onDismiss()
+            }) {
+              Text(stringResource(R.string.player_sleep_timer_off), color = MaterialTheme.colorScheme.error)
+            }
+          }
+          TextButton(onClick = onDismiss) {
+            Text(stringResource(R.string.action_close), color = Color.White.copy(alpha = 0.8f))
+          }
+        }
+      }
+    }
+  }
+}

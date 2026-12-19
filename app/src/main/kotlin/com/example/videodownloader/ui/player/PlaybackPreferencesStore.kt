@@ -1,0 +1,343 @@
+package com.example.videodownloader.ui.player
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import com.example.videodownloader.data.DownloadedItem
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class SavedPlayerPosition(
+  val positionMs: Long,
+  val updatedAtMs: Long,
+)
+
+data class RecentExternalMedia(
+  val uri: String,
+  val fileName: String,
+  val mimeType: String,
+  val sizeBytes: Long,
+  val lastOpenedMs: Long,
+) {
+  fun toDownloadedItem(): DownloadedItem =
+    DownloadedItem(
+      id = ExternalMediaHelper.buildExternalId(uri),
+      fileName = fileName,
+      contentUri = uri,
+      mimeType = mimeType,
+      sizeBytes = sizeBytes,
+      savedLocation = "",
+      dateAddedMs = lastOpenedMs,
+    )
+}
+
+data class SavedPlayerSettings(
+  val playbackSpeed: Float = 1.0f,
+  val repeatCycle: RepeatCycle = RepeatCycle.OFF,
+  val shuffleEnabled: Boolean = false,
+  val resizeMode: Int = RESIZE_FIT,
+  val preferSoftwareDecoder: Boolean = false,
+  val subtitleFontSize: SubtitleFontSize = SubtitleFontSize.NORMAL,
+) {
+  companion object {
+    const val RESIZE_FIT = 0
+    const val RESIZE_ZOOM = 1
+    const val RESIZE_FILL = 2
+  }
+}
+
+/** Pure Kotlin rules for saving, restoring, and pruning resume playback positions and settings. */
+object PlayerResumePolicy {
+  const val MIN_RESUME_POSITION_MS = 5_000L
+  const val MIN_DURATION_FOR_RESUME_MS = 20_000L
+  const val COMPLETED_RATIO = 0.95
+  const val COMPLETED_TAIL_MS = 5_000L
+  const val MAX_SAVED_POSITIONS = 100
+  const val MAX_RECENT_EXTERNALS = 15
+  const val MAX_PLAY_COUNT_ENTRIES = 200
+
+  fun buildKey(itemId: String, contentUri: String): String =
+    contentUri.trim().ifEmpty { itemId.trim() }
+
+  fun shouldSavePosition(positionMs: Long, durationMs: Long): Boolean {
+    if (positionMs < MIN_RESUME_POSITION_MS) return false
+    if (durationMs <= 0L) return true
+    if (durationMs < MIN_DURATION_FOR_RESUME_MS) return false
+    val withinTail = (durationMs - positionMs) <= COMPLETED_TAIL_MS
+    val reachedEndRatio = positionMs >= (durationMs * COMPLETED_RATIO).toLong()
+    return !withinTail && !reachedEndRatio
+  }
+
+  fun resolveResumePosition(savedPositionMs: Long, durationMs: Long): Long =
+    if (shouldSavePosition(savedPositionMs, durationMs)) savedPositionMs else 0L
+
+  fun sanitizeSpeed(speed: Float): Float = PlayerSpeedHelper.snapSpeed(speed)
+
+  fun sanitizeResizeMode(code: Int): Int =
+    when (code) {
+      SavedPlayerSettings.RESIZE_ZOOM -> SavedPlayerSettings.RESIZE_ZOOM
+      SavedPlayerSettings.RESIZE_FILL -> SavedPlayerSettings.RESIZE_FILL
+      else -> SavedPlayerSettings.RESIZE_FIT
+    }
+
+  fun prunePositions(
+    entries: Map<String, SavedPlayerPosition>,
+    maxEntries: Int = MAX_SAVED_POSITIONS,
+  ): Map<String, SavedPlayerPosition> {
+    if (entries.size <= maxEntries) return entries
+    return entries.entries
+      .sortedByDescending { it.value.updatedAtMs }
+      .take(maxEntries)
+      .associate { it.key to it.value }
+  }
+
+  fun upsertRecentExternal(
+    existing: List<RecentExternalMedia>,
+    entry: RecentExternalMedia,
+    maxEntries: Int = MAX_RECENT_EXTERNALS,
+  ): List<RecentExternalMedia> {
+    if (entry.uri.isBlank()) return existing
+    return (listOf(entry) + existing.filterNot { it.uri == entry.uri })
+      .sortedByDescending { it.lastOpenedMs }
+      .take(maxEntries)
+  }
+
+  fun incrementPlayCount(
+    existing: Map<String, Int>,
+    key: String,
+    maxEntries: Int = MAX_PLAY_COUNT_ENTRIES,
+  ): Map<String, Int> {
+    if (key.isBlank()) return existing
+    val next = LinkedHashMap<String, Int>(existing.size + 1)
+    existing.forEach { (k, v) -> if (k != key && v > 0) next[k] = v }
+    val updated = (existing[key] ?: 0).coerceAtLeast(0) + 1
+    next[key] = updated
+    if (next.size <= maxEntries) return next
+    val toDrop = next.size - maxEntries
+    val trimmed = LinkedHashMap<String, Int>(maxEntries)
+    next.entries.drop(toDrop).forEach { trimmed[it.key] = it.value }
+    return trimmed
+  }
+}
+
+/** SharedPreferences-backed storage for player preferences and per-item resume positions. */
+class PlaybackPreferencesStore(context: Context) {
+  private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+  fun loadSettings(): SavedPlayerSettings {
+    val repeatCycle =
+      if (prefs.contains(KEY_REPEAT_MODE)) {
+        RepeatCycle.fromCode(prefs.getInt(KEY_REPEAT_MODE, RepeatCycle.OFF.code))
+      } else if (prefs.getBoolean(KEY_LOOPING, false)) {
+        RepeatCycle.ONE
+      } else {
+        RepeatCycle.OFF
+      }
+    return SavedPlayerSettings(
+      playbackSpeed = PlayerResumePolicy.sanitizeSpeed(prefs.getFloat(KEY_SPEED, 1.0f)),
+      repeatCycle = repeatCycle,
+      shuffleEnabled = prefs.getBoolean(KEY_SHUFFLE, false),
+      resizeMode = PlayerResumePolicy.sanitizeResizeMode(prefs.getInt(KEY_RESIZE_CODE, SavedPlayerSettings.RESIZE_FIT)),
+      preferSoftwareDecoder = prefs.getBoolean(KEY_SOFTWARE_DECODER, false),
+      subtitleFontSize = SubtitleFontSize.fromCode(prefs.getInt(KEY_SUBTITLE_SIZE, SubtitleFontSize.NORMAL.code)),
+    )
+  }
+
+  fun savePreferSoftwareDecoder(prefer: Boolean) {
+    prefs.edit().putBoolean(KEY_SOFTWARE_DECODER, prefer).apply()
+  }
+
+  fun saveSubtitleFontSize(size: SubtitleFontSize) {
+    prefs.edit().putInt(KEY_SUBTITLE_SIZE, size.code).apply()
+  }
+
+  fun loadPlayCounts(): Map<String, Int> {
+    val raw = prefs.getString(KEY_PLAY_COUNTS_JSON, null) ?: return emptyMap()
+    return runCatching {
+      val root = JSONObject(raw)
+      val out = linkedMapOf<String, Int>()
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val count = root.optInt(k, 0)
+        if (count > 0) out[k] = count
+      }
+      out
+    }.getOrDefault(emptyMap())
+  }
+
+  fun incrementPlayCount(key: String): Int {
+    if (key.isBlank()) return 0
+    val updated = PlayerResumePolicy.incrementPlayCount(loadPlayCounts(), key)
+    val root = JSONObject()
+    updated.forEach { (k, v) -> root.put(k, v) }
+    prefs.edit().putString(KEY_PLAY_COUNTS_JSON, root.toString()).apply()
+    return updated[key] ?: 1
+  }
+
+  fun loadRecentExternals(): List<DownloadedItem> =
+    loadRecentExternalRecords().map { it.toDownloadedItem() }
+
+  fun recordRecentExternal(item: DownloadedItem, nowMs: Long = System.currentTimeMillis()) {
+    if (item.contentUri.isBlank()) return
+    val entry =
+      RecentExternalMedia(
+        uri = item.contentUri,
+        fileName = item.fileName,
+        mimeType = item.mimeType,
+        sizeBytes = item.sizeBytes,
+        lastOpenedMs = nowMs,
+      )
+    val updated = PlayerResumePolicy.upsertRecentExternal(loadRecentExternalRecords(), entry)
+    persistRecentExternalRecords(updated)
+  }
+
+  fun clearRecentExternals() {
+    prefs.edit().remove(KEY_RECENT_EXTERNALS_JSON).apply()
+  }
+
+  private fun loadRecentExternalRecords(): List<RecentExternalMedia> {
+    val raw = prefs.getString(KEY_RECENT_EXTERNALS_JSON, null) ?: return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildList {
+        for (i in 0 until arr.length()) {
+          val obj = arr.optJSONObject(i) ?: continue
+          val uri = obj.optString("uri", "").trim()
+          if (uri.isEmpty()) continue
+          add(
+            RecentExternalMedia(
+              uri = uri,
+              fileName = obj.optString("name", "Media file"),
+              mimeType = obj.optString("mime", "video/*"),
+              sizeBytes = obj.optLong("size", 0L).coerceAtLeast(0L),
+              lastOpenedMs = obj.optLong("ts", 0L),
+            ),
+          )
+        }
+      }
+    }.getOrDefault(emptyList())
+  }
+
+  private fun persistRecentExternalRecords(list: List<RecentExternalMedia>) {
+    val arr = JSONArray()
+    list.forEach { entry ->
+      arr.put(
+        JSONObject()
+          .put("uri", entry.uri)
+          .put("name", entry.fileName)
+          .put("mime", entry.mimeType)
+          .put("size", entry.sizeBytes)
+          .put("ts", entry.lastOpenedMs),
+      )
+    }
+    prefs.edit().putString(KEY_RECENT_EXTERNALS_JSON, arr.toString()).apply()
+  }
+
+  fun savePlaybackSpeed(speed: Float) {
+    prefs.edit().putFloat(KEY_SPEED, PlayerResumePolicy.sanitizeSpeed(speed)).apply()
+  }
+
+  fun saveRepeatCycle(cycle: RepeatCycle) {
+    prefs.edit()
+      .putInt(KEY_REPEAT_MODE, cycle.code)
+      .putBoolean(KEY_LOOPING, cycle == RepeatCycle.ONE)
+      .apply()
+  }
+
+  fun saveShuffleEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_SHUFFLE, enabled).apply()
+  }
+
+  fun saveResizeModeCode(code: Int) {
+    prefs.edit().putInt(KEY_RESIZE_CODE, PlayerResumePolicy.sanitizeResizeMode(code)).apply()
+  }
+
+  fun loadPosition(key: String): Long {
+    if (key.isBlank()) return 0L
+    val saved = loadAllPositions()[key]?.positionMs ?: return 0L
+    return if (saved >= PlayerResumePolicy.MIN_RESUME_POSITION_MS) saved else 0L
+  }
+
+  fun savePosition(key: String, positionMs: Long, durationMs: Long, nowMs: Long = System.currentTimeMillis()) {
+    if (key.isBlank()) return
+    val current = loadAllPositions().toMutableMap()
+    if (PlayerResumePolicy.shouldSavePosition(positionMs, durationMs)) {
+      current[key] = SavedPlayerPosition(positionMs = positionMs, updatedAtMs = nowMs)
+      persistAllPositions(PlayerResumePolicy.prunePositions(current))
+    } else if (current.remove(key) != null) {
+      persistAllPositions(current)
+    }
+  }
+
+  fun clearPosition(key: String) {
+    if (key.isBlank()) return
+    val current = loadAllPositions().toMutableMap()
+    if (current.remove(key) != null) {
+      persistAllPositions(current)
+    }
+  }
+
+  private fun loadAllPositions(): Map<String, SavedPlayerPosition> {
+    val raw = prefs.getString(KEY_POSITIONS_JSON, null) ?: return emptyMap()
+    return runCatching {
+      val root = JSONObject(raw)
+      val result = linkedMapOf<String, SavedPlayerPosition>()
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val obj = root.optJSONObject(k) ?: continue
+        val pos = obj.optLong("pos", 0L)
+        val ts = obj.optLong("ts", 0L)
+        if (pos >= PlayerResumePolicy.MIN_RESUME_POSITION_MS) {
+          result[k] = SavedPlayerPosition(positionMs = pos, updatedAtMs = ts)
+        }
+      }
+      result
+    }.getOrDefault(emptyMap())
+  }
+
+  private fun persistAllPositions(map: Map<String, SavedPlayerPosition>) {
+    val root = JSONObject()
+    map.forEach { (k, v) ->
+      root.put(
+        k,
+        JSONObject()
+          .put("pos", v.positionMs)
+          .put("ts", v.updatedAtMs),
+      )
+    }
+    prefs.edit().putString(KEY_POSITIONS_JSON, root.toString()).apply()
+  }
+
+  companion object {
+    private const val PREFS_NAME = "in_app_player_prefs"
+    private const val KEY_SPEED = "playback_speed"
+    private const val KEY_LOOPING = "is_looping"
+    private const val KEY_REPEAT_MODE = "repeat_mode_code"
+    private const val KEY_SHUFFLE = "shuffle_enabled"
+    private const val KEY_RESIZE_CODE = "resize_mode_code"
+    private const val KEY_SOFTWARE_DECODER = "prefer_software_decoder"
+    private const val KEY_SUBTITLE_SIZE = "subtitle_font_size_code"
+    private const val KEY_PLAY_COUNTS_JSON = "play_counts_json"
+    private const val KEY_RECENT_EXTERNALS_JSON = "recent_externals_json"
+    private const val KEY_POSITIONS_JSON = "resume_positions_json"
+
+    @OptIn(UnstableApi::class)
+    fun resizeCodeToFrameMode(code: Int): Int =
+      when (code) {
+        SavedPlayerSettings.RESIZE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        SavedPlayerSettings.RESIZE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+      }
+
+    @OptIn(UnstableApi::class)
+    fun frameModeToResizeCode(frameMode: Int): Int =
+      when (frameMode) {
+        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> SavedPlayerSettings.RESIZE_ZOOM
+        AspectRatioFrameLayout.RESIZE_MODE_FILL -> SavedPlayerSettings.RESIZE_FILL
+        else -> SavedPlayerSettings.RESIZE_FIT
+      }
+  }
+}

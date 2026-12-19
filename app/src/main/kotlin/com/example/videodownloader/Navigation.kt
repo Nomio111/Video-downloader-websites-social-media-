@@ -72,6 +72,7 @@ import com.example.videodownloader.ui.main.MainScreenViewModel
 import com.example.videodownloader.ui.main.MainUiState
 import com.example.videodownloader.ui.main.openMediaItem
 import com.example.videodownloader.ui.music.MusicScreen
+import com.example.videodownloader.ui.player.IncomingExternalMedia
 import com.example.videodownloader.ui.music.MusicViewModel
 import kotlinx.coroutines.launch
 
@@ -95,6 +96,8 @@ private sealed interface PendingDownloadAction {
 fun MainNavigation(
   sharedText: String?,
   onSharedTextConsumed: () -> Unit,
+  externalMedia: IncomingExternalMedia? = null,
+  onExternalMediaConsumed: () -> Unit = {},
 ) {
   val backStack = rememberNavBackStack(Main)
 
@@ -107,6 +110,8 @@ fun MainNavigation(
           VideoDownloaderShell(
             sharedText = sharedText,
             onSharedTextConsumed = onSharedTextConsumed,
+            externalMedia = externalMedia,
+            onExternalMediaConsumed = onExternalMediaConsumed,
           )
         }
       },
@@ -117,6 +122,8 @@ fun MainNavigation(
 private fun VideoDownloaderShell(
   sharedText: String?,
   onSharedTextConsumed: () -> Unit,
+  externalMedia: IncomingExternalMedia? = null,
+  onExternalMediaConsumed: () -> Unit = {},
 ) {
   val context by rememberUpdatedState(LocalContext.current)
   val app = context.applicationContext as VideoDownloaderApp
@@ -181,6 +188,12 @@ private fun VideoDownloaderShell(
 
   LaunchedEffect(sharedText) {
     if (!sharedText.isNullOrBlank()) {
+      selectedTab = AppTab.DOWNLOADER
+    }
+  }
+
+  LaunchedEffect(externalMedia) {
+    if (externalMedia != null) {
       selectedTab = AppTab.DOWNLOADER
     }
   }
@@ -410,6 +423,8 @@ private fun VideoDownloaderShell(
             MainScreen(
               sharedText = sharedText,
               onSharedTextConsumed = onSharedTextConsumed,
+              externalMedia = externalMedia,
+              onExternalMediaConsumed = onExternalMediaConsumed,
               providedViewModel = mainViewModel,
               snackbarHostState = snackbarHostState,
               useExternalPermissionHandler = true,

@@ -32,6 +32,12 @@ data class DetectedEmbedFrame(
   val dimensionsLabel: String? = null,
 )
 
+data class BrowserTabEntry(
+  val id: String,
+  val url: String? = null,
+  val title: String? = null,
+)
+
 sealed interface DownloadTriggerOutcome {
   data class Captured(val media: DetectedMedia) : DownloadTriggerOutcome
 
@@ -54,6 +60,7 @@ data class BrowserUiState(
   val canGoBack: Boolean = false,
   val canGoForward: Boolean = false,
   val isDesktopMode: Boolean = false,
+  val isDarkModeEnabled: Boolean = false,
   val isAdBlockEnabled: Boolean = true,
   val blockedAdsCount: Int = 0,
   val captureFilter: BrowserCaptureFilter = BrowserCaptureFilter.ALL,
@@ -65,6 +72,8 @@ data class BrowserUiState(
   val detectedEmbeds: List<DetectedEmbedFrame> = emptyList(),
   val quickSites: List<QuickSiteShortcut> = emptyList(),
   val historyItems: List<BrowserHistoryItem> = emptyList(),
+  val openTabs: List<BrowserTabEntry> = listOf(BrowserTabEntry(id = "tab-1")),
+  val activeTabId: String = "tab-1",
   val pendingNavigationUrl: String? = null,
   val pendingNavigationReferer: String? = null,
   val blockedPopupUrl: String? = null,
@@ -99,16 +108,24 @@ class BrowserViewModel(
   private val customSites =
     (settingsStore?.getCustomSites().orEmpty()).map { it.copy(isCustom = true) }.toMutableList()
 
+  private val hiddenQuickSiteUrls =
+    settingsStore?.getHiddenQuickSiteUrls().orEmpty().mapTo(mutableSetOf()) { it.lowercase() }
+
   private val _uiState =
     MutableStateFlow(
       BrowserUiState(
+        isDesktopMode = settingsStore?.getBrowserUserAgentProfile()?.isDesktopProfile == true,
+        isDarkModeEnabled = settingsStore?.isBrowserDarkModeEnabled() ?: false,
         isAdBlockEnabled = settingsStore?.isBrowserAdBlockEnabled() ?: true,
         captureFilter = initialCaptureFilter(settingsStore),
-        quickSites = customSites + builtInQuickSites,
+        quickSites = buildQuickSitesList(),
         historyItems = settingsStore?.getBrowserHistory().orEmpty(),
       ),
     )
   val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
+
+  private fun buildQuickSitesList(): List<QuickSiteShortcut> =
+    customSites.toList() + builtInQuickSites.filterNot { it.url.lowercase() in hiddenQuickSiteUrls }
 
   private val probeLock = Any()
   private val probeSemaphore = Semaphore(4)
@@ -144,23 +161,40 @@ class BrowserViewModel(
 
     customSites.removeAll { it.url.equals(normalizedUrl, ignoreCase = true) }
     if (builtInQuickSites.any { it.url.equals(normalizedUrl, ignoreCase = true) }) {
-      // Built-in site already exists; keep list clean without duplicate.
+      // Unhide built-in site if previously removed, without creating a duplicate.
+      if (hiddenQuickSiteUrls.remove(normalizedUrl.lowercase())) {
+        settingsStore?.setHiddenQuickSiteUrls(hiddenQuickSiteUrls.toSet())
+      }
       settingsStore?.setCustomSites(customSites.toList())
-      _uiState.update { it.copy(quickSites = customSites.toList() + builtInQuickSites) }
+      _uiState.update { it.copy(quickSites = buildQuickSitesList()) }
       return true
     }
 
     customSites.add(0, newEntry)
     settingsStore?.setCustomSites(customSites.toList())
-    _uiState.update { it.copy(quickSites = customSites.toList() + builtInQuickSites) }
+    _uiState.update { it.copy(quickSites = buildQuickSitesList()) }
     return true
   }
 
   fun removeCustomSite(url: String) {
-    val removed = customSites.removeAll { it.url == url }
-    if (!removed) return
-    settingsStore?.setCustomSites(customSites.toList())
-    _uiState.update { it.copy(quickSites = customSites.toList() + builtInQuickSites) }
+    val removedCustom = customSites.removeAll { it.url.equals(url, ignoreCase = true) }
+    val matchesBuiltIn = builtInQuickSites.any { it.url.equals(url, ignoreCase = true) }
+    val hidBuiltIn = matchesBuiltIn && hiddenQuickSiteUrls.add(url.lowercase())
+    if (!removedCustom && !hidBuiltIn) return
+    if (removedCustom) {
+      settingsStore?.setCustomSites(customSites.toList())
+    }
+    if (hidBuiltIn) {
+      settingsStore?.setHiddenQuickSiteUrls(hiddenQuickSiteUrls.toSet())
+    }
+    _uiState.update { it.copy(quickSites = buildQuickSitesList()) }
+  }
+
+  fun restoreDefaultQuickSites() {
+    if (hiddenQuickSiteUrls.isEmpty()) return
+    hiddenQuickSiteUrls.clear()
+    settingsStore?.setHiddenQuickSiteUrls(emptySet())
+    _uiState.update { it.copy(quickSites = buildQuickSitesList()) }
   }
 
   fun onAddressInputChanged(input: String) {
@@ -168,8 +202,184 @@ class BrowserViewModel(
   }
 
   fun submitAddressOrSearch() {
-    val resolved = UrlParser.resolveBrowserInput(_uiState.value.addressBarInput) ?: return
+    val engine = settingsStore?.getBrowserSearchEngine() ?: com.example.videodownloader.data.BrowserSearchEngine.DUCKDUCKGO
+    val resolved = UrlParser.resolveBrowserInput(_uiState.value.addressBarInput, engine) ?: return
     openUrl(resolved)
+  }
+
+  private var nextTabCounter = 2
+
+  private fun syncActiveTab(
+    current: BrowserUiState,
+    url: String?,
+    title: String? = current.pageTitle,
+  ): List<BrowserTabEntry> {
+    val existing = current.openTabs
+    if (existing.isEmpty()) {
+      return listOf(BrowserTabEntry(id = current.activeTabId, url = url, title = title))
+    }
+    var updated = false
+    val mapped =
+      existing.map { tab ->
+        if (tab.id == current.activeTabId) {
+          updated = true
+          tab.copy(url = url, title = title)
+        } else {
+          tab
+        }
+      }
+    return if (updated) {
+      mapped
+    } else {
+      mapped + BrowserTabEntry(id = current.activeTabId, url = url, title = title)
+    }
+  }
+
+  fun newTab() {
+    val newId = "tab-${nextTabCounter++}"
+    resetProbeSession()
+    _uiState.update { current ->
+      val savedTabs = syncActiveTab(current, url = current.currentUrl, title = current.pageTitle)
+      current.copy(
+        addressBarInput = "",
+        currentUrl = null,
+        pageTitle = null,
+        isLoading = false,
+        loadProgress = 0,
+        blockedAdsCount = 0,
+        isProbingMedia = false,
+        allCapturedMedia = emptyList(),
+        allDetectedEmbeds = emptyList(),
+        detectedMedia = emptyList(),
+        suspectedAds = emptyList(),
+        detectedEmbeds = emptyList(),
+        openTabs = savedTabs + BrowserTabEntry(id = newId),
+        activeTabId = newId,
+        pendingNavigationUrl = null,
+        pendingNavigationReferer = null,
+        blockedPopupUrl = null,
+      )
+    }
+  }
+
+  fun openUrlInNewTab(url: String) {
+    val normalized = UrlParser.normalizeUserUrl(url) ?: return
+    val newId = "tab-${nextTabCounter++}"
+    resetProbeSession()
+    _uiState.update { current ->
+      val savedTabs = syncActiveTab(current, url = current.currentUrl, title = current.pageTitle)
+      current.copy(
+        addressBarInput = normalized,
+        currentUrl = normalized,
+        pageTitle = null,
+        isLoading = true,
+        loadProgress = 5,
+        blockedAdsCount = 0,
+        isProbingMedia = false,
+        allCapturedMedia = emptyList(),
+        allDetectedEmbeds = emptyList(),
+        detectedMedia = emptyList(),
+        suspectedAds = emptyList(),
+        detectedEmbeds = emptyList(),
+        openTabs = savedTabs + BrowserTabEntry(id = newId, url = normalized, title = null),
+        activeTabId = newId,
+        pendingNavigationUrl = normalized,
+        pendingNavigationReferer = null,
+        blockedPopupUrl = null,
+      )
+    }
+  }
+
+  fun switchToTab(tabId: String) {
+    val current = _uiState.value
+    if (tabId == current.activeTabId) return
+    val target = current.openTabs.firstOrNull { it.id == tabId } ?: return
+    resetProbeSession()
+    _uiState.update { state ->
+      val savedTabs = syncActiveTab(state, url = state.currentUrl, title = state.pageTitle)
+      val targetUrl = target.url
+      state.copy(
+        addressBarInput = targetUrl.orEmpty(),
+        currentUrl = targetUrl,
+        pageTitle = target.title,
+        isLoading = targetUrl != null,
+        loadProgress = if (targetUrl != null) 5 else 0,
+        blockedAdsCount = 0,
+        isProbingMedia = false,
+        allCapturedMedia = emptyList(),
+        allDetectedEmbeds = emptyList(),
+        detectedMedia = emptyList(),
+        suspectedAds = emptyList(),
+        detectedEmbeds = emptyList(),
+        openTabs = savedTabs,
+        activeTabId = target.id,
+        pendingNavigationUrl = targetUrl,
+        pendingNavigationReferer = null,
+        blockedPopupUrl = null,
+      )
+    }
+  }
+
+  fun closeTab(tabId: String) {
+    val current = _uiState.value
+    val idx = current.openTabs.indexOfFirst { it.id == tabId }
+    if (idx < 0) return
+
+    if (current.openTabs.size <= 1) {
+      resetProbeSession()
+      _uiState.update { state ->
+        state.copy(
+          addressBarInput = "",
+          currentUrl = null,
+          pageTitle = null,
+          isLoading = false,
+          loadProgress = 0,
+          blockedAdsCount = 0,
+          isProbingMedia = false,
+          allCapturedMedia = emptyList(),
+          allDetectedEmbeds = emptyList(),
+          detectedMedia = emptyList(),
+          suspectedAds = emptyList(),
+          detectedEmbeds = emptyList(),
+          openTabs = listOf(BrowserTabEntry(id = state.activeTabId)),
+          pendingNavigationUrl = null,
+          pendingNavigationReferer = null,
+          blockedPopupUrl = null,
+        )
+      }
+      return
+    }
+
+    val remaining = current.openTabs.filterNot { it.id == tabId }
+    if (tabId != current.activeTabId) {
+      _uiState.update { it.copy(openTabs = remaining) }
+      return
+    }
+
+    val fallback = remaining[idx.coerceAtMost(remaining.lastIndex)]
+    resetProbeSession()
+    _uiState.update { state ->
+      val targetUrl = fallback.url
+      state.copy(
+        addressBarInput = targetUrl.orEmpty(),
+        currentUrl = targetUrl,
+        pageTitle = fallback.title,
+        isLoading = targetUrl != null,
+        loadProgress = if (targetUrl != null) 5 else 0,
+        blockedAdsCount = 0,
+        isProbingMedia = false,
+        allCapturedMedia = emptyList(),
+        allDetectedEmbeds = emptyList(),
+        detectedMedia = emptyList(),
+        suspectedAds = emptyList(),
+        detectedEmbeds = emptyList(),
+        openTabs = remaining,
+        activeTabId = fallback.id,
+        pendingNavigationUrl = targetUrl,
+        pendingNavigationReferer = null,
+        blockedPopupUrl = null,
+      )
+    }
   }
 
   fun openUrl(url: String, refererUrl: String? = null) {
@@ -189,6 +399,7 @@ class BrowserViewModel(
         detectedMedia = emptyList(),
         suspectedAds = emptyList(),
         detectedEmbeds = emptyList(),
+        openTabs = syncActiveTab(it, url = normalized, title = null),
         pendingNavigationUrl = normalized,
         pendingNavigationReferer = refererUrl,
         blockedPopupUrl = null,
@@ -216,6 +427,7 @@ class BrowserViewModel(
         detectedMedia = emptyList(),
         suspectedAds = emptyList(),
         detectedEmbeds = emptyList(),
+        openTabs = syncActiveTab(it, url = null, title = null),
         pendingNavigationUrl = null,
         blockedPopupUrl = null,
       )
@@ -234,6 +446,7 @@ class BrowserViewModel(
         currentUrl = url,
         isLoading = true,
         loadProgress = 10,
+        openTabs = syncActiveTab(current, url = url, title = if (urlChanged) null else current.pageTitle),
         blockedAdsCount = if (urlChanged) 0 else current.blockedAdsCount,
         isProbingMedia = if (urlChanged) false else current.isProbingMedia,
         allCapturedMedia = if (urlChanged) emptyList() else current.allCapturedMedia,
@@ -260,6 +473,7 @@ class BrowserViewModel(
         loadProgress = 100,
         canGoBack = canGoBack,
         canGoForward = canGoForward,
+        openTabs = syncActiveTab(current, url = cleanUrl ?: current.currentUrl),
       )
     }
     recordHistoryVisit(cleanUrl ?: _uiState.value.currentUrl, _uiState.value.pageTitle)
@@ -313,7 +527,11 @@ class BrowserViewModel(
         } else {
           current.historyItems
         }
-      current.copy(pageTitle = cleanTitle, historyItems = updatedHistory)
+      current.copy(
+        pageTitle = cleanTitle,
+        historyItems = updatedHistory,
+        openTabs = syncActiveTab(current, url = current.currentUrl, title = cleanTitle),
+      )
     }
   }
 
@@ -540,6 +758,16 @@ class BrowserViewModel(
 
   fun toggleDesktopMode() {
     _uiState.update { it.copy(isDesktopMode = !it.isDesktopMode) }
+  }
+
+  fun setDesktopMode(enabled: Boolean) {
+    _uiState.update { if (it.isDesktopMode == enabled) it else it.copy(isDesktopMode = enabled) }
+  }
+
+  fun toggleDarkMode() {
+    val next = !_uiState.value.isDarkModeEnabled
+    settingsStore?.setBrowserDarkModeEnabled(next)
+    _uiState.update { it.copy(isDarkModeEnabled = next) }
   }
 
   fun toggleAdBlock() {

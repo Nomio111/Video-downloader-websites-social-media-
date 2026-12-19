@@ -533,11 +533,92 @@ class BrowserViewModelTest {
     assertEquals(listOf("https://cdn.example.com/cat.gif"), vm.uiState.value.detectedMedia.map { it.url })
     assertEquals(BrowserCaptureFilter.ALL, store.getBrowserCaptureFilter())
   }
+
+  @Test
+  fun removeCustomAndBuiltInSitesPersistsAndCanBeRestored() = runTest {
+    val store = FakeBrowserSettingsStore()
+    val vm = BrowserViewModel(settingsStore = store)
+
+    assertTrue(vm.addCustomSite("My Media", "https://custom.example.org"))
+    assertTrue(vm.uiState.value.quickSites.any { it.url == "https://custom.example.org" })
+    assertTrue(vm.uiState.value.quickSites.any { it.url == "https://vimeo.com" })
+
+    vm.removeCustomSite("https://custom.example.org")
+    vm.removeCustomSite("https://vimeo.com")
+
+    assertFalse(vm.uiState.value.quickSites.any { it.url == "https://custom.example.org" })
+    assertFalse(vm.uiState.value.quickSites.any { it.url == "https://vimeo.com" })
+
+    // Re-creating ViewModel preserves removed state.
+    val reloaded = BrowserViewModel(settingsStore = store)
+    assertFalse(reloaded.uiState.value.quickSites.any { it.url == "https://custom.example.org" })
+    assertFalse(reloaded.uiState.value.quickSites.any { it.url == "https://vimeo.com" })
+
+    // Re-adding a hidden built-in site unhides it without duplicating; restore restores all.
+    assertTrue(reloaded.addCustomSite("Vimeo", "https://vimeo.com"))
+    assertEquals(1, reloaded.uiState.value.quickSites.count { it.url == "https://vimeo.com" })
+
+    reloaded.removeCustomSite("https://vimeo.com")
+    reloaded.restoreDefaultQuickSites()
+    assertTrue(reloaded.uiState.value.quickSites.any { it.url == "https://vimeo.com" })
+  }
+
+  @Test
+  fun toggleDarkModePersistsAcrossViewModelReload() = runTest {
+    val store = FakeBrowserSettingsStore()
+    val vm = BrowserViewModel(settingsStore = store)
+    assertFalse(vm.uiState.value.isDarkModeEnabled)
+
+    vm.toggleDarkMode()
+    assertTrue(vm.uiState.value.isDarkModeEnabled)
+    assertTrue(store.isBrowserDarkModeEnabled())
+
+    val reloaded = BrowserViewModel(settingsStore = store)
+    assertTrue(reloaded.uiState.value.isDarkModeEnabled)
+
+    reloaded.toggleDarkMode()
+    assertFalse(reloaded.uiState.value.isDarkModeEnabled)
+    assertFalse(store.isBrowserDarkModeEnabled())
+  }
+
+  @Test
+  fun temporaryTabsCreateSwitchAndCloseWhilePreservingUrlAndTitle() = runTest {
+    val vm = BrowserViewModel()
+    assertEquals(1, vm.uiState.value.openTabs.size)
+
+    vm.openUrl("https://rutube.ru/video/movie-1")
+    vm.onPageTitleChanged("Cool Movie")
+    val firstTabId = vm.uiState.value.activeTabId
+
+    vm.newTab()
+    assertEquals(2, vm.uiState.value.openTabs.size)
+    assertTrue(vm.uiState.value.isOnStartPage)
+    val secondTabId = vm.uiState.value.activeTabId
+
+    vm.openUrl("https://vimeo.com/999")
+    vm.onPageTitleChanged("Second Clip")
+
+    vm.switchToTab(firstTabId)
+    assertEquals("https://rutube.ru/video/movie-1", vm.uiState.value.currentUrl)
+    assertEquals("Cool Movie", vm.uiState.value.pageTitle)
+
+    vm.closeTab(firstTabId)
+    assertEquals(1, vm.uiState.value.openTabs.size)
+    assertEquals(secondTabId, vm.uiState.value.activeTabId)
+    assertEquals("https://vimeo.com/999", vm.uiState.value.currentUrl)
+
+    // Closing the last remaining tab resets it to the start page instead of emptying tabs.
+    vm.closeTab(secondTabId)
+    assertEquals(1, vm.uiState.value.openTabs.size)
+    assertTrue(vm.uiState.value.isOnStartPage)
+  }
 }
 
 private class FakeBrowserSettingsStore : SettingsStore {
   private var customSites: List<QuickSiteShortcut> = emptyList()
+  private var hiddenQuickSiteUrls: Set<String> = emptySet()
   private var browserHistory: List<BrowserHistoryItem> = emptyList()
+  private var darkModeEnabled: Boolean = false
   private var adBlockEnabled: Boolean = true
   private var captureFilter: BrowserCaptureFilter = BrowserCaptureFilter.ALL
 
@@ -555,8 +636,12 @@ private class FakeBrowserSettingsStore : SettingsStore {
   override fun setLastAutoUpdateCheckMs(timestampMs: Long) = Unit
   override fun getCustomSites(): List<QuickSiteShortcut> = customSites
   override fun setCustomSites(sites: List<QuickSiteShortcut>) { customSites = sites }
+  override fun getHiddenQuickSiteUrls(): Set<String> = hiddenQuickSiteUrls
+  override fun setHiddenQuickSiteUrls(urls: Set<String>) { hiddenQuickSiteUrls = urls }
   override fun getBrowserHistory(): List<BrowserHistoryItem> = browserHistory
   override fun setBrowserHistory(history: List<BrowserHistoryItem>) { browserHistory = history }
+  override fun isBrowserDarkModeEnabled(): Boolean = darkModeEnabled
+  override fun setBrowserDarkModeEnabled(enabled: Boolean) { darkModeEnabled = enabled }
   override fun isBrowserAdBlockEnabled(): Boolean = adBlockEnabled
   override fun setBrowserAdBlockEnabled(enabled: Boolean) { adBlockEnabled = enabled }
   override fun getBrowserCaptureFilter(): BrowserCaptureFilter = captureFilter

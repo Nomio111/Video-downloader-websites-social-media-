@@ -40,6 +40,9 @@ class DownloadQueuePersistenceTest {
             allowDirectFallback = true,
             timeRange = DownloadTimeRange(startSeconds = 80L, endSeconds = 225L),
             removeSponsors = true,
+            audioLanguage = MediaLanguagePreference.ORIGINAL,
+            subtitleLanguage = MediaLanguagePreference.RU,
+            customSubfolder = "Courses",
           ),
       )
     val task2 =
@@ -83,6 +86,8 @@ class DownloadQueuePersistenceTest {
             etaSeconds = -1L,
             statusMessage = "Waiting for Wi-Fi",
             waitingForWifi = true,
+            waitingForSchedule = true,
+            waitingForCharging = true,
           ),
         queuedTasks = listOf(task2),
       )

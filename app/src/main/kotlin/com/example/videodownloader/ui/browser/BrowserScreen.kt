@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -18,6 +20,8 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +48,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
@@ -50,6 +56,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
@@ -62,6 +69,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -93,6 +101,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -100,14 +109,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.roundToInt
+import kotlinx.coroutines.withTimeoutOrNull
 import com.example.videodownloader.data.BrowserHistoryItem
 import com.example.videodownloader.data.DownloadTimeRange
 import com.example.videodownloader.data.TimeRangeParseResult
@@ -120,15 +142,20 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import com.example.videodownloader.R
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.BrowserCaptureFilter
+import com.example.videodownloader.data.BrowserUserAgentProfile
+import com.example.videodownloader.data.resolveBrowserUserAgent
 import com.example.videodownloader.data.DetectedMedia
 import com.example.videodownloader.data.DetectedMediaType
 import com.example.videodownloader.data.DownloadHttpHeaders
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
+import com.example.videodownloader.data.MediaLanguagePreference
 import com.example.videodownloader.data.NetscapeCookieFormatter
 import com.example.videodownloader.data.QualityAdvisor
 import com.example.videodownloader.data.QuickSiteShortcut
@@ -138,12 +165,10 @@ import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
+import com.example.videodownloader.ui.common.ScrollableChipRow
 import com.example.videodownloader.ui.common.localizedDescription
 import com.example.videodownloader.ui.common.localizedLabel
 import kotlinx.coroutines.delay
-
-private const val DESKTOP_USER_AGENT =
-  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 /** Mutable callback holder updated on every composition so a reused WebView never calls disposed closures. */
 internal class BrowserWebViewCallbacks {
@@ -168,6 +193,10 @@ class BrowserWebViewHolder {
     internal set
   var mobileUserAgent: String = ""
     internal set
+  var userAgentProfile: BrowserUserAgentProfile = BrowserUserAgentProfile.MOBILE
+    internal set
+  var customUserAgent: String? = null
+    internal set
   var currentCustomView: View? = null
     internal set
   var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -176,7 +205,12 @@ class BrowserWebViewHolder {
   internal val callbacks = BrowserWebViewCallbacks()
 
   fun effectiveUserAgent(isDesktopMode: Boolean): String =
-    if (isDesktopMode) DESKTOP_USER_AGENT else mobileUserAgent
+    resolveBrowserUserAgent(
+      profile = userAgentProfile,
+      isDesktopMode = isDesktopMode,
+      mobileUserAgent = mobileUserAgent,
+      customUserAgent = customUserAgent,
+    )
 
   fun pause() {
     runCatching { webView?.onPause() }
@@ -223,9 +257,13 @@ fun BrowserScreen(
   selectedAudioFormat: AudioFormat,
   selectedAudioBitrate: AudioBitrate = AudioBitrate.AUTO,
   includeSubtitles: Boolean,
+  selectedAudioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
+  selectedSubtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
   removeSponsors: Boolean = false,
   embedAudioMetadata: Boolean = true,
   embedLyrics: Boolean = true,
+  userAgentProfile: BrowserUserAgentProfile = BrowserUserAgentProfile.MOBILE,
+  customUserAgent: String? = null,
   onQualitySelected: (VideoQuality) -> Unit,
   onAudioFormatSelected: (AudioFormat) -> Unit,
   onEnqueueDownload: (DownloadRequestOptions) -> Unit,
@@ -243,10 +281,39 @@ fun BrowserScreen(
   var showDetectedSheet by remember { mutableStateOf(false) }
   var showAddSiteDialog by remember { mutableStateOf(false) }
   var showHistorySheet by remember { mutableStateOf(false) }
+  var showTabsSheet by remember { mutableStateOf(false) }
   var showClearDataDialog by remember { mutableStateOf(false) }
   var addSiteInitialName by remember { mutableStateOf("") }
   var addSiteInitialUrl by remember { mutableStateOf("") }
   var isInFullscreenVideo by remember { mutableStateOf(false) }
+
+  webViewHolder.userAgentProfile = userAgentProfile
+  webViewHolder.customUserAgent = customUserAgent
+
+  var lastSyncedUaProfile by remember { mutableStateOf(userAgentProfile) }
+  var lastSyncedCustomUa by remember { mutableStateOf(customUserAgent) }
+  LaunchedEffect(userAgentProfile, customUserAgent) {
+    val profileChanged = lastSyncedUaProfile != userAgentProfile
+    val customChanged = lastSyncedCustomUa != customUserAgent
+    if (profileChanged || customChanged) {
+      lastSyncedUaProfile = userAgentProfile
+      lastSyncedCustomUa = customUserAgent
+      if (profileChanged) {
+        viewModel.setDesktopMode(userAgentProfile.isDesktopProfile)
+      }
+      val wv = webViewHolder.webView
+      if (wv != null) {
+        val nextDesktop = if (profileChanged) userAgentProfile.isDesktopProfile else state.isDesktopMode
+        val desiredUa = webViewHolder.effectiveUserAgent(nextDesktop)
+        if (desiredUa.isNotBlank() && wv.settings.userAgentString != desiredUa) {
+          wv.settings.userAgentString = desiredUa
+          if (!state.isOnStartPage) {
+            wv.reload()
+          }
+        }
+      }
+    }
+  }
 
   DisposableEffect(lifecycleOwner, isTabVisible) {
     if (isTabVisible) {
@@ -318,7 +385,15 @@ fun BrowserScreen(
     }
   }
 
-  Box(modifier = modifier.fillMaxSize()) {
+  val density = LocalDensity.current
+  val haptic = LocalHapticFeedback.current
+  var containerSize by remember { mutableStateOf(IntSize.Zero) }
+  var overlaySize by remember { mutableStateOf(IntSize.Zero) }
+  var overlayOffsetX by rememberSaveable { mutableFloatStateOf(0f) }
+  var overlayOffsetY by rememberSaveable { mutableFloatStateOf(0f) }
+  var isDraggingOverlay by remember { mutableStateOf(false) }
+
+  Box(modifier = modifier.fillMaxSize().onSizeChanged { containerSize = it }) {
     Column(modifier = Modifier.fillMaxSize()) {
       BrowserToolbar(
         addressInput = state.addressBarInput,
@@ -327,6 +402,7 @@ fun BrowserScreen(
         canGoBack = state.canGoBack,
         canGoForward = state.canGoForward,
         isDesktopMode = state.isDesktopMode,
+        isDarkModeEnabled = state.isDarkModeEnabled,
         isAdBlockEnabled = state.isAdBlockEnabled,
         blockedAdsCount = state.blockedAdsCount,
         hasDetectedMedia = state.detectedMedia.isNotEmpty() || state.suspectedAds.isNotEmpty(),
@@ -359,6 +435,15 @@ fun BrowserScreen(
           }
           onShowMessage(if (nextDesktop) "Desktop mode enabled" else "Mobile mode enabled")
         },
+        onToggleDarkMode = {
+          val nextDark = !state.isDarkModeEnabled
+          viewModel.toggleDarkMode()
+          onShowMessage(
+            context.getString(
+              if (nextDark) R.string.browser_dark_mode_on else R.string.browser_dark_mode_off,
+            ),
+          )
+        },
         onToggleAdBlock = {
           val willEnable = !state.isAdBlockEnabled
           viewModel.toggleAdBlock()
@@ -373,6 +458,21 @@ fun BrowserScreen(
         onOpenHistory = {
           focusManager.clearFocus()
           showHistorySheet = true
+        },
+        openTabsCount = state.openTabs.size,
+        onOpenTabs = {
+          focusManager.clearFocus()
+          showTabsSheet = true
+        },
+        onOpenInExternalBrowser = {
+          val target = state.currentUrl ?: return@BrowserToolbar
+          val launched =
+            runCatching {
+              context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+            }.isSuccess
+          if (!launched) {
+            onShowMessage(context.getString(R.string.browser_external_error))
+          }
         },
         onClearBrowserData = { showClearDataDialog = true },
         onClearDetected = viewModel::clearDetectedMedia,
@@ -417,8 +517,9 @@ fun BrowserScreen(
             },
             onRemoveCustomSite = { site ->
               viewModel.removeCustomSite(site.url)
-              onShowMessage("Removed ${site.name}")
+              onShowMessage(context.getString(R.string.browser_site_removed, site.name))
             },
+            onRestoreDefaultSites = viewModel::restoreDefaultQuickSites,
             onHistoryItemClick = { item ->
               focusManager.clearFocus()
               viewModel.openUrl(item.url)
@@ -432,6 +533,7 @@ fun BrowserScreen(
             pendingNavigationUrl = state.pendingNavigationUrl,
             pendingNavigationReferer = state.pendingNavigationReferer,
             isDesktopMode = state.isDesktopMode,
+            isDarkModeEnabled = state.isDarkModeEnabled,
             onPendingNavigationConsumed = viewModel::consumePendingNavigation,
             onPageStarted = { url ->
               viewModel.onPageStarted(url)
@@ -489,6 +591,8 @@ fun BrowserScreen(
                         audioFormat = selectedAudioFormat,
                         audioBitrate = selectedAudioBitrate,
                         includeSubtitles = includeSubtitles,
+                        audioLanguage = selectedAudioLanguage,
+                        subtitleLanguage = selectedSubtitleLanguage,
                         timeRange = null,
                         removeSponsors = removeSponsors,
                         embedAudioMetadata = embedAudioMetadata,
@@ -527,9 +631,98 @@ fun BrowserScreen(
       val adsCount = state.suspectedAds.size
       val embedsCount = state.detectedEmbeds.size
       var showCaptureMenu by remember { mutableStateOf(false) }
+      val topToolbarReservePx = with(density) { 64.dp.toPx() }
+      val minOffsetX =
+        if (containerSize.width > 0 && overlaySize.width > 0) {
+          -((containerSize.width - overlaySize.width).coerceAtLeast(0).toFloat())
+        } else {
+          Float.NEGATIVE_INFINITY
+        }
+      val minOffsetY =
+        if (containerSize.height > 0 && overlaySize.height > 0) {
+          -((containerSize.height - overlaySize.height - topToolbarReservePx).coerceAtLeast(0f))
+        } else {
+          Float.NEGATIVE_INFINITY
+        }
+      val clampedOffsetX =
+        if (minOffsetX.isFinite()) overlayOffsetX.coerceIn(minOffsetX, 0f) else overlayOffsetX
+      val clampedOffsetY =
+        if (minOffsetY.isFinite()) overlayOffsetY.coerceIn(minOffsetY, 0f) else overlayOffsetY
+
+      val currentOffsetXState by rememberUpdatedState(clampedOffsetX)
+      val currentOffsetYState by rememberUpdatedState(clampedOffsetY)
+      val currentMinXState by rememberUpdatedState(minOffsetX)
+      val currentMinYState by rememberUpdatedState(minOffsetY)
 
       Row(
-        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        modifier =
+          Modifier
+            .align(Alignment.BottomEnd)
+            .offset { IntOffset(clampedOffsetX.roundToInt(), clampedOffsetY.roundToInt()) }
+            .onSizeChanged { overlaySize = it }
+            .graphicsLayer {
+              if (isDraggingOverlay) {
+                scaleX = 1.04f
+                scaleY = 1.04f
+                alpha = 0.9f
+              }
+            }
+            .pointerInput(Unit) {
+              awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                var dragStarted = false
+                try {
+                  val abortedBeforeLongPress =
+                    withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                      while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val tracked =
+                          event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (tracked == null || !tracked.pressed) {
+                          return@withTimeoutOrNull true
+                        }
+                        if ((tracked.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                          return@withTimeoutOrNull true
+                        }
+                      }
+                      @Suppress("UNREACHABLE_CODE")
+                      false
+                    }
+
+                  if (abortedBeforeLongPress == null) {
+                    dragStarted = true
+                    isDraggingOverlay = true
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                    var nextX = currentOffsetXState
+                    var nextY = currentOffsetYState
+                    while (true) {
+                      val event = awaitPointerEvent(PointerEventPass.Initial)
+                      val tracked = event.changes.firstOrNull { it.id == down.id }
+                      if (tracked == null || !tracked.pressed) {
+                        event.changes.forEach { it.consume() }
+                        break
+                      }
+                      val delta = tracked.positionChange()
+                      if (delta != Offset.Zero) {
+                        val minX = currentMinXState
+                        val minY = currentMinYState
+                        nextX = (nextX + delta.x).let { if (minX.isFinite()) it.coerceIn(minX, 0f) else it.coerceAtMost(0f) }
+                        nextY = (nextY + delta.y).let { if (minY.isFinite()) it.coerceIn(minY, 0f) else it.coerceAtMost(0f) }
+                        overlayOffsetX = nextX
+                        overlayOffsetY = nextY
+                      }
+                      event.changes.forEach { it.consume() }
+                    }
+                  }
+                } finally {
+                  if (dragStarted) {
+                    isDraggingOverlay = false
+                  }
+                }
+              }
+            }
+            .padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -555,7 +748,7 @@ fun BrowserScreen(
             Row(
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
               Text(
                 text =
@@ -703,6 +896,8 @@ fun BrowserScreen(
             audioFormat = selectedAudioFormat,
             audioBitrate = selectedAudioBitrate,
             includeSubtitles = includeSubtitles,
+            audioLanguage = selectedAudioLanguage,
+            subtitleLanguage = selectedSubtitleLanguage,
             timeRange = timeRange,
             removeSponsors = removeSponsors,
             embedAudioMetadata = embedAudioMetadata,
@@ -764,6 +959,8 @@ fun BrowserScreen(
             audioFormat = selectedAudioFormat,
             audioBitrate = selectedAudioBitrate,
             includeSubtitles = includeSubtitles,
+            audioLanguage = selectedAudioLanguage,
+            subtitleLanguage = selectedSubtitleLanguage,
             timeRange = timeRange,
             removeSponsors = removeSponsors,
             embedAudioMetadata = embedAudioMetadata,
@@ -815,6 +1012,28 @@ fun BrowserScreen(
     )
   }
 
+  if (showTabsSheet) {
+    BrowserTabsSheet(
+      tabs = state.openTabs,
+      activeTabId = state.activeTabId,
+      onSelectTab = { tabId ->
+        showTabsSheet = false
+        webViewHolder.webView?.stopLoading()
+        viewModel.switchToTab(tabId)
+      },
+      onCloseTab = { tabId ->
+        webViewHolder.webView?.stopLoading()
+        viewModel.closeTab(tabId)
+      },
+      onNewTab = {
+        showTabsSheet = false
+        webViewHolder.webView?.stopLoading()
+        viewModel.newTab()
+      },
+      onDismiss = { showTabsSheet = false },
+    )
+  }
+
   if (showClearDataDialog) {
     ClearBrowserDataDialog(
       onConfirm = { alsoClearHistory ->
@@ -848,6 +1067,7 @@ private fun BrowserToolbar(
   canGoBack: Boolean,
   canGoForward: Boolean,
   isDesktopMode: Boolean,
+  isDarkModeEnabled: Boolean = false,
   isAdBlockEnabled: Boolean,
   blockedAdsCount: Int,
   hasDetectedMedia: Boolean,
@@ -858,8 +1078,12 @@ private fun BrowserToolbar(
   onHome: () -> Unit,
   onReloadOrStop: () -> Unit,
   onToggleDesktopMode: () -> Unit,
+  onToggleDarkMode: () -> Unit = {},
   onToggleAdBlock: () -> Unit,
   onOpenHistory: () -> Unit,
+  openTabsCount: Int = 1,
+  onOpenTabs: () -> Unit = {},
+  onOpenInExternalBrowser: () -> Unit = {},
   onClearBrowserData: () -> Unit,
   onClearDetected: () -> Unit,
   onAddCurrentToQuickSites: () -> Unit,
@@ -972,6 +1196,24 @@ private fun BrowserToolbar(
             )
           }
           DropdownMenuItem(
+            text = { Text(stringResource(R.string.browser_menu_tabs, openTabsCount)) },
+            leadingIcon = { Icon(Icons.Default.Tab, contentDescription = null) },
+            onClick = {
+              showMenu = false
+              onOpenTabs()
+            },
+          )
+          if (!isOnStartPage) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.browser_menu_open_external)) },
+              leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+              onClick = {
+                showMenu = false
+                onOpenInExternalBrowser()
+              },
+            )
+          }
+          DropdownMenuItem(
             text = { Text(stringResource(R.string.browser_menu_history)) },
             leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
             onClick = {
@@ -1018,6 +1260,19 @@ private fun BrowserToolbar(
             onClick = {
               showMenu = false
               onToggleDesktopMode()
+            },
+          )
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.browser_menu_dark_mode)) },
+            leadingIcon = { Icon(Icons.Default.DarkMode, contentDescription = null) },
+            trailingIcon = {
+              if (isDarkModeEnabled) {
+                Icon(Icons.Default.Check, contentDescription = "Enabled")
+              }
+            },
+            onClick = {
+              showMenu = false
+              onToggleDarkMode()
             },
           )
           if (hasDetectedMedia) {
@@ -1089,12 +1344,15 @@ private fun BrowserStartPage(
   onSiteClick: (QuickSiteShortcut) -> Unit,
   onAddSiteClick: () -> Unit,
   onRemoveCustomSite: (QuickSiteShortcut) -> Unit,
+  onRestoreDefaultSites: () -> Unit = {},
   onHistoryItemClick: (BrowserHistoryItem) -> Unit,
   onRemoveHistoryItem: (BrowserHistoryItem) -> Unit,
   onOpenAllHistory: () -> Unit,
 ) {
   val quickSiteRows = remember(quickSites) { quickSites.chunked(2) }
   val recentHistory = remember(historyItems) { historyItems.take(5) }
+  val context = LocalContext.current
+  val copiedMsg = stringResource(R.string.snackbar_link_copied)
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -1131,7 +1389,19 @@ private fun BrowserStartPage(
         ) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(4.dp))
-          Text(stringResource(R.string.browser_add_site))
+          Text(
+            text = stringResource(R.string.browser_add_site),
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      }
+    }
+
+    if (quickSites.isEmpty()) {
+      item(key = "quick_sites_empty") {
+        TextButton(onClick = onRestoreDefaultSites) {
+          Text(stringResource(R.string.browser_restore_sites))
         }
       }
     }
@@ -1142,6 +1412,7 @@ private fun BrowserStartPage(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         for (site in rowSites) {
+          var showSiteMenu by remember(site.url) { mutableStateOf(false) }
           Card(
             modifier = Modifier.weight(1f).clickable { onSiteClick(site) },
             colors =
@@ -1162,15 +1433,43 @@ private fun BrowserStartPage(
                   overflow = TextOverflow.Ellipsis,
                   modifier = Modifier.weight(1f),
                 )
-                if (site.isCustom) {
+                Box {
                   IconButton(
-                    onClick = { onRemoveCustomSite(site) },
-                    modifier = Modifier.size(20.dp),
+                    onClick = { showSiteMenu = true },
+                    modifier = Modifier.size(24.dp),
                   ) {
                     Icon(
-                      imageVector = Icons.Default.Close,
-                      contentDescription = "Remove ${site.name}",
-                      modifier = Modifier.size(14.dp),
+                      imageVector = Icons.Default.MoreVert,
+                      contentDescription = stringResource(R.string.action_more_options),
+                      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.size(16.dp),
+                    )
+                  }
+                  DropdownMenu(
+                    expanded = showSiteMenu,
+                    onDismissRequest = { showSiteMenu = false },
+                  ) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.action_open)) },
+                      onClick = {
+                        showSiteMenu = false
+                        onSiteClick(site)
+                      },
+                    )
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.action_copy_link)) },
+                      onClick = {
+                        showSiteMenu = false
+                        copyToClipboard(context, site.url)
+                        android.widget.Toast.makeText(context, copiedMsg, android.widget.Toast.LENGTH_SHORT).show()
+                      },
+                    )
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.action_remove)) },
+                      onClick = {
+                        showSiteMenu = false
+                        onRemoveCustomSite(site)
+                      },
                     )
                   }
                 }
@@ -1292,6 +1591,7 @@ private fun EmbeddedWebView(
   pendingNavigationUrl: String?,
   pendingNavigationReferer: String?,
   isDesktopMode: Boolean,
+  isDarkModeEnabled: Boolean,
   onPendingNavigationConsumed: () -> Unit,
   onPageStarted: (String?) -> Unit,
   onPageFinished: (String?, Boolean, Boolean) -> Unit,
@@ -1337,11 +1637,13 @@ private fun EmbeddedWebView(
             context = context,
             holder = webViewHolder,
             isDesktopMode = isDesktopMode,
+            isDarkModeEnabled = isDarkModeEnabled,
           ).also { created ->
             webViewHolder.webView = created
           }
         }
 
+      applyWebViewDarkMode(webView, isDarkModeEnabled)
       rootContainer.addView(
         webView,
         FrameLayout.LayoutParams(
@@ -1357,6 +1659,7 @@ private fun EmbeddedWebView(
       if (desiredUa.isNotBlank() && webView.settings.userAgentString != desiredUa) {
         webView.settings.userAgentString = desiredUa
       }
+      applyWebViewDarkMode(webView, isDarkModeEnabled)
       if (!pendingNavigationUrl.isNullOrBlank()) {
         val ref = pendingNavigationReferer?.takeIf { it.isNotBlank() }
         if (ref != null) {
@@ -1377,11 +1680,26 @@ private fun EmbeddedWebView(
   )
 }
 
+private fun applyWebViewDarkMode(webView: WebView, enabled: Boolean) {
+  runCatching {
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+      WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, enabled)
+    } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+      @Suppress("DEPRECATION")
+      WebSettingsCompat.setForceDark(
+        webView.settings,
+        if (enabled) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF,
+      )
+    }
+  }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 private fun createConfiguredWebView(
   context: Context,
   holder: BrowserWebViewHolder,
   isDesktopMode: Boolean,
+  isDarkModeEnabled: Boolean,
 ): WebView {
   val rawDefaultUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
   val cleanMobileUa = rawDefaultUa.replace("; wv)", ")").replace("; wv;", ";")
@@ -1405,6 +1723,7 @@ private fun createConfiguredWebView(
         userAgentString = targetUa
       }
     }
+    applyWebViewDarkMode(webView, isDarkModeEnabled)
 
     CookieManager.getInstance().apply {
       setAcceptCookie(true)
@@ -1696,11 +2015,7 @@ private fun DetectedVideosSheet(
         } else {
           stringResource(R.string.action_more_selected, selectedQuality.localizedLabel())
         }
-      Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
+      ScrollableChipRow {
         FilterChip(
           selected = selectedQuality == VideoQuality.AUDIO,
           onClick = { onQualitySelected(VideoQuality.AUDIO) },
@@ -1752,11 +2067,7 @@ private fun DetectedVideosSheet(
       }
 
       if (selectedQuality.isAudioOnly) {
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
+        ScrollableChipRow {
           AudioFormat.entries.forEach { format ->
             FilterChip(
               selected = selectedAudioFormat == format,
@@ -2265,6 +2576,8 @@ private fun buildDetectedDownloadOptions(
   audioFormat: AudioFormat,
   audioBitrate: AudioBitrate = AudioBitrate.AUTO,
   includeSubtitles: Boolean,
+  audioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
+  subtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
   timeRange: DownloadTimeRange?,
   removeSponsors: Boolean = false,
   embedAudioMetadata: Boolean = true,
@@ -2313,6 +2626,8 @@ private fun buildDetectedDownloadOptions(
     isDirectAudioFile = isAudio,
     isDirectGifFile = isGif,
     origin = DownloadOrigin.BROWSER,
+    audioLanguage = if (isDocument || isGif) MediaLanguagePreference.AUTO else audioLanguage,
+    subtitleLanguage = if (isDocument || isAudio || isGif) MediaLanguagePreference.AUTO else subtitleLanguage,
   )
 }
 
@@ -2323,6 +2638,8 @@ private fun buildPageYtDlpOptions(
   audioFormat: AudioFormat,
   audioBitrate: AudioBitrate = AudioBitrate.AUTO,
   includeSubtitles: Boolean,
+  audioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
+  subtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
   timeRange: DownloadTimeRange?,
   removeSponsors: Boolean = false,
   embedAudioMetadata: Boolean = true,
@@ -2348,6 +2665,8 @@ private fun buildPageYtDlpOptions(
     audioBitrate = audioBitrate,
     embedLyrics = embedLyrics,
     origin = DownloadOrigin.BROWSER,
+    audioLanguage = audioLanguage,
+    subtitleLanguage = subtitleLanguage,
   )
 }
 
@@ -2637,4 +2956,91 @@ private fun formatHistoryTime(visitedAtMs: Long): String {
   return runCatching {
     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(visitedAtMs))
   }.getOrDefault("")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrowserTabsSheet(
+  tabs: List<BrowserTabEntry>,
+  activeTabId: String,
+  onSelectTab: (String) -> Unit,
+  onCloseTab: (String) -> Unit,
+  onNewTab: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = stringResource(R.string.browser_menu_tabs, tabs.size),
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+        )
+        FilledTonalButton(onClick = onNewTab) {
+          Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(stringResource(R.string.browser_new_tab))
+        }
+      }
+      LazyColumn(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        items(tabs, key = { it.id }) { tab ->
+          val isActive = tab.id == activeTabId
+          val displayTitle =
+            tab.title?.takeIf { it.isNotBlank() }
+              ?: tab.url?.let(::formatHistoryHost)?.takeIf { it.isNotBlank() }
+              ?: stringResource(R.string.browser_new_tab)
+          Card(
+            modifier = Modifier.fillMaxWidth().clickable { onSelectTab(tab.id) },
+            colors =
+              CardDefaults.cardColors(
+                containerColor =
+                  if (isActive) {
+                    MaterialTheme.colorScheme.primaryContainer
+                  } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                  },
+              ),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = displayTitle,
+                  style = MaterialTheme.typography.titleSmall,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                tab.url?.let { u ->
+                  Text(
+                    text = u,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+              IconButton(onClick = { onCloseTab(tab.id) }) {
+                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_remove))
+              }
+            }
+          }
+        }
+      }
+      Spacer(modifier = Modifier.height(12.dp))
+    }
+  }
 }

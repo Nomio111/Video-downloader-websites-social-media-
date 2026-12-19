@@ -97,6 +97,74 @@ enum class AppLanguage(val label: String, val languageTag: String?) {
   RU("Русский", "ru"),
 }
 
+enum class BrowserSearchEngine(val label: String, val queryUrlPrefix: String) {
+  DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q="),
+  YANDEX("Yandex", "https://ya.ru/search/?text="),
+  GOOGLE("Google", "https://www.google.com/search?q="),
+}
+
+enum class BrowserUserAgentProfile(
+  val label: String,
+  val fixedUserAgent: String?,
+  val isDesktopProfile: Boolean = false,
+) {
+  MOBILE("Mobile", null, isDesktopProfile = false),
+  DESKTOP(
+    "Desktop",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    isDesktopProfile = true,
+  ),
+  TABLET(
+    "Tablet",
+    "Mozilla/5.0 (Linux; Android 14; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    isDesktopProfile = false,
+  ),
+  FIREFOX_DESKTOP(
+    "Firefox",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
+    isDesktopProfile = true,
+  ),
+  SAFARI_IOS(
+    "Safari iOS",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+    isDesktopProfile = false,
+  ),
+  CUSTOM("Custom", null, isDesktopProfile = false),
+}
+
+/** Resolves the effective WebView/download User-Agent for the chosen profile and toolbar desktop toggle. */
+fun resolveBrowserUserAgent(
+  profile: BrowserUserAgentProfile,
+  isDesktopMode: Boolean,
+  mobileUserAgent: String,
+  customUserAgent: String?,
+): String {
+  if (isDesktopMode && !profile.isDesktopProfile) {
+    return BrowserUserAgentProfile.DESKTOP.fixedUserAgent!!
+  }
+  if (!isDesktopMode && profile.isDesktopProfile) {
+    return mobileUserAgent
+  }
+  return when (profile) {
+    BrowserUserAgentProfile.MOBILE -> mobileUserAgent
+    BrowserUserAgentProfile.CUSTOM -> customUserAgent?.trim()?.takeIf { it.isNotEmpty() } ?: mobileUserAgent
+    else -> profile.fixedUserAgent ?: mobileUserAgent
+  }
+}
+
+sealed interface MediaPostProcessRequest {
+  data class ExtractAudio(val format: AudioFormat) : MediaPostProcessRequest
+
+  data class CompressVideo(val maxHeight: Int) : MediaPostProcessRequest
+
+  data class TrimVideo(val timeRange: DownloadTimeRange) : MediaPostProcessRequest
+
+  data class ConvertToGif(
+    val timeRange: DownloadTimeRange? = null,
+    val maxHeight: Int = 480,
+  ) : MediaPostProcessRequest
+}
+
 enum class BrowserCaptureFilter(val label: String, val description: String) {
   ALL("All", "Videos, GIFs, audio & books"),
   VIDEO("Video", "HLS, DASH & video files"),
@@ -248,6 +316,13 @@ enum class MangaChapterLanguageFilter(val label: String, val code: String?) {
   EN("EN", "EN"),
 }
 
+enum class MediaLanguagePreference(val label: String) {
+  AUTO("Auto"),
+  RU("RU"),
+  EN("EN"),
+  ORIGINAL("Original"),
+}
+
 enum class SavedMediaKind {
   MANGA,
   BOOK,
@@ -303,6 +378,9 @@ data class DownloadRequestOptions(
   val isDirectAudioFile: Boolean = false,
   val isDirectGifFile: Boolean = false,
   val origin: DownloadOrigin = DownloadOrigin.DOWNLOADER,
+  val audioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
+  val subtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
+  val customSubfolder: String? = null,
 )
 
 data class QueuedDownloadTask(
@@ -317,6 +395,8 @@ data class PausedDownloadTask(
   val statusMessage: String?,
   val waitingForWifi: Boolean = false,
   val waitingForNetwork: Boolean = false,
+  val waitingForSchedule: Boolean = false,
+  val waitingForCharging: Boolean = false,
 )
 
 class DownloadPausedException : Exception("Download paused")
@@ -402,6 +482,17 @@ interface VideoRepository {
   suspend fun loadSavedItems(): List<DownloadedItem> = emptyList()
 
   suspend fun deleteSavedItem(item: DownloadedItem): Boolean = false
+
+  suspend fun renameOrMoveSavedItem(
+    item: DownloadedItem,
+    newBaseName: String?,
+    newSubfolder: String?,
+  ): DownloadedItem? = null
+
+  suspend fun postProcessSavedItem(
+    item: DownloadedItem,
+    request: MediaPostProcessRequest,
+  ): DownloadedItem = throw UnsupportedOperationException("Post-processing is not supported")
 
   fun hasCookies(): Boolean = false
 

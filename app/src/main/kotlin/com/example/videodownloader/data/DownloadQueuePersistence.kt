@@ -132,6 +132,8 @@ object DownloadQueueCodec {
     val status = map["statusMessage"] as? String
     val waitingForWifi = (map["waitingForWifi"] as? Boolean) ?: false
     val waitingForNetwork = (map["waitingForNetwork"] as? Boolean) ?: false
+    val waitingForSchedule = (map["waitingForSchedule"] as? Boolean) ?: false
+    val waitingForCharging = (map["waitingForCharging"] as? Boolean) ?: false
     return PausedDownloadTask(
       task = task,
       progressPercent = progress,
@@ -139,6 +141,8 @@ object DownloadQueueCodec {
       statusMessage = status,
       waitingForWifi = waitingForWifi,
       waitingForNetwork = waitingForNetwork,
+      waitingForSchedule = waitingForSchedule,
+      waitingForCharging = waitingForCharging,
     )
   }
 
@@ -171,6 +175,15 @@ object DownloadQueueCodec {
     val isDirectGifFile = (map["isDirectGifFile"] as? Boolean) ?: false
     val originName = map["origin"] as? String
     val origin = DownloadOrigin.entries.firstOrNull { it.name == originName } ?: DownloadOrigin.DOWNLOADER
+    val audioLangName = map["audioLanguage"] as? String
+    val audioLanguage =
+      MediaLanguagePreference.entries.firstOrNull { it.name == audioLangName }
+        ?: MediaLanguagePreference.AUTO
+    val subLangName = map["subtitleLanguage"] as? String
+    val subtitleLanguage =
+      MediaLanguagePreference.entries.firstOrNull { it.name == subLangName }
+        ?: MediaLanguagePreference.AUTO
+    val customSubfolder = map["customSubfolder"] as? String
 
     return DownloadRequestOptions(
       url = url,
@@ -193,6 +206,9 @@ object DownloadQueueCodec {
       isDirectAudioFile = isDirectAudioFile,
       isDirectGifFile = isDirectGifFile,
       origin = origin,
+      audioLanguage = audioLanguage,
+      subtitleLanguage = subtitleLanguage,
+      customSubfolder = customSubfolder,
     )
   }
 
@@ -268,6 +284,8 @@ object DownloadQueueCodec {
     appendNullableStringField("statusMessage", paused.statusMessage)
     appendBooleanField("waitingForWifi", paused.waitingForWifi)
     appendBooleanField("waitingForNetwork", paused.waitingForNetwork)
+    appendBooleanField("waitingForSchedule", paused.waitingForSchedule)
+    appendBooleanField("waitingForCharging", paused.waitingForCharging)
     append('}')
   }
 
@@ -301,6 +319,9 @@ object DownloadQueueCodec {
     appendBooleanField("isDirectAudioFile", options.isDirectAudioFile)
     appendBooleanField("isDirectGifFile", options.isDirectGifFile)
     appendStringField("origin", options.origin.name)
+    appendStringField("audioLanguage", options.audioLanguage.name)
+    appendStringField("subtitleLanguage", options.subtitleLanguage.name)
+    appendNullableStringField("customSubfolder", options.customSubfolder)
     append('}')
   }
 
@@ -424,7 +445,7 @@ object DownloadQueueCodec {
     append('"')
   }
 
-  private class MiniJsonParser(private val src: String) {
+  internal class MiniJsonParser(private val src: String) {
     private var pos = 0
 
     fun parseRootObject(): Map<String, Any?> {

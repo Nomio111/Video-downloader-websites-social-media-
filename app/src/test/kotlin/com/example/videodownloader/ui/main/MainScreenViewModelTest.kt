@@ -16,13 +16,16 @@ import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.EngineUpdateStatus
 import com.example.videodownloader.data.FileDownloadQueueStore
+import com.example.videodownloader.data.MediaLanguagePreference
 import com.example.videodownloader.data.NetworkConnectivityMonitor
 import com.example.videodownloader.data.NetworkTransportStatus
 import com.example.videodownloader.data.PausedDownloadTask
 import com.example.videodownloader.data.PlaylistEntry
 import com.example.videodownloader.data.PlaylistInfo
+import com.example.videodownloader.data.ProxyCheckResult
 import com.example.videodownloader.data.QueuedDownloadTask
 import com.example.videodownloader.data.SettingsStore
+import com.example.videodownloader.data.SpeedLimitParser
 import com.example.videodownloader.data.VideoPreviewInfo
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.VideoRepository
@@ -1462,6 +1465,137 @@ class MainScreenViewModelTest {
     collectJob.cancel()
     scope.cancel()
   }
+
+  @Test
+  fun moveQueuedTaskToTopPromotesTaskToFrontOfQueue() = runTest {
+    val gate = CompletableDeferred<Unit>()
+    val repo = FakeVideoRepository(firstDownloadGate = gate)
+    val (vm, scope) = createHarness(repo = repo)
+    val job = launch { vm.uiState.collect {} }
+
+    vm.onUrlChanged("https://example.com/1")
+    vm.startDownload()
+    testDispatcher.scheduler.runCurrent()
+
+    vm.onUrlChanged("https://example.com/2")
+    vm.startDownload()
+    vm.onUrlChanged("https://example.com/3")
+    vm.startDownload()
+    advanceUntilIdle()
+
+    val queuedBefore = vm.uiState.value.queuedTasks
+    assertEquals(listOf("https://example.com/2", "https://example.com/3"), queuedBefore.map { it.options.url })
+
+    vm.moveQueuedTaskToTop(queuedBefore[1].id)
+    advanceUntilIdle()
+
+    val queuedAfter = vm.uiState.value.queuedTasks
+    assertEquals(listOf("https://example.com/3", "https://example.com/2"), queuedAfter.map { it.options.url })
+
+    gate.complete(Unit)
+    advanceUntilIdle()
+    assertEquals(
+      listOf("https://example.com/1", "https://example.com/3", "https://example.com/2"),
+      repo.recordedRequests.map { it.url },
+    )
+
+    job.cancel()
+    scope.cancel()
+  }
+
+  @Test
+  fun retryLastFailedDownloadReEnqueuesExactFailedOptions() = runTest {
+    val repo = FakeVideoRepository(shouldFail = true)
+    val (vm, scope) = createHarness(repo = repo)
+    val job = launch { vm.uiState.collect {} }
+
+    vm.onQualitySelected(VideoQuality.P1080)
+    vm.onAudioLanguageSelected(MediaLanguagePreference.ORIGINAL)
+    vm.onIncludeSubtitlesChanged(true)
+    vm.onSubtitleLanguageSelected(MediaLanguagePreference.RU)
+    vm.onUrlChanged("https://example.com/fail-once.mp4")
+    vm.startDownload()
+    advanceUntilIdle()
+
+    assertNotNull(vm.uiState.value.errorMessage)
+    assertTrue(vm.uiState.value.canRetryLastFailed)
+
+    repo.shouldFail = false
+    vm.retryLastFailedDownload()
+    advanceUntilIdle()
+
+    assertNull(vm.uiState.value.errorMessage)
+    assertFalse(vm.uiState.value.canRetryLastFailed)
+    assertEquals(2, repo.recordedRequests.size)
+    val retried = repo.recordedRequests.last()
+    assertEquals("https://example.com/fail-once.mp4", retried.url)
+    assertEquals(VideoQuality.P1080, retried.quality)
+    assertEquals(MediaLanguagePreference.ORIGINAL, retried.audioLanguage)
+    assertEquals(MediaLanguagePreference.RU, retried.subtitleLanguage)
+
+    job.cancel()
+    scope.cancel()
+  }
+
+  @Test
+  fun proxyCheckSpeedLimitAndTrackLanguagePreferencesUpdateState() = runTest {
+    val repo = FakeVideoRepository()
+    val settings = FakeSettingsStore()
+    val scope = CoroutineScope(SupervisorJob() + testDispatcher)
+    val qm =
+      DownloadQueueManager(
+        repository = repo,
+        engineInitState = MutableStateFlow(EngineInitState.Ready),
+        scope = scope,
+      )
+    val vm =
+      MainScreenViewModel(
+        repository = repo,
+        queueManager = qm,
+        settings = settings,
+        initialEngineState = MutableStateFlow(EngineInitState.Ready),
+        proxyTester = { raw ->
+          if (raw?.contains("ok") == true) {
+            ProxyCheckResult.Success(88L)
+          } else {
+            ProxyCheckResult.Failure("timeout")
+          }
+        },
+        ioDispatcher = testDispatcher,
+      )
+    val job = launch { vm.uiState.collect {} }
+
+    vm.checkProxyConnection("invalid")
+    advanceUntilIdle()
+    assertEquals(ProxyCheckResult.EmptyOrInvalid, vm.uiState.value.proxyCheckResult)
+
+    vm.checkProxyConnection("http://ok.proxy:8080")
+    advanceUntilIdle()
+    assertEquals(ProxyCheckResult.Success(88L), vm.uiState.value.proxyCheckResult)
+    assertFalse(vm.uiState.value.isTestingProxy)
+
+    vm.clearProxyCheckResult()
+    advanceUntilIdle()
+    assertNull(vm.uiState.value.proxyCheckResult)
+
+    assertFalse(vm.onDownloadSpeedLimitSaved("not-a-speed"))
+    assertTrue(vm.onDownloadSpeedLimitSaved("2.5"))
+    assertEquals("2.5", settings.getDownloadSpeedLimit())
+    assertEquals(2_621_440L, SpeedLimitParser.globalLimitBytesPerSecond)
+
+    assertTrue(vm.onDownloadSpeedLimitSaved(""))
+    assertNull(settings.getDownloadSpeedLimit())
+    assertNull(SpeedLimitParser.globalLimitBytesPerSecond)
+
+    vm.onAudioLanguageSelected(MediaLanguagePreference.RU)
+    vm.onSubtitleLanguageSelected(MediaLanguagePreference.EN)
+    advanceUntilIdle()
+    assertEquals(MediaLanguagePreference.RU, vm.uiState.value.selectedAudioLanguage)
+    assertEquals(MediaLanguagePreference.EN, vm.uiState.value.selectedSubtitleLanguage)
+
+    job.cancel()
+    scope.cancel()
+  }
 }
 
 private class FakeNetworkConnectivityMonitor(
@@ -1494,6 +1628,9 @@ private class FakeSettingsStore : SettingsStore {
   private var skippedAppUpdateTag: String? = null
   private var hiddenHistoryItemIds: Set<String> = emptySet()
   private var useBrowserCookies: Boolean = true
+  private var preferredAudioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO
+  private var preferredSubtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO
+  private var downloadSpeedLimit: String? = null
 
   override fun getSelectedQuality(): VideoQuality = selectedQuality
   override fun setSelectedQuality(quality: VideoQuality) { selectedQuality = quality }
@@ -1534,6 +1671,16 @@ private class FakeSettingsStore : SettingsStore {
   override fun setHiddenHistoryItemIds(ids: Set<String>) { hiddenHistoryItemIds = ids.toSet() }
   override fun isUseBrowserCookiesEnabled(): Boolean = useBrowserCookies
   override fun setUseBrowserCookiesEnabled(enabled: Boolean) { useBrowserCookies = enabled }
+  override fun getPreferredAudioLanguage(): MediaLanguagePreference = preferredAudioLanguage
+  override fun setPreferredAudioLanguage(language: MediaLanguagePreference) {
+    preferredAudioLanguage = language
+  }
+  override fun getPreferredSubtitleLanguage(): MediaLanguagePreference = preferredSubtitleLanguage
+  override fun setPreferredSubtitleLanguage(language: MediaLanguagePreference) {
+    preferredSubtitleLanguage = language
+  }
+  override fun getDownloadSpeedLimit(): String? = downloadSpeedLimit
+  override fun setDownloadSpeedLimit(limit: String?) { downloadSpeedLimit = limit }
 }
 
 private class FakeAppUpdateRepository(
@@ -1557,7 +1704,7 @@ private class FakeAppUpdateRepository(
 
 private class FakeVideoRepository(
   private val firstDownloadGate: CompletableDeferred<Unit>? = null,
-  private val shouldFail: Boolean = false,
+  var shouldFail: Boolean = false,
   private val playlistToReturn: PlaylistInfo? = null,
   private val previewToReturn: VideoPreviewInfo? = null,
   private val shouldFailPreview: Boolean = false,

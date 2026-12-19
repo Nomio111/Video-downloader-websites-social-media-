@@ -47,7 +47,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -82,6 +81,7 @@ import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.QueueStatusSummaryCard
+import com.example.videodownloader.ui.common.ScrollableChipRow
 import com.example.videodownloader.ui.common.loadRemoteImageBitmap
 import com.example.videodownloader.ui.common.localizedLabel
 import com.example.videodownloader.ui.common.readClipboardTextOrNull
@@ -202,11 +202,7 @@ fun MusicScreen(
       item {
         val showBitratePicker = state.selectedAudioFormat != AudioFormat.FLAC
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
+          ScrollableChipRow {
             ExpandableToggleChip(
               label = stringResource(R.string.format_chip_label, state.selectedAudioFormat.label),
               selected = true,
@@ -364,25 +360,6 @@ fun MusicScreen(
               color = MaterialTheme.colorScheme.onErrorContainer,
               style = MaterialTheme.typography.bodyMedium,
               modifier = Modifier.padding(12.dp),
-            )
-          }
-        }
-      }
-
-      if (state.tracks.isEmpty() && !state.isSearching && state.errorMessage == null) {
-        item {
-          Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            SuggestionChip(
-              onClick = { viewModel.search("Linkin Park Numb") },
-              label = { Text(stringResource(R.string.music_try_1), maxLines = 1, softWrap = false) },
-            )
-            SuggestionChip(
-              onClick = { viewModel.search("Lofi chill beats") },
-              label = { Text(stringResource(R.string.music_try_2), maxLines = 1, softWrap = false) },
             )
           }
         }

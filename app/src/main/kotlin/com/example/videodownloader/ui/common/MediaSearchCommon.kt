@@ -3,12 +3,17 @@ package com.example.videodownloader.ui.common
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,11 +21,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
@@ -45,15 +52,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.example.videodownloader.R
 import com.example.videodownloader.data.MediaBookmark
 import com.example.videodownloader.data.SavedMediaKind
@@ -534,6 +552,101 @@ fun BookmarksBottomSheet(
 }
 
 /**
+ * Horizontally scrollable chip row that signals overflow with soft edge fading and a subtle
+ * clickable right-chevron badge (`›`) that disappears once scrolled to the end.
+ */
+@Composable
+fun ScrollableChipRow(
+  modifier: Modifier = Modifier,
+  horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
+  content: @Composable RowScope.() -> Unit,
+) {
+  val scrollState = rememberScrollState()
+  val scope = rememberCoroutineScope()
+  val density = LocalDensity.current
+  val scrollStepPx = remember(density) { with(density) { 140.dp.roundToPx() } }
+
+  Box(
+    modifier = modifier.fillMaxWidth(),
+    contentAlignment = Alignment.CenterEnd,
+  ) {
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+          .drawWithContent {
+            drawContent()
+            if (scrollState.canScrollBackward) {
+              val leftFadePx = 20.dp.toPx().coerceAtMost(size.width / 3f)
+              drawRect(
+                brush =
+                  Brush.horizontalGradient(
+                    colors = listOf(Color.Transparent, Color.Black),
+                    startX = 0f,
+                    endX = leftFadePx,
+                  ),
+                topLeft = Offset.Zero,
+                size = Size(leftFadePx, size.height),
+                blendMode = BlendMode.DstIn,
+              )
+            }
+            if (scrollState.canScrollForward) {
+              val rightFadePx = 40.dp.toPx().coerceAtMost(size.width / 2f)
+              val startX = (size.width - rightFadePx).coerceAtLeast(0f)
+              drawRect(
+                brush =
+                  Brush.horizontalGradient(
+                    colors = listOf(Color.Black, Color.Transparent),
+                    startX = startX,
+                    endX = size.width,
+                  ),
+                topLeft = Offset(startX, 0f),
+                size = Size(rightFadePx, size.height),
+                blendMode = BlendMode.DstIn,
+              )
+            }
+          }
+          .horizontalScroll(scrollState),
+      horizontalArrangement = horizontalArrangement,
+      verticalAlignment = Alignment.CenterVertically,
+      content = content,
+    )
+
+    AnimatedVisibility(
+      visible = scrollState.canScrollForward,
+      enter = fadeIn(),
+      exit = fadeOut(),
+      modifier = Modifier.align(Alignment.CenterEnd),
+    ) {
+      Surface(
+        onClick = {
+          scope.launch {
+            scrollState.animateScrollTo(
+              (scrollState.value + scrollStepPx).coerceAtMost(scrollState.maxValue),
+            )
+          }
+        },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        tonalElevation = 2.dp,
+        shadowElevation = 2.dp,
+        modifier = Modifier.size(22.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = "Scroll options right",
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+/**
  * Renders a filter chip with an expand/collapse chevron for compact collapsible option pickers.
  */
 @Composable
@@ -549,20 +662,23 @@ fun ExpandableToggleChip(
     modifier = modifier,
     selected = selected,
     onClick = onClick,
-    trailingIcon = {
-      Icon(
-        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-        contentDescription = contentDescription ?: if (expanded) "Hide options" else "Show options",
-        modifier = Modifier.size(18.dp),
-      )
-    },
     label = {
-      Text(
-        text = label,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Ellipsis,
-      )
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        Text(
+          text = label,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+          imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+          contentDescription = contentDescription ?: if (expanded) "Hide options" else "Show options",
+          modifier = Modifier.size(18.dp),
+        )
+      }
     },
   )
 }

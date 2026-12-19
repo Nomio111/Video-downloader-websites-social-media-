@@ -6,13 +6,16 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
+import com.example.videodownloader.data.AndroidChargingStatusMonitor
 import com.example.videodownloader.data.AndroidNetworkConnectivityMonitor
 import com.example.videodownloader.data.AppPreferences
+import com.example.videodownloader.data.DownloadScheduleConfig
 import com.example.videodownloader.data.FileDownloadQueueStore
 import com.example.videodownloader.data.GitHubAppUpdateRepository
 import com.example.videodownloader.data.NativeRuntimeRepair
 import com.example.videodownloader.data.NetscapeCookieFormatter
 import com.example.videodownloader.data.NetworkProxyHelper
+import com.example.videodownloader.data.SpeedLimitParser
 import com.example.videodownloader.data.YoutubeDlVideoRepository
 import com.example.videodownloader.notifications.DownloadNotifier
 import com.example.videodownloader.service.DownloadQueueManager
@@ -66,6 +69,8 @@ class VideoDownloaderApp : Application() {
     super.onCreate()
     preferences = AppPreferences(this)
     NetworkProxyHelper.proxyUrl = preferences.getProxyUrl()
+    SpeedLimitParser.globalLimitBytesPerSecond =
+      SpeedLimitParser.bytesPerSecond(preferences.getDownloadSpeedLimit())
     repository =
       YoutubeDlVideoRepository(
         appContext = this,
@@ -79,6 +84,14 @@ class VideoDownloaderApp : Application() {
         asyncExecutor = queuePersistExecutor,
       )
     val networkMonitor = AndroidNetworkConnectivityMonitor(this)
+    val chargingMonitor = AndroidChargingStatusMonitor(this)
+    val initialSchedule =
+      DownloadScheduleConfig(
+        enabled = preferences.isScheduleEnabled(),
+        startHour = preferences.getScheduleStartHour(),
+        endHour = preferences.getScheduleEndHour(),
+        chargingOnly = preferences.isChargingOnlyEnabled(),
+      )
     queueManager =
       DownloadQueueManager(
         repository = repository,
@@ -104,6 +117,8 @@ class VideoDownloaderApp : Application() {
         queueStore = queueStore,
         networkMonitor = networkMonitor,
         initialWifiOnly = preferences.isWifiOnlyDownloadsEnabled(),
+        chargingMonitor = chargingMonitor,
+        initialSchedule = initialSchedule,
       )
 
     val restoredState = queueManager.state.value

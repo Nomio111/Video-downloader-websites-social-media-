@@ -9,10 +9,13 @@ import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.BookCategory
 import com.example.videodownloader.data.BookSource
 import com.example.videodownloader.data.BrowserCaptureFilter
+import com.example.videodownloader.data.BrowserSearchEngine
+import com.example.videodownloader.data.BrowserUserAgentProfile
 import com.example.videodownloader.data.CinemaCategory
 import com.example.videodownloader.data.CinemaSource
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.MangaChapterLanguageFilter
+import com.example.videodownloader.data.MediaLanguagePreference
 import com.example.videodownloader.data.MusicSource
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.ui.main.HistoryMediaFilter
@@ -127,4 +130,31 @@ fun EngineUpdateChannel.localizedLabel(): String =
   when (this) {
     EngineUpdateChannel.STABLE -> stringResource(R.string.channel_stable)
     EngineUpdateChannel.NIGHTLY -> stringResource(R.string.channel_nightly)
+  }
+
+@Composable
+fun MediaLanguagePreference.localizedLabel(): String =
+  when (this) {
+    MediaLanguagePreference.AUTO -> stringResource(R.string.lang_pref_auto)
+    MediaLanguagePreference.RU -> label
+    MediaLanguagePreference.EN -> label
+    MediaLanguagePreference.ORIGINAL -> stringResource(R.string.lang_pref_original)
+  }
+
+@Composable
+fun BrowserSearchEngine.localizedLabel(): String =
+  when (this) {
+    BrowserSearchEngine.YANDEX -> stringResource(R.string.search_engine_yandex)
+    BrowserSearchEngine.DUCKDUCKGO, BrowserSearchEngine.GOOGLE -> label
+  }
+
+@Composable
+fun BrowserUserAgentProfile.localizedLabel(): String =
+  when (this) {
+    BrowserUserAgentProfile.MOBILE -> stringResource(R.string.ua_profile_mobile)
+    BrowserUserAgentProfile.DESKTOP -> stringResource(R.string.ua_profile_desktop)
+    BrowserUserAgentProfile.TABLET -> stringResource(R.string.ua_profile_tablet)
+    BrowserUserAgentProfile.FIREFOX_DESKTOP -> stringResource(R.string.ua_profile_firefox)
+    BrowserUserAgentProfile.SAFARI_IOS -> stringResource(R.string.ua_profile_safari_ios)
+    BrowserUserAgentProfile.CUSTOM -> stringResource(R.string.ua_profile_custom)
   }

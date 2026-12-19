@@ -1,6 +1,9 @@
 package com.example.videodownloader.data
 
+import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.Proxy
+import java.net.URL
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -45,5 +48,56 @@ class NetworkProxyHelperTest {
     assertFalse(NetworkProxyHelper.isValidProxyUrl("ftp://proxy.example.com:21"))
     assertFalse(NetworkProxyHelper.isValidProxyUrl("http://proxy.example.com"))
     assertFalse(NetworkProxyHelper.isValidProxyUrl("http://proxy.example.com:99999"))
+  }
+
+  @Test
+  fun proxyConnectionTesterMeasuresLatencyAndReportsFailures() {
+    assertEquals(
+      ProxyCheckResult.EmptyOrInvalid,
+      ProxyConnectionTester.testConnection(""),
+    )
+    assertEquals(
+      ProxyCheckResult.EmptyOrInvalid,
+      ProxyConnectionTester.testConnection("not-valid"),
+    )
+
+    var tick = 0L
+    val success =
+      ProxyConnectionTester.testConnection(
+        rawProxyUrl = "http://127.0.0.1:8080",
+        probeUrls = listOf("https://example.org/204"),
+        connectionOpener = { target, _ -> FakeHttpUrlConnection(target, responseCodeValue = 204) },
+        clockNanos = {
+          tick += 125_000_000L
+          tick
+        },
+      )
+    assertEquals(ProxyCheckResult.Success(latencyMs = 125L), success)
+
+    val httpError =
+      ProxyConnectionTester.testConnection(
+        rawProxyUrl = "socks5://127.0.0.1:1080",
+        probeUrls = listOf("https://example.org/204"),
+        connectionOpener = { target, _ -> FakeHttpUrlConnection(target, responseCodeValue = 502) },
+      )
+    assertEquals(ProxyCheckResult.Failure("HTTP 502"), httpError)
+
+    val ioError =
+      ProxyConnectionTester.testConnection(
+        rawProxyUrl = "http://127.0.0.1:8080",
+        probeUrls = listOf("https://example.org/204"),
+        connectionOpener = { _, _ -> throw IOException("Connection refused") },
+      )
+    assertEquals(ProxyCheckResult.Failure("Connection refused"), ioError)
+  }
+
+  private class FakeHttpUrlConnection(
+    url: String,
+    private val responseCodeValue: Int,
+  ) : HttpURLConnection(URL(url)) {
+    override fun connect() = Unit
+    override fun disconnect() = Unit
+    override fun usingProxy(): Boolean = true
+    override fun getResponseCode(): Int = responseCodeValue
   }
 }

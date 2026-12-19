@@ -3,6 +3,8 @@ package com.example.videodownloader.ui.main
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.videodownloader.EngineInitState
+import com.example.videodownloader.data.AppBackupCodec
+import com.example.videodownloader.data.AppBackupSnapshot
 import com.example.videodownloader.data.AppLanguage
 import com.example.videodownloader.data.AppReleaseInfo
 import com.example.videodownloader.data.AppThemeMode
@@ -11,17 +13,27 @@ import com.example.videodownloader.data.AppUpdateRepository
 import com.example.videodownloader.data.AppVersionComparator
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.BrowserSearchEngine
+import com.example.videodownloader.data.BrowserUserAgentProfile
 import com.example.videodownloader.data.DownloadOrigin
+import com.example.videodownloader.data.DownloadPathHelper
 import com.example.videodownloader.data.DownloadRequestOptions
+import com.example.videodownloader.data.DownloadScheduleConfig
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.EngineUpdateStatus
+import com.example.videodownloader.data.MediaLanguagePreference
+import com.example.videodownloader.data.MediaPostProcessRequest
 import com.example.videodownloader.data.MediaSniffer
 import com.example.videodownloader.data.NetworkProxyHelper
 import com.example.videodownloader.data.PausedDownloadTask
 import com.example.videodownloader.data.PlaylistInfo
+import com.example.videodownloader.data.ProxyCheckResult
+import com.example.videodownloader.data.ProxyConnectionTester
 import com.example.videodownloader.data.QueuedDownloadTask
 import com.example.videodownloader.data.SettingsStore
+import com.example.videodownloader.data.SpeedLimitParseResult
+import com.example.videodownloader.data.SpeedLimitParser
 import com.example.videodownloader.data.TimeRangeParseResult
 import com.example.videodownloader.data.TimeRangeParser
 import com.example.videodownloader.data.UrlParser
@@ -34,6 +46,8 @@ import com.example.videodownloader.service.DownloadQueueState
 import java.io.File
 import java.net.URI
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -46,6 +60,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class HistoryMediaFilter(val label: String) {
   ALL("All"),
@@ -75,6 +90,8 @@ data class MainUiState(
   val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
   val selectedAudioBitrate: AudioBitrate = AudioBitrate.AUTO,
   val includeSubtitles: Boolean = false,
+  val selectedAudioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
+  val selectedSubtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
   val removeSponsors: Boolean = false,
   val embedAudioMetadata: Boolean = true,
   val embedLyrics: Boolean = true,
@@ -85,6 +102,18 @@ data class MainUiState(
   val isCutSectionEnabled: Boolean = false,
   val cutStartInput: String = "",
   val cutEndInput: String = "",
+  val customDownloadTitleInput: String = "",
+  val customDownloadSubfolderInput: String = "",
+  val scheduleEnabled: Boolean = false,
+  val scheduleStartHour: Int = 1,
+  val scheduleEndHour: Int = 7,
+  val chargingOnlyDownloads: Boolean = false,
+  val stripTrackingParams: Boolean = true,
+  val browserSearchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
+  val browserUserAgentProfile: BrowserUserAgentProfile = BrowserUserAgentProfile.MOBILE,
+  val browserCustomUserAgent: String = "",
+  val isProcessingLocalMedia: Boolean = false,
+  val backupStatusMessage: String? = null,
   val updateChannel: EngineUpdateChannel = EngineUpdateChannel.STABLE,
   val engineVersion: String? = null,
   val engineInitState: EngineInitState = EngineInitState.Initializing,
@@ -99,6 +128,7 @@ data class MainUiState(
   val errorMessage: String? = null,
   val lastFailedUrl: String? = null,
   val lastFailedOrigin: DownloadOrigin? = null,
+  val canRetryLastFailed: Boolean = false,
   val isUpdatingEngine: Boolean = false,
   val isClearingCache: Boolean = false,
   val hasCookies: Boolean = false,
@@ -124,6 +154,9 @@ data class MainUiState(
   val historyFilter: HistoryMediaFilter = HistoryMediaFilter.ALL,
   val historySearchQuery: String = "",
   val proxyUrl: String = "",
+  val isTestingProxy: Boolean = false,
+  val proxyCheckResult: ProxyCheckResult? = null,
+  val downloadSpeedLimit: String = "",
   val opdsCatalogUrl: String = "",
   val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
   val dynamicColorEnabled: Boolean = false,
@@ -146,6 +179,8 @@ private data class LocalScreenState(
   val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
   val selectedAudioBitrate: AudioBitrate = AudioBitrate.AUTO,
   val includeSubtitles: Boolean = false,
+  val selectedAudioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
+  val selectedSubtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
   val removeSponsors: Boolean = false,
   val embedAudioMetadata: Boolean = true,
   val embedLyrics: Boolean = true,
@@ -156,6 +191,18 @@ private data class LocalScreenState(
   val isCutSectionEnabled: Boolean = false,
   val cutStartInput: String = "",
   val cutEndInput: String = "",
+  val customDownloadTitleInput: String = "",
+  val customDownloadSubfolderInput: String = "",
+  val scheduleEnabled: Boolean = false,
+  val scheduleStartHour: Int = 1,
+  val scheduleEndHour: Int = 7,
+  val chargingOnlyDownloads: Boolean = false,
+  val stripTrackingParams: Boolean = true,
+  val browserSearchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
+  val browserUserAgentProfile: BrowserUserAgentProfile = BrowserUserAgentProfile.MOBILE,
+  val browserCustomUserAgent: String = "",
+  val isProcessingLocalMedia: Boolean = false,
+  val backupStatusMessage: String? = null,
   val updateChannel: EngineUpdateChannel = EngineUpdateChannel.STABLE,
   val engineVersion: String? = null,
   val isUpdatingEngine: Boolean = false,
@@ -183,6 +230,9 @@ private data class LocalScreenState(
   val historyFilter: HistoryMediaFilter = HistoryMediaFilter.ALL,
   val historySearchQuery: String = "",
   val proxyUrl: String = "",
+  val isTestingProxy: Boolean = false,
+  val proxyCheckResult: ProxyCheckResult? = null,
+  val downloadSpeedLimit: String = "",
   val opdsCatalogUrl: String = "",
   val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
   val dynamicColorEnabled: Boolean = false,
@@ -196,6 +246,8 @@ class MainScreenViewModel(
   initialEngineState: StateFlow<EngineInitState>,
   private val appUpdateRepository: AppUpdateRepository? = null,
   private val currentAppVersion: String = "1.0",
+  private val proxyTester: (String?) -> ProxyCheckResult = { ProxyConnectionTester.testConnection(it) },
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val timeProvider: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
 
@@ -206,6 +258,8 @@ class MainScreenViewModel(
         selectedAudioFormat = settings.getAudioFormat(),
         selectedAudioBitrate = settings.getAudioBitrate(),
         includeSubtitles = settings.getIncludeSubtitles(),
+        selectedAudioLanguage = settings.getPreferredAudioLanguage(),
+        selectedSubtitleLanguage = settings.getPreferredSubtitleLanguage(),
         removeSponsors = settings.getRemoveSponsors(),
         embedAudioMetadata = settings.getEmbedAudioMetadata(),
         embedLyrics = settings.isEmbedLyricsEnabled(),
@@ -219,6 +273,15 @@ class MainScreenViewModel(
         useBrowserCookies = settings.isUseBrowserCookiesEnabled(),
         autoCheckAppUpdates = settings.isAutoCheckAppUpdatesEnabled(),
         proxyUrl = settings.getProxyUrl().orEmpty(),
+        downloadSpeedLimit = settings.getDownloadSpeedLimit().orEmpty(),
+        scheduleEnabled = settings.isScheduleEnabled(),
+        scheduleStartHour = settings.getScheduleStartHour(),
+        scheduleEndHour = settings.getScheduleEndHour(),
+        chargingOnlyDownloads = settings.isChargingOnlyEnabled(),
+        stripTrackingParams = settings.isStripTrackingEnabled(),
+        browserSearchEngine = settings.getBrowserSearchEngine(),
+        browserUserAgentProfile = settings.getBrowserUserAgentProfile(),
+        browserCustomUserAgent = settings.getBrowserCustomUserAgent().orEmpty(),
         opdsCatalogUrl = settings.getOpdsCatalogUrl().orEmpty(),
         themeMode = settings.getThemeMode(),
         dynamicColorEnabled = settings.isDynamicColorEnabled(),
@@ -230,6 +293,7 @@ class MainScreenViewModel(
   private val engineState: StateFlow<EngineInitState> = initialEngineState
   private var playlistFetchJob: Job? = null
   private var previewFetchJob: Job? = null
+  private var proxyTestJob: Job? = null
   private var appUpdateCheckJob: Job? = null
   private var appUpdateDownloadJob: Job? = null
   private val _apkInstallEvents = Channel<File>(Channel.BUFFERED)
@@ -286,6 +350,8 @@ class MainScreenViewModel(
       selectedAudioFormat = local.selectedAudioFormat,
       selectedAudioBitrate = local.selectedAudioBitrate,
       includeSubtitles = local.includeSubtitles,
+      selectedAudioLanguage = local.selectedAudioLanguage,
+      selectedSubtitleLanguage = local.selectedSubtitleLanguage,
       removeSponsors = local.removeSponsors,
       embedAudioMetadata = local.embedAudioMetadata,
       embedLyrics = local.embedLyrics,
@@ -296,6 +362,18 @@ class MainScreenViewModel(
       isCutSectionEnabled = local.isCutSectionEnabled,
       cutStartInput = local.cutStartInput,
       cutEndInput = local.cutEndInput,
+      customDownloadTitleInput = local.customDownloadTitleInput,
+      customDownloadSubfolderInput = local.customDownloadSubfolderInput,
+      scheduleEnabled = local.scheduleEnabled,
+      scheduleStartHour = local.scheduleStartHour,
+      scheduleEndHour = local.scheduleEndHour,
+      chargingOnlyDownloads = local.chargingOnlyDownloads,
+      stripTrackingParams = local.stripTrackingParams,
+      browserSearchEngine = local.browserSearchEngine,
+      browserUserAgentProfile = local.browserUserAgentProfile,
+      browserCustomUserAgent = local.browserCustomUserAgent,
+      isProcessingLocalMedia = local.isProcessingLocalMedia,
+      backupStatusMessage = local.backupStatusMessage,
       updateChannel = local.updateChannel,
       engineVersion = local.engineVersion,
       engineInitState = initState,
@@ -310,6 +388,7 @@ class MainScreenViewModel(
       errorMessage = local.localErrorMessage ?: queue.errorMessage,
       lastFailedUrl = if (local.localErrorMessage != null) null else queue.lastFailedUrl,
       lastFailedOrigin = if (local.localErrorMessage != null) null else queue.lastFailedOrigin,
+      canRetryLastFailed = (local.localErrorMessage == null && queue.lastFailedOptions != null),
       isUpdatingEngine = local.isUpdatingEngine,
       isClearingCache = local.isClearingCache,
       hasCookies = local.hasCookies,
@@ -335,6 +414,9 @@ class MainScreenViewModel(
       historyFilter = local.historyFilter,
       historySearchQuery = local.historySearchQuery,
       proxyUrl = local.proxyUrl,
+      isTestingProxy = local.isTestingProxy,
+      proxyCheckResult = local.proxyCheckResult,
+      downloadSpeedLimit = local.downloadSpeedLimit,
       opdsCatalogUrl = local.opdsCatalogUrl,
       themeMode = local.themeMode,
       dynamicColorEnabled = local.dynamicColorEnabled,
@@ -423,6 +505,7 @@ class MainScreenViewModel(
     localState.update {
       it.copy(
         urlInput = newValue,
+        customDownloadTitleInput = if (it.urlInput != newValue) "" else it.customDownloadTitleInput,
         localErrorMessage = null,
         clipboardSuggestionUrl =
           if (it.clipboardSuggestionUrl == newValue) null else it.clipboardSuggestionUrl,
@@ -610,6 +693,8 @@ class MainScreenViewModel(
         selectedAudioFormat = settings.getAudioFormat(),
         selectedAudioBitrate = settings.getAudioBitrate(),
         includeSubtitles = settings.getIncludeSubtitles(),
+        selectedAudioLanguage = settings.getPreferredAudioLanguage(),
+        selectedSubtitleLanguage = settings.getPreferredSubtitleLanguage(),
         embedLyrics = settings.isEmbedLyricsEnabled(),
       )
     }
@@ -618,6 +703,16 @@ class MainScreenViewModel(
   fun onIncludeSubtitlesChanged(enabled: Boolean) {
     settings.setIncludeSubtitles(enabled)
     localState.update { it.copy(includeSubtitles = enabled) }
+  }
+
+  fun onAudioLanguageSelected(language: MediaLanguagePreference) {
+    settings.setPreferredAudioLanguage(language)
+    localState.update { it.copy(selectedAudioLanguage = language) }
+  }
+
+  fun onSubtitleLanguageSelected(language: MediaLanguagePreference) {
+    settings.setPreferredSubtitleLanguage(language)
+    localState.update { it.copy(selectedSubtitleLanguage = language) }
   }
 
   fun onRemoveSponsorsChanged(enabled: Boolean) {
@@ -673,6 +768,239 @@ class MainScreenViewModel(
     localState.update { it.copy(cutEndInput = newValue, localErrorMessage = null) }
   }
 
+  fun onCustomDownloadTitleChanged(newValue: String) {
+    localState.update { it.copy(customDownloadTitleInput = newValue) }
+  }
+
+  fun onCustomDownloadSubfolderChanged(newValue: String) {
+    localState.update { it.copy(customDownloadSubfolderInput = newValue) }
+  }
+
+  fun onScheduleEnabledChanged(enabled: Boolean) {
+    settings.setScheduleEnabled(enabled)
+    localState.update { it.copy(scheduleEnabled = enabled) }
+    syncScheduleToQueue()
+  }
+
+  fun onScheduleWindowChanged(startHour: Int, endHour: Int) {
+    val safeStart = ((startHour % 24) + 24) % 24
+    val safeEnd = ((endHour % 24) + 24) % 24
+    settings.setScheduleStartHour(safeStart)
+    settings.setScheduleEndHour(safeEnd)
+    localState.update { it.copy(scheduleStartHour = safeStart, scheduleEndHour = safeEnd) }
+    syncScheduleToQueue()
+  }
+
+  fun onChargingOnlyDownloadsChanged(enabled: Boolean) {
+    settings.setChargingOnlyEnabled(enabled)
+    localState.update { it.copy(chargingOnlyDownloads = enabled) }
+    syncScheduleToQueue()
+  }
+
+  fun onStripTrackingParamsChanged(enabled: Boolean) {
+    settings.setStripTrackingEnabled(enabled)
+    localState.update { it.copy(stripTrackingParams = enabled) }
+  }
+
+  fun onBrowserSearchEngineSelected(engine: BrowserSearchEngine) {
+    settings.setBrowserSearchEngine(engine)
+    localState.update { it.copy(browserSearchEngine = engine) }
+  }
+
+  fun onBrowserUserAgentProfileSelected(profile: BrowserUserAgentProfile) {
+    settings.setBrowserUserAgentProfile(profile)
+    localState.update { it.copy(browserUserAgentProfile = profile) }
+  }
+
+  fun onBrowserCustomUserAgentSaved(rawUserAgent: String) {
+    val trimmed = rawUserAgent.trim()
+    settings.setBrowserCustomUserAgent(trimmed.takeIf { it.isNotEmpty() })
+    localState.update { it.copy(browserCustomUserAgent = trimmed) }
+  }
+
+  fun enqueueBatchUrls(rawText: String): Int {
+    val initState = engineState.value
+    if (initState is EngineInitState.Initializing) {
+      localState.update {
+        it.copy(localErrorMessage = "Downloader engine is still starting, please wait a moment.")
+      }
+      return 0
+    }
+    if (initState is EngineInitState.Error) {
+      localState.update { it.copy(localErrorMessage = initState.message) }
+      return 0
+    }
+    val local = localState.value
+    val urls = UrlParser.extractBatchUrls(rawText, stripTracking = local.stripTrackingParams)
+    if (urls.isEmpty()) return 0
+    val subfolder = DownloadPathHelper.sanitizeSubfolderName(local.customDownloadSubfolderInput)
+    val optionsList =
+      urls.map { url ->
+        DownloadRequestOptions(
+          url = url,
+          quality = local.selectedQuality,
+          audioFormat = local.selectedAudioFormat,
+          includeSubtitles = local.includeSubtitles,
+          removeSponsors = local.removeSponsors,
+          embedAudioMetadata = local.embedAudioMetadata,
+          audioBitrate = local.selectedAudioBitrate,
+          embedLyrics = local.embedLyrics,
+          audioLanguage = local.selectedAudioLanguage,
+          subtitleLanguage = local.selectedSubtitleLanguage,
+          customSubfolder = subfolder,
+        )
+      }
+    localState.update {
+      it.copy(localErrorMessage = null, localStatusMessage = "Added ${optionsList.size} links to queue")
+    }
+    queueManager.enqueueAll(optionsList)
+    return optionsList.size
+  }
+
+  fun postProcessSavedItem(
+    item: DownloadedItem,
+    request: MediaPostProcessRequest,
+  ) {
+    if (localState.value.isProcessingLocalMedia) return
+    viewModelScope.launch {
+      localState.update {
+        it.copy(
+          isProcessingLocalMedia = true,
+          localErrorMessage = null,
+          localStatusMessage = "Processing ${item.fileName}...",
+        )
+      }
+      try {
+        val created = repository.postProcessSavedItem(item, request)
+        localState.update { state ->
+          state.copy(
+            isProcessingLocalMedia = false,
+            downloadedItems = listOf(created) + state.downloadedItems,
+            localStatusMessage = "Created: ${created.fileName}",
+            localErrorMessage = null,
+          )
+        }
+      } catch (e: CancellationException) {
+        localState.update { it.copy(isProcessingLocalMedia = false, localStatusMessage = null) }
+        throw e
+      } catch (e: Exception) {
+        localState.update {
+          it.copy(
+            isProcessingLocalMedia = false,
+            localStatusMessage = null,
+            localErrorMessage = e.message?.takeIf { m -> m.isNotBlank() } ?: "Local processing failed",
+          )
+        }
+      }
+    }
+  }
+
+  fun exportBackupJson(): String {
+    val encoded = AppBackupCodec.encode(AppBackupSnapshot.fromStore(settings))
+    localState.update { it.copy(backupStatusMessage = "Backup exported", localErrorMessage = null) }
+    return encoded
+  }
+
+  fun importBackupJson(rawJson: String): Boolean {
+    val snapshot = AppBackupCodec.decode(rawJson)
+    if (snapshot == null) {
+      localState.update {
+        it.copy(
+          backupStatusMessage = null,
+          localErrorMessage = "Invalid backup JSON file.",
+        )
+      }
+      return false
+    }
+    AppBackupSnapshot.applyToStore(snapshot, settings)
+    NetworkProxyHelper.proxyUrl = settings.getProxyUrl()
+    SpeedLimitParser.globalLimitBytesPerSecond =
+      SpeedLimitParser.bytesPerSecond(settings.getDownloadSpeedLimit())
+    queueManager.setWifiOnlyEnabled(settings.isWifiOnlyDownloadsEnabled())
+    queueManager.setScheduleConfig(
+      DownloadScheduleConfig(
+        enabled = settings.isScheduleEnabled(),
+        startHour = settings.getScheduleStartHour(),
+        endHour = settings.getScheduleEndHour(),
+        chargingOnly = settings.isChargingOnlyEnabled(),
+      ),
+    )
+    localState.update {
+      it.copy(
+        selectedQuality = settings.getSelectedQuality(),
+        selectedAudioFormat = settings.getAudioFormat(),
+        selectedAudioBitrate = settings.getAudioBitrate(),
+        includeSubtitles = settings.getIncludeSubtitles(),
+        selectedAudioLanguage = settings.getPreferredAudioLanguage(),
+        selectedSubtitleLanguage = settings.getPreferredSubtitleLanguage(),
+        removeSponsors = settings.getRemoveSponsors(),
+        embedAudioMetadata = settings.getEmbedAudioMetadata(),
+        embedLyrics = settings.isEmbedLyricsEnabled(),
+        wifiOnlyDownloads = settings.isWifiOnlyDownloadsEnabled(),
+        autoDownloadShared = settings.getAutoDownloadShared(),
+        useBrowserCookies = settings.isUseBrowserCookiesEnabled(),
+        proxyUrl = settings.getProxyUrl().orEmpty(),
+        downloadSpeedLimit = settings.getDownloadSpeedLimit().orEmpty(),
+        scheduleEnabled = settings.isScheduleEnabled(),
+        scheduleStartHour = settings.getScheduleStartHour(),
+        scheduleEndHour = settings.getScheduleEndHour(),
+        chargingOnlyDownloads = settings.isChargingOnlyEnabled(),
+        stripTrackingParams = settings.isStripTrackingEnabled(),
+        browserSearchEngine = settings.getBrowserSearchEngine(),
+        browserUserAgentProfile = settings.getBrowserUserAgentProfile(),
+        browserCustomUserAgent = settings.getBrowserCustomUserAgent().orEmpty(),
+        opdsCatalogUrl = settings.getOpdsCatalogUrl().orEmpty(),
+        themeMode = settings.getThemeMode(),
+        dynamicColorEnabled = settings.isDynamicColorEnabled(),
+        appLanguage = settings.getAppLanguage(),
+        backupStatusMessage =
+          "Restored: ${snapshot.mediaBookmarks.size} bookmarks, ${snapshot.customSites.size} sites",
+        localErrorMessage = null,
+      )
+    }
+    return true
+  }
+
+  private fun syncScheduleToQueue() {
+    val local = localState.value
+    queueManager.setScheduleConfig(
+      DownloadScheduleConfig(
+        enabled = local.scheduleEnabled,
+        startHour = local.scheduleStartHour,
+        endHour = local.scheduleEndHour,
+        chargingOnly = local.chargingOnlyDownloads,
+      ),
+    )
+  }
+
+  fun renameOrMoveSavedItem(
+    item: DownloadedItem,
+    newBaseName: String?,
+    newSubfolder: String?,
+  ) {
+    viewModelScope.launch {
+      val updated =
+        runCatching { repository.renameOrMoveSavedItem(item, newBaseName, newSubfolder) }
+          .getOrNull()
+      if (updated != null) {
+        localState.update { state ->
+          state.copy(
+            downloadedItems =
+              state.downloadedItems.map { existing ->
+                if (existing.id == item.id || existing.contentUri == item.contentUri) updated else existing
+              },
+            localErrorMessage = null,
+            localStatusMessage = "Saved: ${updated.fileName}",
+          )
+        }
+      } else {
+        localState.update {
+          it.copy(localErrorMessage = "Could not rename or move file.")
+        }
+      }
+    }
+  }
+
   fun onAutoDownloadSharedChanged(enabled: Boolean) {
     settings.setAutoDownloadShared(enabled)
     localState.update { it.copy(autoDownloadShared = enabled) }
@@ -706,14 +1034,81 @@ class MainScreenViewModel(
     }
     settings.setProxyUrl(clean.ifEmpty { null })
     NetworkProxyHelper.proxyUrl = clean.ifEmpty { null }
+    proxyTestJob?.cancel()
     localState.update {
       it.copy(
         proxyUrl = clean,
+        isTestingProxy = false,
+        proxyCheckResult = null,
         localErrorMessage = null,
         localStatusMessage = if (clean.isEmpty()) "Proxy disabled" else "Proxy saved: $clean",
       )
     }
     return true
+  }
+
+  fun clearProxyCheckResult() {
+    proxyTestJob?.cancel()
+    localState.update { it.copy(isTestingProxy = false, proxyCheckResult = null) }
+  }
+
+  fun checkProxyConnection(rawProxyUrl: String) {
+    val clean = rawProxyUrl.trim()
+    proxyTestJob?.cancel()
+    if (clean.isEmpty() || !NetworkProxyHelper.isValidProxyUrl(clean)) {
+      localState.update {
+        it.copy(isTestingProxy = false, proxyCheckResult = ProxyCheckResult.EmptyOrInvalid)
+      }
+      return
+    }
+    proxyTestJob =
+      viewModelScope.launch {
+        localState.update { it.copy(isTestingProxy = true, proxyCheckResult = null) }
+        val result =
+          try {
+            withContext(ioDispatcher) { proxyTester(clean) }
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            ProxyCheckResult.Failure(e.message?.takeIf { it.isNotBlank() } ?: "Connection failed")
+          }
+        localState.update { it.copy(isTestingProxy = false, proxyCheckResult = result) }
+      }
+  }
+
+  fun onDownloadSpeedLimitSaved(rawLimitInput: String): Boolean {
+    when (val parsed = SpeedLimitParser.parse(rawLimitInput)) {
+      SpeedLimitParseResult.Invalid -> {
+        localState.update {
+          it.copy(localErrorMessage = "Invalid speed limit. Enter MB/s (e.g. 2 or 1.5) or leave empty.")
+        }
+        return false
+      }
+      SpeedLimitParseResult.Unlimited -> {
+        settings.setDownloadSpeedLimit(null)
+        SpeedLimitParser.globalLimitBytesPerSecond = null
+        localState.update {
+          it.copy(
+            downloadSpeedLimit = "",
+            localErrorMessage = null,
+            localStatusMessage = "Download speed limit removed",
+          )
+        }
+        return true
+      }
+      is SpeedLimitParseResult.Valid -> {
+        settings.setDownloadSpeedLimit(parsed.limit.normalizedInput)
+        SpeedLimitParser.globalLimitBytesPerSecond = parsed.limit.bytesPerSecond
+        localState.update {
+          it.copy(
+            downloadSpeedLimit = parsed.limit.normalizedInput,
+            localErrorMessage = null,
+            localStatusMessage = "Download speed limit: ${parsed.limit.ytDlpArg}/s",
+          )
+        }
+        return true
+      }
+    }
   }
 
   fun onOpdsCatalogUrlSaved(rawUrl: String) {
@@ -756,13 +1151,19 @@ class MainScreenViewModel(
       return
     }
 
-    val url = UrlParser.normalizeUserUrl(local.urlInput)
-    if (url == null) {
+    val normalizedUrl = UrlParser.normalizeUserUrl(local.urlInput)
+    if (normalizedUrl == null) {
       localState.update {
         it.copy(localErrorMessage = "Please enter a valid URL (http:// or https://).")
       }
       return
     }
+    val url =
+      if (local.stripTrackingParams) {
+        UrlParser.stripTrackingParameters(normalizedUrl)
+      } else {
+        normalizedUrl
+      }
 
     if (UrlParser.isPurePlaylistUrl(url)) {
       if (local.isCutSectionEnabled) {
@@ -796,10 +1197,12 @@ class MainScreenViewModel(
 
     cancelPreviewFetchJob()
     val resolvedTitle =
-      localState.value.videoPreview
-        ?.takeIf { it.sourceUrl == url }
-        ?.title
-        ?.takeIf { it.isNotBlank() }
+      DownloadPathHelper.sanitizeFileNameBase(local.customDownloadTitleInput)
+        ?: localState.value.videoPreview
+          ?.takeIf { it.sourceUrl == url }
+          ?.title
+          ?.takeIf { it.isNotBlank() }
+    val resolvedSubfolder = DownloadPathHelper.sanitizeSubfolderName(local.customDownloadSubfolderInput)
 
     enqueueDownloadRequest(
       DownloadRequestOptions(
@@ -813,6 +1216,9 @@ class MainScreenViewModel(
         embedAudioMetadata = local.embedAudioMetadata,
         audioBitrate = local.selectedAudioBitrate,
         embedLyrics = local.embedLyrics,
+        audioLanguage = local.selectedAudioLanguage,
+        subtitleLanguage = local.selectedSubtitleLanguage,
+        customSubfolder = resolvedSubfolder,
       ),
       clearInputIfIdle = false,
       normalizedInputUrl = url,
@@ -970,6 +1376,9 @@ class MainScreenViewModel(
           embedAudioMetadata = current.embedAudioMetadata,
           audioBitrate = current.selectedAudioBitrate,
           embedLyrics = current.embedLyrics,
+          audioLanguage = current.selectedAudioLanguage,
+          subtitleLanguage = current.selectedSubtitleLanguage,
+          customSubfolder = DownloadPathHelper.sanitizeSubfolderName(current.customDownloadSubfolderInput),
         )
       }
 
@@ -1051,6 +1460,17 @@ class MainScreenViewModel(
 
   fun removeFromQueue(taskId: String) {
     queueManager.removeFromQueue(taskId)
+  }
+
+  fun moveQueuedTaskToTop(taskId: String) {
+    queueManager.moveQueuedTaskToTop(taskId)
+  }
+
+  fun retryLastFailedDownload() {
+    val initState = engineState.value
+    if (initState is EngineInitState.Initializing || initState is EngineInitState.Error) return
+    localState.update { it.copy(localErrorMessage = null) }
+    queueManager.retryLastFailed()
   }
 
   fun pauseDownload() {

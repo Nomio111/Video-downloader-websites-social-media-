@@ -27,6 +27,9 @@ interface SettingsStore {
   fun getCustomSites(): List<QuickSiteShortcut> = emptyList()
   fun setCustomSites(sites: List<QuickSiteShortcut>) = Unit
 
+  fun getHiddenQuickSiteUrls(): Set<String> = emptySet()
+  fun setHiddenQuickSiteUrls(urls: Set<String>) = Unit
+
   fun getBrowserHistory(): List<BrowserHistoryItem> = emptyList()
   fun setBrowserHistory(history: List<BrowserHistoryItem>) = Unit
 
@@ -111,6 +114,42 @@ interface SettingsStore {
 
   fun hasPromptedNotificationPermission(): Boolean = false
   fun setPromptedNotificationPermission(prompted: Boolean) = Unit
+
+  fun isBrowserDarkModeEnabled(): Boolean = false
+  fun setBrowserDarkModeEnabled(enabled: Boolean) = Unit
+
+  fun getPreferredAudioLanguage(): MediaLanguagePreference = MediaLanguagePreference.AUTO
+  fun setPreferredAudioLanguage(language: MediaLanguagePreference) = Unit
+
+  fun getPreferredSubtitleLanguage(): MediaLanguagePreference = MediaLanguagePreference.AUTO
+  fun setPreferredSubtitleLanguage(language: MediaLanguagePreference) = Unit
+
+  fun getDownloadSpeedLimit(): String? = null
+  fun setDownloadSpeedLimit(limit: String?) = Unit
+
+  fun isScheduleEnabled(): Boolean = false
+  fun setScheduleEnabled(enabled: Boolean) = Unit
+
+  fun getScheduleStartHour(): Int = 1
+  fun setScheduleStartHour(hour: Int) = Unit
+
+  fun getScheduleEndHour(): Int = 7
+  fun setScheduleEndHour(hour: Int) = Unit
+
+  fun isChargingOnlyEnabled(): Boolean = false
+  fun setChargingOnlyEnabled(enabled: Boolean) = Unit
+
+  fun isStripTrackingEnabled(): Boolean = true
+  fun setStripTrackingEnabled(enabled: Boolean) = Unit
+
+  fun getBrowserSearchEngine(): BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO
+  fun setBrowserSearchEngine(engine: BrowserSearchEngine) = Unit
+
+  fun getBrowserUserAgentProfile(): BrowserUserAgentProfile = BrowserUserAgentProfile.MOBILE
+  fun setBrowserUserAgentProfile(profile: BrowserUserAgentProfile) = Unit
+
+  fun getBrowserCustomUserAgent(): String? = null
+  fun setBrowserCustomUserAgent(userAgent: String?) = Unit
 }
 
 /** Encodes/decodes custom quick sites as tab-separated lines for SharedPreferences storage. */
@@ -258,6 +297,13 @@ class AppPreferences(context: Context) : SettingsStore {
 
   override fun setCustomSites(sites: List<QuickSiteShortcut>) {
     prefs.edit().putString(KEY_CUSTOM_SITES, QuickSiteCodec.encode(sites)).apply()
+  }
+
+  override fun getHiddenQuickSiteUrls(): Set<String> =
+    prefs.getStringSet(KEY_HIDDEN_QUICK_SITES, emptySet()).orEmpty().toSet()
+
+  override fun setHiddenQuickSiteUrls(urls: Set<String>) {
+    prefs.edit().putStringSet(KEY_HIDDEN_QUICK_SITES, urls.toSet()).apply()
   }
 
   override fun getBrowserHistory(): List<BrowserHistoryItem> =
@@ -513,6 +559,113 @@ class AppPreferences(context: Context) : SettingsStore {
     prefs.edit().putBoolean(KEY_PROMPTED_NOTIF_PERM, prompted).apply()
   }
 
+  override fun isBrowserDarkModeEnabled(): Boolean =
+    prefs.getBoolean(KEY_BROWSER_DARK_MODE, false)
+
+  override fun setBrowserDarkModeEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_BROWSER_DARK_MODE, enabled).apply()
+  }
+
+  override fun getPreferredAudioLanguage(): MediaLanguagePreference {
+    val raw = prefs.getString(KEY_PREFERRED_AUDIO_LANG, null)
+    return MediaLanguagePreference.entries.firstOrNull { it.name == raw }
+      ?: MediaLanguagePreference.AUTO
+  }
+
+  override fun setPreferredAudioLanguage(language: MediaLanguagePreference) {
+    prefs.edit().putString(KEY_PREFERRED_AUDIO_LANG, language.name).apply()
+  }
+
+  override fun getPreferredSubtitleLanguage(): MediaLanguagePreference {
+    val raw = prefs.getString(KEY_PREFERRED_SUBTITLE_LANG, null)
+    return MediaLanguagePreference.entries.firstOrNull { it.name == raw }
+      ?: MediaLanguagePreference.AUTO
+  }
+
+  override fun setPreferredSubtitleLanguage(language: MediaLanguagePreference) {
+    prefs.edit().putString(KEY_PREFERRED_SUBTITLE_LANG, language.name).apply()
+  }
+
+  override fun getDownloadSpeedLimit(): String? =
+    prefs.getString(KEY_DOWNLOAD_SPEED_LIMIT, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+  override fun setDownloadSpeedLimit(limit: String?) {
+    val clean = limit?.trim()?.takeIf { it.isNotEmpty() }
+    prefs.edit().apply {
+      if (clean == null) remove(KEY_DOWNLOAD_SPEED_LIMIT) else putString(KEY_DOWNLOAD_SPEED_LIMIT, clean)
+      apply()
+    }
+  }
+
+  override fun isScheduleEnabled(): Boolean =
+    prefs.getBoolean(KEY_SCHEDULE_ENABLED, false)
+
+  override fun setScheduleEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_SCHEDULE_ENABLED, enabled).apply()
+  }
+
+  override fun getScheduleStartHour(): Int =
+    prefs.getInt(KEY_SCHEDULE_START_HOUR, 1).coerceIn(0, 23)
+
+  override fun setScheduleStartHour(hour: Int) {
+    prefs.edit().putInt(KEY_SCHEDULE_START_HOUR, hour.coerceIn(0, 23)).apply()
+  }
+
+  override fun getScheduleEndHour(): Int =
+    prefs.getInt(KEY_SCHEDULE_END_HOUR, 7).coerceIn(0, 23)
+
+  override fun setScheduleEndHour(hour: Int) {
+    prefs.edit().putInt(KEY_SCHEDULE_END_HOUR, hour.coerceIn(0, 23)).apply()
+  }
+
+  override fun isChargingOnlyEnabled(): Boolean =
+    prefs.getBoolean(KEY_CHARGING_ONLY, false)
+
+  override fun setChargingOnlyEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_CHARGING_ONLY, enabled).apply()
+  }
+
+  override fun isStripTrackingEnabled(): Boolean =
+    prefs.getBoolean(KEY_STRIP_TRACKING, true)
+
+  override fun setStripTrackingEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_STRIP_TRACKING, enabled).apply()
+  }
+
+  override fun getBrowserSearchEngine(): BrowserSearchEngine {
+    val raw = prefs.getString(KEY_BROWSER_SEARCH_ENGINE, null)
+    return BrowserSearchEngine.entries.firstOrNull { it.name == raw }
+      ?: BrowserSearchEngine.DUCKDUCKGO
+  }
+
+  override fun setBrowserSearchEngine(engine: BrowserSearchEngine) {
+    prefs.edit().putString(KEY_BROWSER_SEARCH_ENGINE, engine.name).apply()
+  }
+
+  override fun getBrowserUserAgentProfile(): BrowserUserAgentProfile {
+    val raw = prefs.getString(KEY_BROWSER_USER_AGENT_PROFILE, null)
+    return BrowserUserAgentProfile.entries.firstOrNull { it.name == raw }
+      ?: BrowserUserAgentProfile.MOBILE
+  }
+
+  override fun setBrowserUserAgentProfile(profile: BrowserUserAgentProfile) {
+    prefs.edit().putString(KEY_BROWSER_USER_AGENT_PROFILE, profile.name).apply()
+  }
+
+  override fun getBrowserCustomUserAgent(): String? =
+    prefs.getString(KEY_BROWSER_CUSTOM_USER_AGENT, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+  override fun setBrowserCustomUserAgent(userAgent: String?) {
+    val normalized = userAgent?.trim()?.takeIf { it.isNotEmpty() }
+    prefs.edit().apply {
+      if (normalized == null) {
+        remove(KEY_BROWSER_CUSTOM_USER_AGENT)
+      } else {
+        putString(KEY_BROWSER_CUSTOM_USER_AGENT, normalized)
+      }
+    }.apply()
+  }
+
   private companion object {
     const val KEY_SELECTED_QUALITY = "selected_quality"
     const val KEY_AUDIO_FORMAT = "audio_format"
@@ -521,6 +674,7 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_UPDATE_CHANNEL = "update_channel"
     const val KEY_LAST_AUTO_UPDATE_MS = "last_auto_update_ms"
     const val KEY_CUSTOM_SITES = "custom_quick_sites"
+    const val KEY_HIDDEN_QUICK_SITES = "hidden_quick_sites"
     const val KEY_BROWSER_HISTORY = "browser_history"
     const val KEY_BROWSER_AD_BLOCK = "browser_ad_block"
     const val KEY_BROWSER_CAPTURE_FILTER = "browser_capture_filter"
@@ -550,6 +704,18 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_APP_LANGUAGE = "app_language"
     const val KEY_OPDS_CATALOG_URL = "opds_catalog_url"
     const val KEY_PROMPTED_NOTIF_PERM = "prompted_notif_perm"
+    const val KEY_BROWSER_DARK_MODE = "browser_dark_mode"
+    const val KEY_PREFERRED_AUDIO_LANG = "preferred_audio_lang"
+    const val KEY_PREFERRED_SUBTITLE_LANG = "preferred_subtitle_lang"
+    const val KEY_DOWNLOAD_SPEED_LIMIT = "download_speed_limit"
+    const val KEY_SCHEDULE_ENABLED = "schedule_enabled"
+    const val KEY_SCHEDULE_START_HOUR = "schedule_start_hour"
+    const val KEY_SCHEDULE_END_HOUR = "schedule_end_hour"
+    const val KEY_CHARGING_ONLY = "charging_only"
+    const val KEY_STRIP_TRACKING = "strip_tracking"
+    const val KEY_BROWSER_SEARCH_ENGINE = "browser_search_engine"
+    const val KEY_BROWSER_USER_AGENT_PROFILE = "browser_user_agent_profile"
+    const val KEY_BROWSER_CUSTOM_USER_AGENT = "browser_custom_user_agent"
     const val MAX_HIDDEN_HISTORY_IDS = 500
   }
 }

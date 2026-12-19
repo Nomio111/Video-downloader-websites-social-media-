@@ -12,6 +12,7 @@ import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.MediaBookmark
 import com.example.videodownloader.data.MediaBookmarkCodec
 import com.example.videodownloader.data.MediaBookmarkStoreHelper
+import com.example.videodownloader.data.MediaLanguagePreference
 import com.example.videodownloader.data.SavedMediaKind
 import com.example.videodownloader.data.SettingsStore
 import com.example.videodownloader.data.VideoQuality
@@ -31,6 +32,8 @@ data class CinemaUiState(
   val results: List<CinemaSearchResult> = emptyList(),
   val selectedQuality: VideoQuality = VideoQuality.P720,
   val includeSubtitles: Boolean = false,
+  val selectedAudioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
+  val selectedSubtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
   val removeSponsors: Boolean = false,
   val selectedCategory: CinemaCategory = CinemaCategory.ALL,
   val selectedSource: CinemaSource = CinemaSource.AUTO,
@@ -79,6 +82,8 @@ class CinemaViewModel(
       CinemaUiState(
         selectedQuality = resolveVideoQuality(settings.getSelectedQuality()),
         includeSubtitles = settings.getIncludeSubtitles(),
+        selectedAudioLanguage = settings.getPreferredAudioLanguage(),
+        selectedSubtitleLanguage = settings.getPreferredSubtitleLanguage(),
         removeSponsors = settings.getRemoveSponsors(),
         selectedCategory = settings.getCinemaCategory(),
         selectedSource = settings.getCinemaSource(),
@@ -106,6 +111,8 @@ class CinemaViewModel(
       it.copy(
         selectedQuality = resolveVideoQuality(settings.getSelectedQuality()),
         includeSubtitles = settings.getIncludeSubtitles(),
+        selectedAudioLanguage = settings.getPreferredAudioLanguage(),
+        selectedSubtitleLanguage = settings.getPreferredSubtitleLanguage(),
         removeSponsors = settings.getRemoveSponsors(),
         selectedCategory = settings.getCinemaCategory(),
         selectedSource = settings.getCinemaSource(),
@@ -128,6 +135,16 @@ class CinemaViewModel(
   fun onIncludeSubtitlesChanged(enabled: Boolean) {
     settings.setIncludeSubtitles(enabled)
     _uiState.update { it.copy(includeSubtitles = enabled) }
+  }
+
+  fun onAudioLanguageSelected(language: MediaLanguagePreference) {
+    settings.setPreferredAudioLanguage(language)
+    _uiState.update { it.copy(selectedAudioLanguage = language) }
+  }
+
+  fun onSubtitleLanguageSelected(language: MediaLanguagePreference) {
+    settings.setPreferredSubtitleLanguage(language)
+    _uiState.update { it.copy(selectedSubtitleLanguage = language) }
   }
 
   fun onCategorySelected(category: CinemaCategory) {
@@ -477,6 +494,8 @@ class CinemaViewModel(
       customTitle = item.title,
       removeSponsors = state.removeSponsors,
       origin = DownloadOrigin.MOVIES,
+      audioLanguage = state.selectedAudioLanguage,
+      subtitleLanguage = state.selectedSubtitleLanguage,
     )
   }
 

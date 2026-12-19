@@ -49,8 +49,76 @@ object UrlParser {
     return validateHttpUrl("$defaultScheme$trimmed")
   }
 
+  private val trackingQueryKeys =
+    setOf(
+      "si",
+      "fbclid",
+      "gclid",
+      "yclid",
+      "igshid",
+      "igsh",
+      "ref_src",
+      "mc_cid",
+      "mc_eid",
+      "mkt_tok",
+      "_hsenc",
+      "_hsmi",
+      "spm",
+      "feature",
+    )
+
+  /** Removes common tracking parameters (`utm_*`, `si`, `fbclid`, `yclid`, etc.) while keeping media params. */
+  fun stripTrackingParameters(url: String): String {
+    val trimmed = url.trim()
+    val hashIdx = trimmed.indexOf('#')
+    val beforeHash = if (hashIdx >= 0) trimmed.substring(0, hashIdx) else trimmed
+    val fragment = if (hashIdx >= 0) trimmed.substring(hashIdx) else ""
+    val qIdx = beforeHash.indexOf('?')
+    if (qIdx < 0) return trimmed
+
+    val base = beforeHash.substring(0, qIdx)
+    val rawQuery = beforeHash.substring(qIdx + 1)
+    if (rawQuery.isBlank()) return "$base$fragment"
+
+    val kept =
+      rawQuery
+        .split('&')
+        .filter { part ->
+          if (part.isBlank()) return@filter false
+          val key = part.substringBefore('=').lowercase()
+          !key.startsWith("utm_") && key !in trackingQueryKeys
+        }
+    return if (kept.isEmpty()) {
+      "$base$fragment"
+    } else {
+      "$base?${kept.joinToString("&")}$fragment"
+    }
+  }
+
+  /** Extracts and deduplicates all HTTP(S) or domain-like URLs from multi-line text for batch queueing. */
+  fun extractBatchUrls(
+    rawText: String?,
+    stripTracking: Boolean = true,
+  ): List<String> {
+    if (rawText.isNullOrBlank()) return emptyList()
+    val result = LinkedHashSet<String>()
+    rawText
+      .lineSequence()
+      .flatMap { line -> line.splitToSequence(Regex("""[\s,;]+""")) }
+      .forEach { token ->
+        val cleanToken = token.trim().trimEnd('.', ',', '!', '?', ';', ':', ')', ']', '}', '>')
+        val normalized = normalizeUserUrl(cleanToken) ?: return@forEach
+        val finalUrl = if (stripTracking) stripTrackingParameters(normalized) else normalized
+        result.add(finalUrl)
+      }
+    return result.toList()
+  }
+
   /** Converts browser omnibox input into either a valid HTTP/HTTPS URL or a web search URL. */
-  fun resolveBrowserInput(input: String?): String? {
+  fun resolveBrowserInput(
+    input: String?,
+    searchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
+  ): String? {
     val trimmed = input?.trim().orEmpty()
     if (trimmed.isEmpty()) return null
 
@@ -60,7 +128,7 @@ object UrlParser {
     }
 
     val encodedQuery = URLEncoder.encode(trimmed, "UTF-8")
-    return "https://duckduckgo.com/?q=$encodedQuery"
+    return "${searchEngine.queryUrlPrefix}$encodedQuery"
   }
 
   /** Returns true when the URL clearly points to a playlist/set/channel rather than one video. */

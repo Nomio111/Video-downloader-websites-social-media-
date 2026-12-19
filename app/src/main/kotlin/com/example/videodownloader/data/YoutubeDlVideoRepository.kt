@@ -311,6 +311,7 @@ class YoutubeDlVideoRepository(
             source = outputFile,
             quality = effectiveOptions.quality,
             syncedLrc = fetchedLyrics?.syncedLrc,
+            customSubfolder = effectiveOptions.customSubfolder,
           )
         send(DownloadEvent.Completed(item))
       } finally {
@@ -495,6 +496,228 @@ class YoutubeDlVideoRepository(
           appContext.contentResolver.delete(uri, null, null) > 0
         }
       }.getOrDefault(false)
+    }
+
+  override suspend fun renameOrMoveSavedItem(
+    item: DownloadedItem,
+    newBaseName: String?,
+    newSubfolder: String?,
+  ): DownloadedItem? =
+    withContext(Dispatchers.IO) {
+      val targetName = DownloadPathHelper.resolveTargetFileName(newBaseName, item.fileName)
+      val cleanSubfolder = DownloadPathHelper.sanitizeSubfolderName(newSubfolder)
+      val uri = runCatching { Uri.parse(item.contentUri) }.getOrNull() ?: return@withContext null
+
+      if (uri.scheme == "file") {
+        return@withContext renameOrMoveLegacyFile(item, uri, targetName, cleanSubfolder)
+      }
+      if (DocumentsContract.isDocumentUri(appContext, uri)) {
+        return@withContext renameOrMoveSafDocument(item, uri, targetName, cleanSubfolder)
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        return@withContext renameOrMoveMediaStoreItem(item, uri, targetName, cleanSubfolder)
+      }
+      null
+    }
+
+  private fun renameOrMoveMediaStoreItem(
+    item: DownloadedItem,
+    uri: Uri,
+    targetName: String,
+    cleanSubfolder: String?,
+  ): DownloadedItem? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    val baseLocation =
+      item.savedLocation
+        .replace('\\', '/')
+        .substringBefore("VideoDownloader")
+        .trimEnd('/')
+        .let { prefix -> if (prefix.isEmpty()) "Movies/VideoDownloader" else "$prefix/VideoDownloader" }
+    val newRelativePath = DownloadPathHelper.appendSubfolder(baseLocation, cleanSubfolder)
+    val values =
+      ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, newRelativePath)
+      }
+    return runCatching {
+      val updated = appContext.contentResolver.update(uri, values, null, null)
+      if (updated <= 0) return@runCatching null
+      val actualName =
+        appContext.contentResolver
+          .query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+          ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+          ?.takeIf { it.isNotBlank() } ?: targetName
+      item.copy(fileName = actualName, savedLocation = newRelativePath)
+    }.getOrNull()
+  }
+
+  private fun renameOrMoveSafDocument(
+    item: DownloadedItem,
+    docUri: Uri,
+    targetName: String,
+    cleanSubfolder: String?,
+  ): DownloadedItem? {
+    val resolver = appContext.contentResolver
+    val treeUriString = settingsStore?.getDownloadFolderUri()
+    val folderLabel =
+      settingsStore?.getDownloadFolderLabel()
+        ?: treeUriString?.let { DownloadFolderHelper.formatSafTreeFolderLabel(it) }
+        ?: item.savedLocation.substringBefore("VideoDownloader").ifBlank { "Custom folder" }
+
+    return runCatching {
+      var activeUri = docUri
+      var activeName = item.fileName
+      if (targetName != item.fileName) {
+        val renamedUri = DocumentsContract.renameDocument(resolver, activeUri, targetName) ?: activeUri
+        activeUri = renamedUri
+        activeName = targetName
+      }
+      val desiredLocation =
+        if (cleanSubfolder != null) "$folderLabel/$cleanSubfolder" else folderLabel
+      if (!treeUriString.isNullOrBlank() && desiredLocation != item.savedLocation) {
+        val treeUri = Uri.parse(treeUriString)
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+        val targetParentUri = findOrCreateSafDirectory(resolver, treeUri, rootDocUri, cleanSubfolder)
+        val copiedUri = DocumentsContract.createDocument(resolver, targetParentUri, item.mimeType, activeName)
+        if (copiedUri != null) {
+          resolver.openInputStream(activeUri)?.use { input ->
+            resolver.openOutputStream(copiedUri)?.use { output -> input.copyTo(output) }
+          } ?: throw IllegalStateException("Could not copy SAF document")
+          runCatching { DocumentsContract.deleteDocument(resolver, activeUri) }
+          activeUri = copiedUri
+        }
+      }
+      item.copy(
+        id = activeUri.toString(),
+        fileName = activeName,
+        contentUri = activeUri.toString(),
+        savedLocation = desiredLocation,
+      )
+    }.getOrNull()
+  }
+
+  private fun renameOrMoveLegacyFile(
+    item: DownloadedItem,
+    uri: Uri,
+    targetName: String,
+    cleanSubfolder: String?,
+  ): DownloadedItem? {
+    val oldFile = uri.path?.let(::File) ?: return null
+    if (!oldFile.isFile) return null
+    val vdDir =
+      generateSequence(oldFile.parentFile) { it.parentFile }
+        .firstOrNull { it.name.equals("VideoDownloader", ignoreCase = true) }
+        ?: oldFile.parentFile
+        ?: return null
+    val targetDir =
+      if (cleanSubfolder != null) File(vdDir, cleanSubfolder).apply { mkdirs() } else vdDir
+    val destFile = File(targetDir, targetName)
+    return runCatching {
+      if (destFile.canonicalPath != oldFile.canonicalPath) {
+        if (!oldFile.renameTo(destFile)) {
+          oldFile.copyTo(destFile, overwrite = true)
+          oldFile.delete()
+        }
+      }
+      val newUri =
+        runCatching {
+          FileProvider.getUriForFile(
+            appContext,
+            "${appContext.packageName}.fileprovider",
+            destFile,
+          )
+        }.getOrElse { Uri.fromFile(destFile) }
+      val baseLocation =
+        item.savedLocation.substringBefore("VideoDownloader").trimEnd('/') + "/VideoDownloader"
+      item.copy(
+        id = destFile.absolutePath,
+        fileName = destFile.name,
+        contentUri = newUri.toString(),
+        savedLocation = DownloadPathHelper.appendSubfolder(baseLocation, cleanSubfolder),
+      )
+    }.getOrNull()
+  }
+
+  override suspend fun postProcessSavedItem(
+    item: DownloadedItem,
+    request: MediaPostProcessRequest,
+  ): DownloadedItem =
+    withContext(Dispatchers.IO) {
+      val ffmpegBin = File(appContext.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+      if (!ffmpegBin.isFile) {
+        throw IllegalStateException("FFmpeg binary is not available on this device.")
+      }
+      val workDir = File(appContext.cacheDir, "post_process_${System.currentTimeMillis()}").apply { mkdirs() }
+      val logFile = File(workDir, "ffmpeg.log")
+      try {
+        val ext = item.fileName.substringAfterLast('.', "mp4").ifBlank { "mp4" }
+        val inputFile = File(workDir, "source.$ext")
+        val uri = Uri.parse(item.contentUri)
+        if (uri.scheme == "file") {
+          val local = uri.path?.let(::File) ?: throw IllegalStateException("Source file not found")
+          local.copyTo(inputFile, overwrite = true)
+        } else {
+          appContext.contentResolver.openInputStream(uri)?.use { input ->
+            inputFile.outputStream().use { output -> input.copyTo(output) }
+          } ?: throw IllegalStateException("Could not open source file")
+        }
+
+        val spec =
+          LocalMediaPostProcessor.buildSpec(
+            inputFile = inputFile,
+            outputFileBase = item.fileName.substringBeforeLast('.'),
+            request = request,
+          )
+        val outputFile = File(workDir, spec.outputFileName)
+        val cmd = buildList {
+          add(ffmpegBin.absolutePath)
+          addAll(spec.args)
+          add(outputFile.absolutePath)
+        }
+        val packagesDir = File(appContext.noBackupFilesDir, "youtubedl-android/packages")
+        val ldLibraryPath =
+          packagesDir
+            .listFiles()
+            ?.mapNotNull { pkg -> File(pkg, "usr/lib").takeIf { it.isDirectory }?.absolutePath }
+            ?.joinToString(":")
+            .orEmpty()
+
+        val process =
+          ProcessBuilder(cmd).apply {
+            redirectErrorStream(true)
+            redirectOutput(logFile)
+            if (ldLibraryPath.isNotBlank()) {
+              val existingLd = environment()["LD_LIBRARY_PATH"]
+              environment()["LD_LIBRARY_PATH"] =
+                if (existingLd.isNullOrBlank()) ldLibraryPath else "$ldLibraryPath:$existingLd"
+            }
+          }.start()
+
+        val deadlineMs = System.currentTimeMillis() + 10 * 60_000L
+        while (!process.waitFor(200L, TimeUnit.MILLISECONDS)) {
+          if (System.currentTimeMillis() > deadlineMs) {
+            process.destroyForcibly()
+            throw IllegalStateException("FFmpeg processing timed out.")
+          }
+        }
+        val exitCode = process.exitValue()
+        if (exitCode != 0 || !outputFile.isFile || outputFile.length() <= 0L) {
+          val tail = runCatching { logFile.takeIf { it.isFile }?.readText()?.takeLast(300) }.getOrNull()
+          throw IllegalStateException(
+            "FFmpeg failed (exit $exitCode)${if (!tail.isNullOrBlank()) ": $tail" else ""}",
+          )
+        }
+
+        val existingSubfolder = DownloadPathHelper.extractSubfolderFromLocation(item.savedLocation)
+        saveToPublicStorage(
+          source = outputFile,
+          quality = spec.outputQuality,
+          customSubfolder = existingSubfolder.takeIf { it.isNotBlank() },
+        )
+      } finally {
+        runCatching { workDir.deleteRecursively() }
+      }
     }
 
   override fun hasCookies(): Boolean = cookiesFile.isFile && cookiesFile.length() > 0L
@@ -1699,6 +1922,9 @@ class YoutubeDlVideoRepository(
     NetworkProxyHelper.parseProxy(NetworkProxyHelper.proxyUrl)?.let { parsed ->
       request.addOption("--proxy", parsed.normalizedUrl)
     }
+    SpeedLimitParser.ytDlpLimitRateArg(settingsStore?.getDownloadSpeedLimit())?.let { rateArg ->
+      request.addOption("--limit-rate", rateArg)
+    }
     if (enableEjsRemote && isYouTubeTarget(targetUrl)) {
       request.addOption("--remote-components", "ejs:github")
     }
@@ -1784,6 +2010,9 @@ class YoutubeDlVideoRepository(
       }
 
       if (options.quality.isAudioOnly) {
+        buildAudioOnlyFormatSelector(options.audioLanguage)?.let { audioSelector ->
+          addOption("-f", audioSelector)
+        }
         addOption("-x")
         addOption("--audio-format", options.audioFormat.ytDlpValue)
         if (options.audioFormat != AudioFormat.FLAC) {
@@ -1819,18 +2048,18 @@ class YoutubeDlVideoRepository(
           "VideoConvertor:-an -vf fps=15,scale='min($heightLimit,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse -loop 0",
         )
       } else {
-        val heightFilter = options.quality.maxHeight?.let { "[height<=$it]" } ?: ""
         addOption(
           "-f",
-          "bestvideo$heightFilter[ext=mp4]+bestaudio[ext=m4a]/" +
-            "bestvideo$heightFilter+bestaudio/" +
-            "best$heightFilter[ext=mp4]/best$heightFilter/best",
+          buildVideoFormatSelector(
+            quality = options.quality,
+            audioLanguage = options.audioLanguage,
+          ),
         )
         addOption("--merge-output-format", "mp4")
         if (options.includeSubtitles) {
           addOption("--write-subs")
           addOption("--write-auto-subs")
-          addOption("--sub-langs", "ru.*,en.*,ru,en")
+          addOption("--sub-langs", resolveSubtitleLangsArg(options.subtitleLanguage))
           addOption("--embed-subs")
         }
       }
@@ -2062,7 +2291,12 @@ class YoutubeDlVideoRepository(
           "Pictures/VideoDownloader",
       )
     dirs.forEach { (dir, label) ->
-      dir.listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { file ->
+      if (!dir.isDirectory) return@forEach
+      dir.walkTopDown().maxDepth(3).filter { it.isFile && it.length() > 0L }.forEach { file ->
+        val relSub =
+          runCatching { file.parentFile?.relativeTo(dir)?.path?.replace('\\', '/') }.getOrNull()
+            ?.takeIf { it.isNotBlank() && it != "." }
+        val resolvedLabel = if (relSub != null) "$label/$relSub" else label
         val contentUri =
           runCatching {
             FileProvider.getUriForFile(
@@ -2079,7 +2313,7 @@ class YoutubeDlVideoRepository(
               contentUri = contentUri.toString(),
               mimeType = guessMimeType(file.extension),
               sizeBytes = file.length(),
-              savedLocation = label,
+              savedLocation = resolvedLabel,
             )
       }
     }
@@ -2105,6 +2339,20 @@ class YoutubeDlVideoRepository(
         DocumentsContract.Document.COLUMN_LAST_MODIFIED,
       )
     val items = mutableListOf<Pair<Long, DownloadedItem>>()
+    collectSafDirectoryItems(treeUri, treeDocId, label, projection, depth = 0, items = items)
+    return items
+  }
+
+  private fun collectSafDirectoryItems(
+    treeUri: Uri,
+    parentDocId: String,
+    folderLabel: String,
+    projection: Array<String>,
+    depth: Int,
+    items: MutableList<Pair<Long, DownloadedItem>>,
+  ) {
+    if (depth > 2) return
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
     runCatching {
       appContext.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
         val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
@@ -2118,6 +2366,17 @@ class YoutubeDlVideoRepository(
           val docId = cursor.getString(idCol) ?: continue
           val name = cursor.getString(nameCol) ?: continue
           val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+          if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+            collectSafDirectoryItems(
+              treeUri = treeUri,
+              parentDocId = docId,
+              folderLabel = "$folderLabel/$name",
+              projection = projection,
+              depth = depth + 1,
+              items = items,
+            )
+            continue
+          }
           val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
           val modified = if (modCol >= 0 && !cursor.isNull(modCol)) cursor.getLong(modCol) else 0L
           if (!DownloadFolderHelper.isVisibleMediaDocument(name, mime, size)) continue
@@ -2132,12 +2391,11 @@ class YoutubeDlVideoRepository(
                 contentUri = docUri.toString(),
                 mimeType = resolvedMime,
                 sizeBytes = size,
-                savedLocation = label,
+                savedLocation = folderLabel,
               )
         }
       }
     }
-    return items
   }
 
   private fun guessMimeType(ext: String): String =
@@ -2169,7 +2427,9 @@ class YoutubeDlVideoRepository(
     source: File,
     quality: VideoQuality,
     syncedLrc: String? = null,
+    customSubfolder: String? = null,
   ): DownloadedItem {
+    val cleanSubfolder = DownloadPathHelper.sanitizeSubfolderName(customSubfolder)
     val mimeType =
       if (quality.isAudioOnly && source.extension.equals("webm", ignoreCase = true)) {
         "audio/webm"
@@ -2180,7 +2440,15 @@ class YoutubeDlVideoRepository(
     val displayName = source.name
     val customTreeUri = settingsStore?.getDownloadFolderUri()
     if (!customTreeUri.isNullOrBlank()) {
-      return saveToCustomTree(source, mimeType, fileSize, displayName, customTreeUri, syncedLrc)
+      return saveToCustomTree(
+        source = source,
+        mimeType = mimeType,
+        fileSize = fileSize,
+        displayName = displayName,
+        treeUriString = customTreeUri,
+        syncedLrc = syncedLrc,
+        customSubfolder = cleanSubfolder,
+      )
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -2193,13 +2461,14 @@ class YoutubeDlVideoRepository(
           quality.isAudioOnly -> MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
           else -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         }
-      val relativePath =
+      val baseRelativePath =
         when {
           isDocument -> "${Environment.DIRECTORY_DOWNLOADS}/VideoDownloader"
           isGif -> "${Environment.DIRECTORY_PICTURES}/VideoDownloader"
           quality.isAudioOnly -> "${Environment.DIRECTORY_MUSIC}/VideoDownloader"
           else -> "${Environment.DIRECTORY_MOVIES}/VideoDownloader"
         }
+      val relativePath = DownloadPathHelper.appendSubfolder(baseRelativePath, cleanSubfolder)
       val values =
         ContentValues().apply {
           put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
@@ -2263,7 +2532,10 @@ class YoutubeDlVideoRepository(
           else -> Environment.DIRECTORY_MOVIES
         },
       )
-    val targetDir = File(baseDir, "VideoDownloader").apply { mkdirs() }
+    val targetDir =
+      File(baseDir, DownloadPathHelper.appendSubfolder("VideoDownloader", cleanSubfolder)).apply {
+        mkdirs()
+      }
     val destFile = File(targetDir, displayName)
     source.copyTo(destFile, overwrite = true)
     if (!isDocument && !isGif && quality.isAudioOnly && !syncedLrc.isNullOrBlank()) {
@@ -2280,13 +2552,14 @@ class YoutubeDlVideoRepository(
             destFile,
           )
         }.getOrElse { Uri.fromFile(destFile) }
-    val folderName =
+    val baseFolderName =
       when {
         isDocument -> "Download/VideoDownloader"
         isGif -> "Pictures/VideoDownloader"
         quality.isAudioOnly -> "Music/VideoDownloader"
         else -> "Movies/VideoDownloader"
       }
+    val folderName = DownloadPathHelper.appendSubfolder(baseFolderName, cleanSubfolder)
     return DownloadedItem(
       id = scannedUri.toString(),
       fileName = displayName,
@@ -2304,6 +2577,7 @@ class YoutubeDlVideoRepository(
     displayName: String,
     treeUriString: String,
     syncedLrc: String? = null,
+    customSubfolder: String? = null,
   ): DownloadedItem {
     val treeUri = Uri.parse(treeUriString)
     val resolver = appContext.contentResolver
@@ -2316,7 +2590,12 @@ class YoutubeDlVideoRepository(
       } catch (e: Exception) {
         throw IllegalStateException("Cannot access selected folder '$folderLabel'", e)
       }
-    val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+    val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+    val cleanSubfolder = DownloadPathHelper.sanitizeSubfolderName(customSubfolder)
+    val parentDocUri =
+      findOrCreateSafDirectory(resolver, treeUri, rootDocUri, cleanSubfolder)
+    val savedLocationLabel =
+      if (cleanSubfolder != null) "$folderLabel/$cleanSubfolder" else folderLabel
     val docUri =
       try {
         DocumentsContract.createDocument(resolver, parentDocUri, mimeType, displayName)
@@ -2371,8 +2650,63 @@ class YoutubeDlVideoRepository(
       contentUri = docUri.toString(),
       mimeType = mimeType,
       sizeBytes = fileSize,
-      savedLocation = folderLabel,
+      savedLocation = savedLocationLabel,
     )
+  }
+
+  private fun findOrCreateSafDirectory(
+    resolver: android.content.ContentResolver,
+    treeUri: Uri,
+    rootDocUri: Uri,
+    subfolderPath: String?,
+  ): Uri {
+    val clean = DownloadPathHelper.sanitizeSubfolderName(subfolderPath) ?: return rootDocUri
+    var currentParentUri = rootDocUri
+    var currentParentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+    for (segment in clean.split('/')) {
+      val existingChildId =
+        runCatching {
+          val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, currentParentDocId)
+          resolver.query(
+            childrenUri,
+            arrayOf(
+              DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+              DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+              DocumentsContract.Document.COLUMN_MIME_TYPE,
+            ),
+            null,
+            null,
+            null,
+          )?.use { cursor ->
+            while (cursor.moveToNext()) {
+              val name = cursor.getString(1)
+              val mime = cursor.getString(2)
+              if (name.equals(segment, ignoreCase = true) && mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                return@use cursor.getString(0)
+              }
+            }
+            null
+          }
+        }.getOrNull()
+
+      if (existingChildId != null) {
+        currentParentDocId = existingChildId
+        currentParentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, existingChildId)
+      } else {
+        val createdUri =
+          runCatching {
+            DocumentsContract.createDocument(
+              resolver,
+              currentParentUri,
+              DocumentsContract.Document.MIME_TYPE_DIR,
+              segment,
+            )
+          }.getOrNull() ?: return currentParentUri
+        currentParentUri = createdUri
+        currentParentDocId = runCatching { DocumentsContract.getDocumentId(createdUri) }.getOrDefault(currentParentDocId)
+      }
+    }
+    return currentParentUri
   }
 
   private fun saveLrcSidecarMediaStore(
@@ -2427,3 +2761,53 @@ class YoutubeDlVideoRepository(
     const val GIF_CONVERSION_TIMEOUT_MS = 5 * 60_000L
   }
 }
+
+internal fun buildVideoFormatSelector(
+  quality: VideoQuality,
+  audioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
+): String {
+  val heightFilter = quality.maxHeight?.let { "[height<=$it]" } ?: ""
+  val defaultSelector =
+    "bestvideo$heightFilter[ext=mp4]+bestaudio[ext=m4a]/" +
+      "bestvideo$heightFilter+bestaudio/" +
+      "best$heightFilter[ext=mp4]/best$heightFilter/best"
+  val audioLangFilter =
+    when (audioLanguage) {
+      MediaLanguagePreference.AUTO -> return defaultSelector
+      MediaLanguagePreference.RU -> "[language^=ru]"
+      MediaLanguagePreference.EN -> "[language^=en]"
+      MediaLanguagePreference.ORIGINAL -> "[format_note*=original]"
+    }
+  val preferredPart =
+    "bestvideo$heightFilter[ext=mp4]+bestaudio$audioLangFilter/" +
+      "bestvideo$heightFilter+bestaudio$audioLangFilter/"
+  val originalFallback =
+    if (audioLanguage == MediaLanguagePreference.ORIGINAL) {
+      "bestvideo$heightFilter[ext=mp4]+bestaudio[language_preference>0]/" +
+        "bestvideo$heightFilter+bestaudio[language_preference>0]/"
+    } else {
+      ""
+    }
+  return "$preferredPart$originalFallback$defaultSelector"
+}
+
+internal fun buildAudioOnlyFormatSelector(
+  audioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
+): String? =
+  when (audioLanguage) {
+    MediaLanguagePreference.AUTO -> null
+    MediaLanguagePreference.RU -> "bestaudio[language^=ru]/bestaudio[ext=m4a]/bestaudio/best"
+    MediaLanguagePreference.EN -> "bestaudio[language^=en]/bestaudio[ext=m4a]/bestaudio/best"
+    MediaLanguagePreference.ORIGINAL ->
+      "bestaudio[format_note*=original]/bestaudio[language_preference>0]/bestaudio[ext=m4a]/bestaudio/best"
+  }
+
+internal fun resolveSubtitleLangsArg(
+  subtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
+): String =
+  when (subtitleLanguage) {
+    MediaLanguagePreference.AUTO -> "ru.*,en.*,ru,en"
+    MediaLanguagePreference.RU -> "ru.*,ru"
+    MediaLanguagePreference.EN -> "en.*,en"
+    MediaLanguagePreference.ORIGINAL -> "orig.*,orig"
+  }

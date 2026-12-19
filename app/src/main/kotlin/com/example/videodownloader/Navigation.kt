@@ -519,9 +519,13 @@ private fun VideoDownloaderShell(
               selectedAudioFormat = mainState.selectedAudioFormat,
               selectedAudioBitrate = mainState.selectedAudioBitrate,
               includeSubtitles = mainState.includeSubtitles,
+              selectedAudioLanguage = mainState.selectedAudioLanguage,
+              selectedSubtitleLanguage = mainState.selectedSubtitleLanguage,
               removeSponsors = mainState.removeSponsors,
               embedAudioMetadata = mainState.embedAudioMetadata,
               embedLyrics = mainState.embedLyrics,
+              userAgentProfile = mainState.browserUserAgentProfile,
+              customUserAgent = mainState.browserCustomUserAgent,
               onQualitySelected = mainViewModel::onQualitySelected,
               onAudioFormatSelected = mainViewModel::onAudioFormatSelected,
               onEnqueueDownload = { options ->

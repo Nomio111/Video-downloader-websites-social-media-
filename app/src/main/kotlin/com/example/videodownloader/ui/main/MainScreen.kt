@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,8 +38,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
@@ -46,10 +49,17 @@ import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -61,6 +71,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -121,12 +133,20 @@ import com.example.videodownloader.data.AppReleaseInfo
 import com.example.videodownloader.data.AppThemeMode
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.BrowserSearchEngine
+import com.example.videodownloader.data.BrowserUserAgentProfile
 import com.example.videodownloader.data.DownloadFolderHelper
+import com.example.videodownloader.data.DownloadPathHelper
+import com.example.videodownloader.data.DownloadScheduleConfig
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
+import com.example.videodownloader.data.MediaLanguagePreference
+import com.example.videodownloader.data.MediaPostProcessRequest
 import com.example.videodownloader.data.PlaylistEntry
 import com.example.videodownloader.data.PlaylistInfo
+import com.example.videodownloader.data.ProxyCheckResult
 import com.example.videodownloader.data.QueuedDownloadTask
+import com.example.videodownloader.data.SpeedLimitParser
 import com.example.videodownloader.data.TimeRangeParseResult
 import com.example.videodownloader.data.TimeRangeParser
 import com.example.videodownloader.data.UrlParser
@@ -138,6 +158,7 @@ import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.RemoteImageCache
+import com.example.videodownloader.ui.common.ScrollableChipRow
 import com.example.videodownloader.ui.common.localizedLabel
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
 import java.io.File
@@ -220,6 +241,8 @@ fun MainScreen(
   var pendingPlaylistStart by remember { mutableStateOf(false) }
   var pendingInstallApkFile by remember { mutableStateOf<File?>(null) }
   var pendingDeleteItem by remember { mutableStateOf<DownloadedItem?>(null) }
+  var pendingRenameItem by remember { mutableStateOf<DownloadedItem?>(null) }
+  var pendingPostProcessItem by remember { mutableStateOf<DownloadedItem?>(null) }
 
   val unknownSourcesLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -306,6 +329,31 @@ fun MainScreen(
         runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
         val label = DownloadFolderHelper.resolveTreeDisplayLabel(context, uri)
         viewModel.onDownloadFolderSelected(uri.toString(), label)
+      }
+    }
+
+  val exportBackupLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+      if (uri != null) {
+        runCatching {
+          val payload = viewModel.exportBackupJson()
+          context.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(payload.toByteArray(Charsets.UTF_8))
+          }
+        }
+      }
+    }
+
+  val importBackupLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri != null) {
+        val raw =
+          runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+          }.getOrNull()
+        if (!raw.isNullOrBlank()) {
+          viewModel.importBackupJson(raw)
+        }
       }
     }
 
@@ -396,6 +444,8 @@ fun MainScreen(
     onAudioFormatSelected = viewModel::onAudioFormatSelected,
     onAudioBitrateSelected = viewModel::onAudioBitrateSelected,
     onIncludeSubtitlesChanged = viewModel::onIncludeSubtitlesChanged,
+    onAudioLanguageSelected = viewModel::onAudioLanguageSelected,
+    onSubtitleLanguageSelected = viewModel::onSubtitleLanguageSelected,
     onRemoveSponsorsChanged = viewModel::onRemoveSponsorsChanged,
     onEmbedAudioMetadataChanged = viewModel::onEmbedAudioMetadataChanged,
     onEmbedLyricsChanged = viewModel::onEmbedLyricsChanged,
@@ -419,6 +469,8 @@ fun MainScreen(
     onDownloadSelectedPlaylist = { launchPlaylistDownloadWithPermissions() },
     onClearQueue = viewModel::clearQueue,
     onRemoveFromQueue = viewModel::removeFromQueue,
+    onMoveQueuedTaskToTop = viewModel::moveQueuedTaskToTop,
+    onRetryLastFailed = viewModel::retryLastFailedDownload,
     onDismissCompletedBanner = viewModel::dismissCompletedBanner,
     onAttachCookiesClicked = { cookiesPickerLauncher.launch(arrayOf("text/plain", "*/*")) },
     onClearCookiesClicked = viewModel::onClearCookies,
@@ -468,6 +520,20 @@ fun MainScreen(
       }
     },
     onDeleteItem = { item -> pendingDeleteItem = item },
+    onRenameMoveItem = { item -> pendingRenameItem = item },
+    onPostProcessItem = { item -> pendingPostProcessItem = item },
+    onEnqueueBatchUrls = { raw -> viewModel.enqueueBatchUrls(raw) },
+    onStripTrackingParamsChanged = viewModel::onStripTrackingParamsChanged,
+    onBrowserSearchEngineSelected = viewModel::onBrowserSearchEngineSelected,
+    onBrowserUserAgentProfileSelected = viewModel::onBrowserUserAgentProfileSelected,
+    onBrowserCustomUserAgentSaved = viewModel::onBrowserCustomUserAgentSaved,
+    onExportBackupClicked = { exportBackupLauncher.launch("videodownloader-backup.json") },
+    onImportBackupClicked = { importBackupLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+    onCustomDownloadTitleChanged = viewModel::onCustomDownloadTitleChanged,
+    onCustomDownloadSubfolderChanged = viewModel::onCustomDownloadSubfolderChanged,
+    onScheduleEnabledChanged = viewModel::onScheduleEnabledChanged,
+    onScheduleWindowChanged = viewModel::onScheduleWindowChanged,
+    onChargingOnlyDownloadsChanged = viewModel::onChargingOnlyDownloadsChanged,
     onOpenUrlInBrowser = onOpenUrlInBrowser,
     bottomBar = bottomBar,
     showSnackbarHost = showSnackbarHost,
@@ -475,6 +541,9 @@ fun MainScreen(
     onHistoryFilterSelected = viewModel::onHistoryFilterSelected,
     onHistorySearchQueryChanged = viewModel::onHistorySearchQueryChanged,
     onProxyUrlSaved = viewModel::onProxyUrlSaved,
+    onCheckProxyClicked = viewModel::checkProxyConnection,
+    onProxyInputEditedOrCleared = viewModel::clearProxyCheckResult,
+    onDownloadSpeedLimitSaved = viewModel::onDownloadSpeedLimitSaved,
     onOpdsCatalogUrlSaved = viewModel::onOpdsCatalogUrlSaved,
     onThemeModeSelected = viewModel::onThemeModeSelected,
     onDynamicColorChanged = viewModel::onDynamicColorChanged,
@@ -503,6 +572,28 @@ fun MainScreen(
           Text(stringResource(R.string.action_cancel))
         }
       },
+    )
+  }
+
+  pendingRenameItem?.let { item ->
+    RenameMoveFileDialog(
+      item = item,
+      onConfirm = { newBaseName, newSubfolder ->
+        pendingRenameItem = null
+        viewModel.renameOrMoveSavedItem(item, newBaseName, newSubfolder)
+      },
+      onDismiss = { pendingRenameItem = null },
+    )
+  }
+
+  pendingPostProcessItem?.let { item ->
+    PostProcessVideoDialog(
+      item = item,
+      onRun = { request ->
+        pendingPostProcessItem = null
+        viewModel.postProcessSavedItem(item, request)
+      },
+      onDismiss = { pendingPostProcessItem = null },
     )
   }
 }
@@ -534,6 +625,31 @@ internal fun GlobalEngineSettingsSheetHost(
         runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
         val label = DownloadFolderHelper.resolveTreeDisplayLabel(context, uri)
         viewModel.onDownloadFolderSelected(uri.toString(), label)
+      }
+    }
+
+  val exportBackupLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+      if (uri != null) {
+        runCatching {
+          val payload = viewModel.exportBackupJson()
+          context.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(payload.toByteArray(Charsets.UTF_8))
+          }
+        }
+      }
+    }
+
+  val importBackupLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri != null) {
+        val raw =
+          runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+          }.getOrNull()
+        if (!raw.isNullOrBlank()) {
+          viewModel.importBackupJson(raw)
+        }
       }
     }
 
@@ -570,10 +686,22 @@ internal fun GlobalEngineSettingsSheetHost(
       onResetDownloadFolderClicked = viewModel::onResetDownloadFolder,
       onShowCookiesHelp = { showCookiesHelpDialog = true },
       onProxyUrlSaved = viewModel::onProxyUrlSaved,
+      onCheckProxyClicked = viewModel::checkProxyConnection,
+      onProxyInputEditedOrCleared = viewModel::clearProxyCheckResult,
+      onDownloadSpeedLimitSaved = viewModel::onDownloadSpeedLimitSaved,
       onOpdsCatalogUrlSaved = viewModel::onOpdsCatalogUrlSaved,
       onThemeModeSelected = viewModel::onThemeModeSelected,
       onDynamicColorChanged = viewModel::onDynamicColorChanged,
       onAppLanguageSelected = viewModel::onAppLanguageSelected,
+      onScheduleEnabledChanged = viewModel::onScheduleEnabledChanged,
+      onScheduleWindowChanged = viewModel::onScheduleWindowChanged,
+      onChargingOnlyDownloadsChanged = viewModel::onChargingOnlyDownloadsChanged,
+      onStripTrackingParamsChanged = viewModel::onStripTrackingParamsChanged,
+      onBrowserSearchEngineSelected = viewModel::onBrowserSearchEngineSelected,
+      onBrowserUserAgentProfileSelected = viewModel::onBrowserUserAgentProfileSelected,
+      onBrowserCustomUserAgentSaved = viewModel::onBrowserCustomUserAgentSaved,
+      onExportBackupClicked = { exportBackupLauncher.launch("videodownloader-backup.json") },
+      onImportBackupClicked = { importBackupLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
     )
   }
 
@@ -595,6 +723,8 @@ internal fun MainScreenContent(
   onQualitySelected: (VideoQuality) -> Unit,
   onAudioFormatSelected: (AudioFormat) -> Unit,
   onIncludeSubtitlesChanged: (Boolean) -> Unit,
+  onAudioLanguageSelected: (MediaLanguagePreference) -> Unit = {},
+  onSubtitleLanguageSelected: (MediaLanguagePreference) -> Unit = {},
   onAutoDownloadSharedChanged: (Boolean) -> Unit,
   onUpdateChannelSelected: (EngineUpdateChannel) -> Unit,
   onDownloadClicked: () -> Unit,
@@ -624,6 +754,8 @@ internal fun MainScreenContent(
   onDismissPlaylistPreview: () -> Unit = {},
   onDownloadSelectedPlaylist: () -> Unit = {},
   onClearQueue: () -> Unit = {},
+  onMoveQueuedTaskToTop: (String) -> Unit = {},
+  onRetryLastFailed: () -> Unit = {},
   onRemoveSponsorsChanged: (Boolean) -> Unit = {},
   onEmbedAudioMetadataChanged: (Boolean) -> Unit = {},
   onEmbedLyricsChanged: (Boolean) -> Unit = {},
@@ -648,15 +780,37 @@ internal fun MainScreenContent(
   onHistoryFilterSelected: (HistoryMediaFilter) -> Unit = {},
   onHistorySearchQueryChanged: (String) -> Unit = {},
   onProxyUrlSaved: (String) -> Boolean = { true },
+  onCheckProxyClicked: (String) -> Unit = {},
+  onProxyInputEditedOrCleared: () -> Unit = {},
+  onDownloadSpeedLimitSaved: (String) -> Boolean = { true },
   onOpdsCatalogUrlSaved: (String) -> Unit = {},
   onThemeModeSelected: (AppThemeMode) -> Unit = {},
   onDynamicColorChanged: (Boolean) -> Unit = {},
   onAppLanguageSelected: (AppLanguage) -> Unit = {},
+  onRenameMoveItem: (DownloadedItem) -> Unit = {},
+  onPostProcessItem: (DownloadedItem) -> Unit = {},
+  onEnqueueBatchUrls: (String) -> Int = { 0 },
+  onStripTrackingParamsChanged: (Boolean) -> Unit = {},
+  onBrowserSearchEngineSelected: (BrowserSearchEngine) -> Unit = {},
+  onBrowserUserAgentProfileSelected: (BrowserUserAgentProfile) -> Unit = {},
+  onBrowserCustomUserAgentSaved: (String) -> Unit = {},
+  onExportBackupClicked: () -> Unit = {},
+  onImportBackupClicked: () -> Unit = {},
+  onCustomDownloadTitleChanged: (String) -> Unit = {},
+  onCustomDownloadSubfolderChanged: (String) -> Unit = {},
+  onScheduleEnabledChanged: (Boolean) -> Unit = {},
+  onScheduleWindowChanged: (Int, Int) -> Unit = { _, _ -> },
+  onChargingOnlyDownloadsChanged: (Boolean) -> Unit = {},
 ) {
   val focusManager = LocalFocusManager.current
   var showSettingsSheet by remember { mutableStateOf(false) }
+  var showBatchDialog by remember { mutableStateOf(false) }
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
   var moreQualitiesExpanded by rememberSaveable { mutableStateOf(false) }
+  var audioLangExpanded by rememberSaveable { mutableStateOf(false) }
+  var subLangExpanded by rememberSaveable { mutableStateOf(false) }
+  var historySearchExpanded by rememberSaveable { mutableStateOf(false) }
+  var nameFolderExpanded by rememberSaveable { mutableStateOf(false) }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -677,6 +831,12 @@ internal fun MainScreenContent(
             actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
           ),
         actions = {
+          IconButton(onClick = { showBatchDialog = true }) {
+            Icon(
+              Icons.AutoMirrored.Filled.PlaylistAdd,
+              contentDescription = stringResource(R.string.action_batch_links),
+            )
+          }
           IconButton(
             onClick = onUpdateEngineClicked,
             enabled = !state.isUpdatingEngine && !state.isDownloading && !state.isPaused,
@@ -903,6 +1063,113 @@ internal fun MainScreenContent(
             }
           }
         }
+        item(key = "name_folder_options") {
+          val hasCustomNameOrFolder =
+            state.customDownloadTitleInput.isNotBlank() || state.customDownloadSubfolderInput.isNotBlank()
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              FilterChip(
+                selected = nameFolderExpanded || hasCustomNameOrFolder,
+                onClick = { nameFolderExpanded = !nameFolderExpanded },
+                leadingIcon = {
+                  Icon(
+                    imageVector = Icons.Default.Folder,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                  )
+                },
+                label = {
+                  val folderTag =
+                    state.customDownloadSubfolderInput.trim().takeIf { it.isNotEmpty() }
+                  val labelText =
+                    if (folderTag != null) {
+                      "${stringResource(R.string.btn_name_and_folder)}: $folderTag"
+                    } else {
+                      stringResource(R.string.btn_name_and_folder)
+                    }
+                  Text(
+                    text = labelText,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                },
+              )
+            }
+            AnimatedVisibility(visible = nameFolderExpanded) {
+              Card(
+                colors =
+                  CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.padding(12.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  OutlinedTextField(
+                    value = state.customDownloadTitleInput,
+                    onValueChange = onCustomDownloadTitleChanged,
+                    label = { Text(stringResource(R.string.label_custom_filename)) },
+                    placeholder = {
+                      Text(
+                        text = activePreview?.title ?: stringResource(R.string.hint_custom_filename),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                  OutlinedTextField(
+                    value = state.customDownloadSubfolderInput,
+                    onValueChange = onCustomDownloadSubfolderChanged,
+                    label = { Text(stringResource(R.string.label_custom_subfolder)) },
+                    placeholder = {
+                      Text(
+                        text = stringResource(R.string.hint_custom_subfolder),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                  val presets =
+                    listOf(
+                      stringResource(R.string.preset_folder_movies),
+                      stringResource(R.string.preset_folder_music),
+                      stringResource(R.string.preset_folder_courses),
+                    )
+                  FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    presets.forEach { preset ->
+                      FilterChip(
+                        selected = state.customDownloadSubfolderInput.equals(preset, ignoreCase = true),
+                        onClick = {
+                          onCustomDownloadSubfolderChanged(
+                            if (state.customDownloadSubfolderInput.equals(preset, ignoreCase = true)) {
+                              ""
+                            } else {
+                              preset
+                            },
+                          )
+                        },
+                        label = { Text(preset) },
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
 
       item {
@@ -922,11 +1189,7 @@ internal fun MainScreenContent(
             stringResource(R.string.action_more_selected, state.selectedQuality.localizedLabel())
           }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
+          ScrollableChipRow {
             FilterChip(
               selected = state.selectedQuality == VideoQuality.AUDIO,
               onClick = { onQualitySelected(VideoQuality.AUDIO) },
@@ -978,30 +1241,55 @@ internal fun MainScreenContent(
 
       item {
         if (state.selectedQuality.isAudioOnly) {
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-          ) {
-            AudioFormat.entries.forEach { format ->
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+              itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+              AudioFormat.entries.forEach { format ->
+                FilterChip(
+                  selected = state.selectedAudioFormat == format,
+                  onClick = { onAudioFormatSelected(format) },
+                  label = { Text(stringResource(R.string.format_chip_label, format.label)) },
+                )
+              }
+              ExpandableToggleChip(
+                label = stringResource(R.string.audio_lang_chip_label, state.selectedAudioLanguage.localizedLabel()),
+                selected = state.selectedAudioLanguage != MediaLanguagePreference.AUTO,
+                expanded = audioLangExpanded,
+                onClick = {
+                  audioLangExpanded = !audioLangExpanded
+                  subLangExpanded = false
+                },
+                contentDescription =
+                  if (audioLangExpanded) "Hide audio track options" else "Show audio track options",
+              )
               FilterChip(
-                selected = state.selectedAudioFormat == format,
-                onClick = { onAudioFormatSelected(format) },
-                label = { Text(stringResource(R.string.format_chip_label, format.label)) },
+                selected = state.isCutSectionEnabled,
+                onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
+                leadingIcon = {
+                  Icon(
+                    Icons.Default.ContentCut,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                  )
+                },
+                label = { Text(stringResource(R.string.label_cut_fragment)) },
               )
             }
-            FilterChip(
-              selected = state.isCutSectionEnabled,
-              onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
-              leadingIcon = {
-                Icon(
-                  Icons.Default.ContentCut,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
+            ExpandableOptionsFlowRow(visible = audioLangExpanded) {
+              MediaLanguagePreference.entries.forEach { lang ->
+                FilterChip(
+                  selected = state.selectedAudioLanguage == lang,
+                  onClick = {
+                    onAudioLanguageSelected(lang)
+                    audioLangExpanded = false
+                  },
+                  label = { Text(lang.localizedLabel()) },
                 )
-              },
-              label = { Text(stringResource(R.string.label_cut_fragment)) },
-            )
+              }
+            }
           }
         } else if (state.selectedQuality.isGif) {
           Row(
@@ -1023,28 +1311,80 @@ internal fun MainScreenContent(
             )
           }
         } else {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            FilterChip(
-              selected = state.includeSubtitles,
-              onClick = { onIncludeSubtitlesChanged(!state.includeSubtitles) },
-              label = { Text(stringResource(R.string.action_subtitles_full), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            )
-            FilterChip(
-              selected = state.isCutSectionEnabled,
-              onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
-              leadingIcon = {
-                Icon(
-                  Icons.Default.ContentCut,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ScrollableChipRow {
+              FilterChip(
+                selected = state.includeSubtitles,
+                onClick = {
+                  val next = !state.includeSubtitles
+                  onIncludeSubtitlesChanged(next)
+                  if (!next) subLangExpanded = false
+                },
+                label = { Text(stringResource(R.string.action_subtitles_full), maxLines = 1, softWrap = false) },
+              )
+              if (state.includeSubtitles) {
+                ExpandableToggleChip(
+                  label = stringResource(R.string.sub_lang_chip_label, state.selectedSubtitleLanguage.localizedLabel()),
+                  selected = state.selectedSubtitleLanguage != MediaLanguagePreference.AUTO,
+                  expanded = subLangExpanded,
+                  onClick = {
+                    val next = !subLangExpanded
+                    subLangExpanded = next
+                    if (next) audioLangExpanded = false
+                  },
+                  contentDescription =
+                    if (subLangExpanded) "Hide subtitle language options" else "Show subtitle language options",
                 )
-              },
-              label = { Text(stringResource(R.string.label_cut_fragment), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            )
+              }
+              ExpandableToggleChip(
+                label = stringResource(R.string.audio_lang_chip_label, state.selectedAudioLanguage.localizedLabel()),
+                selected = state.selectedAudioLanguage != MediaLanguagePreference.AUTO,
+                expanded = audioLangExpanded,
+                onClick = {
+                  val next = !audioLangExpanded
+                  audioLangExpanded = next
+                  if (next) subLangExpanded = false
+                },
+                contentDescription =
+                  if (audioLangExpanded) "Hide audio track options" else "Show audio track options",
+              )
+              FilterChip(
+                selected = state.isCutSectionEnabled,
+                onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
+                leadingIcon = {
+                  Icon(
+                    Icons.Default.ContentCut,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                  )
+                },
+                label = { Text(stringResource(R.string.label_cut_fragment), maxLines = 1, softWrap = false) },
+              )
+            }
+            ExpandableOptionsFlowRow(visible = audioLangExpanded) {
+              MediaLanguagePreference.entries.forEach { lang ->
+                FilterChip(
+                  selected = state.selectedAudioLanguage == lang,
+                  onClick = {
+                    onAudioLanguageSelected(lang)
+                    audioLangExpanded = false
+                  },
+                  label = { Text(lang.localizedLabel()) },
+                )
+              }
+            }
+            ExpandableOptionsFlowRow(visible = state.includeSubtitles && subLangExpanded) {
+              MediaLanguagePreference.entries.forEach { lang ->
+                FilterChip(
+                  selected = state.selectedSubtitleLanguage == lang,
+                  onClick = {
+                    onSubtitleLanguageSelected(lang)
+                    subLangExpanded = false
+                  },
+                  label = { Text(lang.localizedLabel()) },
+                )
+              }
+            }
           }
         }
       }
@@ -1263,6 +1603,7 @@ internal fun MainScreenContent(
         item {
           ActiveQueueSection(
             queuedTasks = state.queuedTasks,
+            onMoveToTop = onMoveQueuedTaskToTop,
             onRemove = onRemoveFromQueue,
             onClearAll = onClearQueue,
           )
@@ -1301,6 +1642,20 @@ internal fun MainScreenContent(
                 modifier =
                   Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
               )
+              if (state.canRetryLastFailed) {
+                Button(
+                  onClick = onRetryLastFailed,
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(stringResource(R.string.action_retry_download))
+                }
+              }
               state.lastFailedUrl?.let { failedUrl ->
                 FilledTonalButton(
                   onClick = { onOpenUrlInBrowser(failedUrl) },
@@ -1321,56 +1676,118 @@ internal fun MainScreenContent(
       }
 
       if (state.downloadedItems.isNotEmpty()) {
+        val showSearchBox = historySearchExpanded || state.historySearchQuery.isNotBlank()
         item {
           Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             Text(
               text = stringResource(R.string.downloaded_files_header, state.downloadedItems.size),
               style = MaterialTheme.typography.titleMedium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onClearHistory) {
-              Text(stringResource(R.string.clear_history))
+            IconButton(
+              onClick = {
+                if (showSearchBox) {
+                  historySearchExpanded = false
+                  if (state.historySearchQuery.isNotEmpty()) {
+                    onHistorySearchQueryChanged("")
+                  }
+                  focusManager.clearFocus()
+                } else {
+                  historySearchExpanded = true
+                }
+              },
+              modifier = Modifier.size(36.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = stringResource(R.string.search_history_hint),
+                tint =
+                  if (showSearchBox) {
+                    MaterialTheme.colorScheme.primary
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+                modifier = Modifier.size(20.dp),
+              )
             }
+            TextButton(onClick = onClearHistory) {
+              Text(
+                text = stringResource(R.string.clear_history),
+                maxLines = 1,
+                softWrap = false,
+              )
+            }
+          }
+        }
+
+        if (state.isProcessingLocalMedia) {
+          item(key = "local_processing_indicator") {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
           }
         }
 
         item {
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+            ScrollableChipRow {
               HistoryMediaFilter.entries.forEach { filter ->
                 FilterChip(
                   selected = state.historyFilter == filter,
                   onClick = { onHistoryFilterSelected(filter) },
-                  label = { Text(filter.localizedLabel()) },
+                  label = {
+                    Text(
+                      text = filter.localizedLabel(),
+                      maxLines = 1,
+                      softWrap = false,
+                    )
+                  },
                 )
               }
             }
-            if (state.downloadedItems.size >= 3 || state.historySearchQuery.isNotBlank()) {
+            AnimatedVisibility(visible = showSearchBox) {
               OutlinedTextField(
                 value = state.historySearchQuery,
                 onValueChange = onHistorySearchQueryChanged,
-                label = {
+                placeholder = {
                   Text(
                     text = stringResource(R.string.search_history_hint),
+                    style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
                 },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                leadingIcon = {
+                  Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                  )
+                },
                 trailingIcon = {
-                  if (state.historySearchQuery.isNotBlank()) {
-                    IconButton(onClick = { onHistorySearchQueryChanged("") }) {
-                      Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.action_clear))
-                    }
+                  IconButton(
+                    onClick = {
+                      if (state.historySearchQuery.isNotEmpty()) {
+                        onHistorySearchQueryChanged("")
+                      } else {
+                        historySearchExpanded = false
+                        focusManager.clearFocus()
+                      }
+                    },
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.Close,
+                      contentDescription = stringResource(R.string.action_clear),
+                      modifier = Modifier.size(18.dp),
+                    )
                   }
                 },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
               )
@@ -1394,6 +1811,8 @@ internal fun MainScreenContent(
               item = item,
               onOpen = { onOpenItem(item) },
               onShare = { onShareItem(item) },
+              onRenameMove = { onRenameMoveItem(item) },
+              onPostProcess = { onPostProcessItem(item) },
               onRemoveFromHistory = { onRemoveFromHistory(item) },
               onDelete = { onDeleteItem(item) },
             )
@@ -1435,10 +1854,33 @@ internal fun MainScreenContent(
       onResetDownloadFolderClicked = onResetDownloadFolderClicked,
       onShowCookiesHelp = { showCookiesHelpDialog = true },
       onProxyUrlSaved = onProxyUrlSaved,
+      onCheckProxyClicked = onCheckProxyClicked,
+      onProxyInputEditedOrCleared = onProxyInputEditedOrCleared,
+      onDownloadSpeedLimitSaved = onDownloadSpeedLimitSaved,
       onOpdsCatalogUrlSaved = onOpdsCatalogUrlSaved,
       onThemeModeSelected = onThemeModeSelected,
       onDynamicColorChanged = onDynamicColorChanged,
       onAppLanguageSelected = onAppLanguageSelected,
+      onScheduleEnabledChanged = onScheduleEnabledChanged,
+      onScheduleWindowChanged = onScheduleWindowChanged,
+      onChargingOnlyDownloadsChanged = onChargingOnlyDownloadsChanged,
+      onStripTrackingParamsChanged = onStripTrackingParamsChanged,
+      onBrowserSearchEngineSelected = onBrowserSearchEngineSelected,
+      onBrowserUserAgentProfileSelected = onBrowserUserAgentProfileSelected,
+      onBrowserCustomUserAgentSaved = onBrowserCustomUserAgentSaved,
+      onExportBackupClicked = onExportBackupClicked,
+      onImportBackupClicked = onImportBackupClicked,
+    )
+  }
+
+  if (showBatchDialog) {
+    BatchDownloadDialog(
+      stripTracking = state.stripTrackingParams,
+      onEnqueueBatch = { raw ->
+        val count = onEnqueueBatchUrls(raw)
+        if (count > 0) showBatchDialog = false
+      },
+      onDismiss = { showBatchDialog = false },
     )
   }
 
@@ -1746,6 +2188,7 @@ private fun TimeRangeSelectorCard(
 @Composable
 private fun ActiveQueueSection(
   queuedTasks: List<QueuedDownloadTask>,
+  onMoveToTop: (String) -> Unit,
   onRemove: (String) -> Unit,
   onClearAll: () -> Unit,
 ) {
@@ -1768,7 +2211,8 @@ private fun ActiveQueueSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        visibleTasks.forEach { task ->
+        visibleTasks.forEachIndexed { index, task ->
+          var showTaskMenu by remember(task.id) { mutableStateOf(false) }
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1782,14 +2226,43 @@ private fun ActiveQueueSection(
               )
               val rangeTag = task.options.timeRange?.let { " • ${it.displayLabel()}" }.orEmpty()
               val sponsorTag = if (task.options.removeSponsors) " • SponsorBlock" else ""
+              val folderTag = task.options.customSubfolder?.let { " • $it" }.orEmpty()
               Text(
-                text = "${task.options.quality.localizedLabel()}$rangeTag$sponsorTag",
+                text = "${task.options.quality.localizedLabel()}$rangeTag$sponsorTag$folderTag",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
-            IconButton(onClick = { onRemove(task.id) }) {
-              Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_remove))
+            Box {
+              IconButton(onClick = { showTaskMenu = true }) {
+                Icon(
+                  Icons.Default.MoreVert,
+                  contentDescription = stringResource(R.string.action_more_options),
+                )
+              }
+              DropdownMenu(
+                expanded = showTaskMenu,
+                onDismissRequest = { showTaskMenu = false },
+              ) {
+                if (index > 0) {
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_move_to_top)) },
+                    leadingIcon = { Icon(Icons.Default.ArrowUpward, contentDescription = null) },
+                    onClick = {
+                      showTaskMenu = false
+                      onMoveToTop(task.id)
+                    },
+                  )
+                }
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.action_remove_from_queue)) },
+                  leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
+                  onClick = {
+                    showTaskMenu = false
+                    onRemove(task.id)
+                  },
+                )
+              }
             }
           }
         }
@@ -2037,56 +2510,185 @@ private fun DownloadedItemCard(
   item: DownloadedItem,
   onOpen: () -> Unit,
   onShare: () -> Unit,
+  onRenameMove: () -> Unit,
+  onPostProcess: () -> Unit,
   onRemoveFromHistory: () -> Unit,
   onDelete: () -> Unit,
 ) {
-  Card(modifier = Modifier.fillMaxWidth()) {
-    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(
-            text = item.fileName,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Text(
-            text = "${formatFileSize(item.sizeBytes)} • ${item.savedLocation}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-          IconButton(onClick = onRemoveFromHistory) {
-            Icon(
-              Icons.Default.Close,
-              contentDescription = stringResource(R.string.action_remove_from_history),
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          IconButton(onClick = onDelete) {
-            Icon(
-              Icons.Default.Delete,
-              contentDescription = stringResource(R.string.action_delete_file),
-              tint = MaterialTheme.colorScheme.error,
-            )
-          }
-        }
+  var showItemMenu by remember(item.id) { mutableStateOf(false) }
+  val isVideo = item.mimeType.startsWith("video/")
+
+  Card(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clickable(onClick = onOpen),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = item.fileName,
+          style = MaterialTheme.typography.titleSmall,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = "${formatFileSize(item.sizeBytes)} • ${item.savedLocation}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onOpen, modifier = Modifier.weight(1f)) {
-          Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(stringResource(R.string.action_open))
+      Box {
+        IconButton(onClick = { showItemMenu = true }) {
+          Icon(
+            Icons.Default.MoreVert,
+            contentDescription = stringResource(R.string.action_more_options),
+          )
         }
-        OutlinedButton(onClick = onShare, modifier = Modifier.weight(1f)) {
-          Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(stringResource(R.string.action_share))
+        DropdownMenu(
+          expanded = showItemMenu,
+          onDismissRequest = { showItemMenu = false },
+        ) {
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.action_open)) },
+            leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
+            onClick = {
+              showItemMenu = false
+              onOpen()
+            },
+          )
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.action_share)) },
+            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+            onClick = {
+              showItemMenu = false
+              onShare()
+            },
+          )
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.action_rename_move)) },
+            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+            onClick = {
+              showItemMenu = false
+              onRenameMove()
+            },
+          )
+          if (isVideo) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_post_process)) },
+              leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null) },
+              onClick = {
+                showItemMenu = false
+                onPostProcess()
+              },
+            )
+          }
+          HorizontalDivider()
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.action_remove_from_history)) },
+            leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
+            onClick = {
+              showItemMenu = false
+              onRemoveFromHistory()
+            },
+          )
+          DropdownMenuItem(
+            text = {
+              Text(
+                text = stringResource(R.string.action_delete_file),
+                color = MaterialTheme.colorScheme.error,
+              )
+            },
+            leadingIcon = {
+              Icon(
+                Icons.Default.Delete,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+              )
+            },
+            onClick = {
+              showItemMenu = false
+              onDelete()
+            },
+          )
         }
       }
     }
   }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RenameMoveFileDialog(
+  item: DownloadedItem,
+  onConfirm: (newBaseName: String?, newSubfolder: String?) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val initialBase = remember(item.id) { item.fileName.substringBeforeLast('.') }
+  val initialSub =
+    remember(item.id) { DownloadPathHelper.extractSubfolderFromLocation(item.savedLocation) }
+  var baseNameInput by remember(item.id) { mutableStateOf(initialBase) }
+  var subfolderInput by remember(item.id) { mutableStateOf(initialSub) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.dialog_rename_move_title)) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+          value = baseNameInput,
+          onValueChange = { baseNameInput = it },
+          label = { Text(stringResource(R.string.label_custom_filename)) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+          value = subfolderInput,
+          onValueChange = { subfolderInput = it },
+          label = { Text(stringResource(R.string.label_custom_subfolder)) },
+          placeholder = { Text(stringResource(R.string.hint_custom_subfolder)) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        val presets =
+          listOf(
+            stringResource(R.string.preset_folder_movies),
+            stringResource(R.string.preset_folder_music),
+            stringResource(R.string.preset_folder_courses),
+          )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          presets.forEach { preset ->
+            FilterChip(
+              selected = subfolderInput.equals(preset, ignoreCase = true),
+              onClick = {
+                subfolderInput = if (subfolderInput.equals(preset, ignoreCase = true)) "" else preset
+              },
+              label = { Text(preset) },
+            )
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(onClick = { onConfirm(baseNameInput, subfolderInput) }) {
+        Text(stringResource(R.string.action_save))
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(R.string.action_cancel))
+      }
+    },
+  )
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -2114,14 +2716,94 @@ internal fun EngineSettingsSheet(
   onResetDownloadFolderClicked: () -> Unit,
   onShowCookiesHelp: () -> Unit,
   onProxyUrlSaved: (String) -> Boolean = { true },
+  onCheckProxyClicked: (String) -> Unit = {},
+  onProxyInputEditedOrCleared: () -> Unit = {},
+  onDownloadSpeedLimitSaved: (String) -> Boolean = { true },
   onOpdsCatalogUrlSaved: (String) -> Unit = {},
   onThemeModeSelected: (AppThemeMode) -> Unit = {},
   onDynamicColorChanged: (Boolean) -> Unit = {},
   onAppLanguageSelected: (AppLanguage) -> Unit = {},
+  onScheduleEnabledChanged: (Boolean) -> Unit = {},
+  onScheduleWindowChanged: (Int, Int) -> Unit = { _, _ -> },
+  onChargingOnlyDownloadsChanged: (Boolean) -> Unit = {},
+  onStripTrackingParamsChanged: (Boolean) -> Unit = {},
+  onBrowserSearchEngineSelected: (BrowserSearchEngine) -> Unit = {},
+  onBrowserUserAgentProfileSelected: (BrowserUserAgentProfile) -> Unit = {},
+  onBrowserCustomUserAgentSaved: (String) -> Unit = {},
+  onExportBackupClicked: () -> Unit = {},
+  onImportBackupClicked: () -> Unit = {},
 ) {
   var proxyInput by rememberSaveable(state.proxyUrl) { mutableStateOf(state.proxyUrl) }
   var proxyInvalid by remember { mutableStateOf(false) }
+  var speedLimitInput by rememberSaveable(state.downloadSpeedLimit) { mutableStateOf(state.downloadSpeedLimit) }
+  var speedLimitInvalid by remember { mutableStateOf(false) }
   var opdsInput by rememberSaveable(state.opdsCatalogUrl) { mutableStateOf(state.opdsCatalogUrl) }
+  var customUaInput by rememberSaveable(state.browserCustomUserAgent) { mutableStateOf(state.browserCustomUserAgent) }
+
+  var appearanceExpanded by rememberSaveable { mutableStateOf(true) }
+  var downloadsExpanded by rememberSaveable { mutableStateOf(true) }
+  var networkExpanded by rememberSaveable { mutableStateOf(false) }
+  var browserExpanded by rememberSaveable { mutableStateOf(false) }
+  var booksExpanded by rememberSaveable { mutableStateOf(false) }
+  var dataExpanded by rememberSaveable { mutableStateOf(false) }
+  var updatesExpanded by rememberSaveable { mutableStateOf(false) }
+  var engineExpanded by rememberSaveable { mutableStateOf(false) }
+
+  val defaultSummary = stringResource(R.string.settings_summary_default)
+  val appearanceSummary =
+    "${state.themeMode.localizedLabel()} • ${state.appLanguage.localizedLabel()}"
+  val downloadsSummary =
+    buildList {
+      if (state.downloadFolderUri != null) {
+        add(state.downloadFolderLabel ?: stringResource(R.string.settings_download_folder_custom_fallback))
+      } else {
+        add(defaultSummary)
+      }
+      if (state.removeSponsors) add("SponsorBlock")
+    }.joinToString(" • ")
+  val proxySummaryTag =
+    when {
+      state.proxyUrl.isBlank() -> null
+      state.proxyCheckResult is ProxyCheckResult.Success ->
+        stringResource(R.string.settings_summary_proxy_ping, state.proxyCheckResult.latencyMs)
+      else -> stringResource(R.string.settings_summary_proxy_on)
+    }
+  val limitSummaryTag =
+    SpeedLimitParser.ytDlpLimitRateArg(state.downloadSpeedLimit)?.let {
+      stringResource(R.string.settings_summary_limit, it)
+    }
+  val scheduleSummaryTag =
+    if (state.scheduleEnabled) {
+      DownloadScheduleConfig(
+        enabled = true,
+        startHour = state.scheduleStartHour,
+        endHour = state.scheduleEndHour,
+      ).formatWindow()
+    } else {
+      null
+    }
+  val networkSummary =
+    buildList {
+      proxySummaryTag?.let(::add)
+      limitSummaryTag?.let(::add)
+      if (state.wifiOnlyDownloads) add("Wi‑Fi")
+      scheduleSummaryTag?.let(::add)
+      if (state.chargingOnlyDownloads) add(stringResource(R.string.settings_summary_charging))
+    }.joinToString(" • ").ifEmpty { defaultSummary }
+  val booksSummary =
+    runCatching {
+      state.opdsCatalogUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it).host?.removePrefix("www.") }
+    }.getOrNull() ?: defaultSummary
+  val updatesSummary =
+    buildList {
+      add("v${state.currentAppVersion}")
+      state.availableAppUpdate?.let { add(it.tagName) }
+    }.joinToString(" • ")
+  val engineSummary =
+    buildList {
+      add(state.engineVersion ?: stringResource(R.string.settings_ytdlp_unknown))
+      if (state.hasCookies) add(stringResource(R.string.settings_summary_cookies))
+    }.joinToString(" • ")
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
     Column(
@@ -2129,16 +2811,21 @@ internal fun EngineSettingsSheet(
         Modifier
           .fillMaxWidth()
           .verticalScroll(rememberScrollState())
-          .padding(horizontal = 20.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+          .padding(horizontal = 16.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleLarge)
-
       Text(
-        text = stringResource(R.string.settings_sec_appearance),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
+        text = stringResource(R.string.settings_title),
+        style = MaterialTheme.typography.titleLarge,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
       )
+
+      SettingsAccordionSection(
+        title = stringResource(R.string.settings_sec_appearance),
+        summary = appearanceSummary,
+        expanded = appearanceExpanded,
+        onToggle = { appearanceExpanded = !appearanceExpanded },
+      ) {
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(R.string.settings_theme_label), style = MaterialTheme.typography.bodyLarge)
         FlowRow(
@@ -2189,18 +2876,20 @@ internal fun EngineSettingsSheet(
         }
       }
 
-      HorizontalDivider()
+      }
 
-      Text(
-        text = stringResource(R.string.settings_sec_network),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-      )
+      SettingsAccordionSection(
+        title = stringResource(R.string.settings_sec_network),
+        summary = networkSummary,
+        expanded = networkExpanded,
+        onToggle = { networkExpanded = !networkExpanded },
+      ) {
       OutlinedTextField(
         value = proxyInput,
         onValueChange = {
           proxyInput = it
           proxyInvalid = false
+          onProxyInputEditedOrCleared()
         },
         label = {
           Text(
@@ -2227,7 +2916,10 @@ internal fun EngineSettingsSheet(
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
       )
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
         FilledTonalButton(
           onClick = {
             proxyInvalid = !onProxyUrlSaved(proxyInput)
@@ -2235,17 +2927,49 @@ internal fun EngineSettingsSheet(
         ) {
           Text(stringResource(R.string.action_save))
         }
+        OutlinedButton(
+          onClick = { onCheckProxyClicked(proxyInput) },
+          enabled = !state.isTestingProxy && proxyInput.isNotBlank(),
+        ) {
+          if (state.isTestingProxy) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(16.dp),
+              strokeWidth = 2.dp,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(stringResource(R.string.proxy_checking))
+          } else {
+            Text(stringResource(R.string.action_check_proxy))
+          }
+        }
         if (proxyInput.isNotBlank() || state.proxyUrl.isNotBlank()) {
           OutlinedButton(
             onClick = {
               proxyInput = ""
               proxyInvalid = false
+              onProxyInputEditedOrCleared()
               onProxyUrlSaved("")
             },
           ) {
             Text(stringResource(R.string.action_clear))
           }
         }
+      }
+      state.proxyCheckResult?.let { checkResult ->
+        val (message, isError) =
+          when (checkResult) {
+            is ProxyCheckResult.Success ->
+              stringResource(R.string.proxy_check_ok, checkResult.latencyMs) to false
+            ProxyCheckResult.EmptyOrInvalid ->
+              stringResource(R.string.proxy_check_invalid) to true
+            is ProxyCheckResult.Failure ->
+              stringResource(R.string.proxy_check_failed, checkResult.reason) to true
+          }
+        Text(
+          text = message,
+          style = MaterialTheme.typography.bodySmall,
+          color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        )
       }
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -2264,14 +2988,228 @@ internal fun EngineSettingsSheet(
           onCheckedChange = onWifiOnlyDownloadsChanged,
         )
       }
-
-      HorizontalDivider()
-
-      Text(
-        text = stringResource(R.string.settings_sec_downloads),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
+      OutlinedTextField(
+        value = speedLimitInput,
+        onValueChange = {
+          speedLimitInput = it
+          speedLimitInvalid = false
+        },
+        label = {
+          Text(
+            text = stringResource(R.string.settings_speed_limit_label),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        },
+        placeholder = {
+          Text(
+            text = stringResource(R.string.settings_speed_limit_hint),
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        },
+        isError = speedLimitInvalid,
+        supportingText =
+          when {
+            speedLimitInvalid -> {
+              { Text(stringResource(R.string.settings_speed_limit_error)) }
+            }
+            state.downloadSpeedLimit.isNotBlank() -> {
+              SpeedLimitParser.ytDlpLimitRateArg(state.downloadSpeedLimit)?.let { rateArg ->
+                { Text(stringResource(R.string.settings_speed_limit_active, rateArg)) }
+              }
+            }
+            else -> null
+          },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions =
+          KeyboardActions(
+            onDone = { speedLimitInvalid = !onDownloadSpeedLimitSaved(speedLimitInput) },
+          ),
+        modifier = Modifier.fillMaxWidth(),
       )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton(
+          onClick = { speedLimitInvalid = !onDownloadSpeedLimitSaved(speedLimitInput) },
+        ) {
+          Text(stringResource(R.string.action_save))
+        }
+        if (speedLimitInput.isNotBlank() || state.downloadSpeedLimit.isNotBlank()) {
+          OutlinedButton(
+            onClick = {
+              speedLimitInput = ""
+              speedLimitInvalid = false
+              onDownloadSpeedLimitSaved("")
+            },
+          ) {
+            Text(stringResource(R.string.action_clear))
+          }
+        }
+      }
+      HorizontalDivider()
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(stringResource(R.string.settings_schedule_title), style = MaterialTheme.typography.bodyLarge)
+          Text(
+            stringResource(R.string.settings_schedule_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.scheduleEnabled,
+          onCheckedChange = onScheduleEnabledChanged,
+        )
+      }
+      AnimatedVisibility(visible = state.scheduleEnabled) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            listOf(1 to 7, 0 to 6, 23 to 8).forEach { (start, end) ->
+              val presetLabel =
+                DownloadScheduleConfig(enabled = true, startHour = start, endHour = end).formatWindow()
+              FilterChip(
+                selected = state.scheduleStartHour == start && state.scheduleEndHour == end,
+                onClick = { onScheduleWindowChanged(start, end) },
+                label = { Text(presetLabel) },
+              )
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            ScheduleHourStepper(
+              label = stringResource(R.string.settings_schedule_start),
+              hour = state.scheduleStartHour,
+              onHourChange = { nextStart -> onScheduleWindowChanged(nextStart, state.scheduleEndHour) },
+              modifier = Modifier.weight(1f),
+            )
+            ScheduleHourStepper(
+              label = stringResource(R.string.settings_schedule_end),
+              hour = state.scheduleEndHour,
+              onHourChange = { nextEnd -> onScheduleWindowChanged(state.scheduleStartHour, nextEnd) },
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(stringResource(R.string.settings_charging_only_title), style = MaterialTheme.typography.bodyLarge)
+          Text(
+            stringResource(R.string.settings_charging_only_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.chargingOnlyDownloads,
+          onCheckedChange = onChargingOnlyDownloadsChanged,
+        )
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(stringResource(R.string.settings_strip_tracking_title), style = MaterialTheme.typography.bodyLarge)
+          Text(
+            stringResource(R.string.settings_strip_tracking_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.stripTrackingParams,
+          onCheckedChange = onStripTrackingParamsChanged,
+        )
+      }
+      }
+
+      SettingsAccordionSection(
+        title = stringResource(R.string.settings_sec_browser),
+        summary = "${state.browserSearchEngine.localizedLabel()} • ${state.browserUserAgentProfile.localizedLabel()}",
+        expanded = browserExpanded,
+        onToggle = { browserExpanded = !browserExpanded },
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.settings_search_engine_label), style = MaterialTheme.typography.bodyLarge)
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              BrowserSearchEngine.entries.forEach { engine ->
+                FilterChip(
+                  selected = state.browserSearchEngine == engine,
+                  onClick = { onBrowserSearchEngineSelected(engine) },
+                  label = { Text(engine.localizedLabel()) },
+                )
+              }
+            }
+          }
+          HorizontalDivider()
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.settings_ua_profile_label), style = MaterialTheme.typography.bodyLarge)
+            Text(
+              stringResource(R.string.settings_ua_profile_desc),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              BrowserUserAgentProfile.entries.forEach { profile ->
+                FilterChip(
+                  selected = state.browserUserAgentProfile == profile,
+                  onClick = { onBrowserUserAgentProfileSelected(profile) },
+                  label = { Text(profile.localizedLabel()) },
+                )
+              }
+            }
+            if (state.browserUserAgentProfile == BrowserUserAgentProfile.CUSTOM) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                OutlinedTextField(
+                  value = customUaInput,
+                  onValueChange = { customUaInput = it },
+                  label = { Text(stringResource(R.string.settings_ua_custom_label)) },
+                  placeholder = { Text(stringResource(R.string.settings_ua_custom_hint)) },
+                  singleLine = true,
+                  modifier = Modifier.weight(1f),
+                )
+                FilledTonalButton(
+                  onClick = { onBrowserCustomUserAgentSaved(customUaInput) },
+                ) {
+                  Text(stringResource(R.string.action_save))
+                }
+              }
+            }
+          }
+        }
+      }
+
+      SettingsAccordionSection(
+        title = stringResource(R.string.settings_sec_downloads),
+        summary = downloadsSummary,
+        expanded = downloadsExpanded,
+        onToggle = { downloadsExpanded = !downloadsExpanded },
+      ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -2400,13 +3338,14 @@ internal fun EngineSettingsSheet(
         }
       }
 
-      HorizontalDivider()
+      }
 
-      Text(
-        text = stringResource(R.string.settings_sec_books),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-      )
+      SettingsAccordionSection(
+        title = stringResource(R.string.settings_sec_books),
+        summary = booksSummary,
+        expanded = booksExpanded,
+        onToggle = { booksExpanded = !booksExpanded },
+      ) {
       OutlinedTextField(
         value = opdsInput,
         onValueChange = { opdsInput = it },
@@ -2444,13 +3383,48 @@ internal fun EngineSettingsSheet(
         }
       }
 
-      HorizontalDivider()
+      }
 
-      Text(
-        text = "${stringResource(R.string.settings_sec_updates)} (v${state.currentAppVersion})",
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-      )
+      SettingsAccordionSection(
+        title = stringResource(R.string.settings_sec_data),
+        summary = "JSON",
+        expanded = dataExpanded,
+        onToggle = { dataExpanded = !dataExpanded },
+      ) {
+        Text(
+          text = stringResource(R.string.settings_backup_desc),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        state.backupStatusMessage?.let { status ->
+          Text(
+            text = status,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FilledTonalButton(
+            onClick = onExportBackupClicked,
+            modifier = Modifier.weight(1f),
+          ) {
+            Text(stringResource(R.string.action_export_backup))
+          }
+          OutlinedButton(
+            onClick = onImportBackupClicked,
+            modifier = Modifier.weight(1f),
+          ) {
+            Text(stringResource(R.string.action_import_backup))
+          }
+        }
+      }
+
+      SettingsAccordionSection(
+        title = stringResource(R.string.settings_sec_updates),
+        summary = updatesSummary,
+        expanded = updatesExpanded,
+        onToggle = { updatesExpanded = !updatesExpanded },
+      ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -2501,13 +3475,14 @@ internal fun EngineSettingsSheet(
         }
       }
 
-      HorizontalDivider()
+      }
 
-      Text(
-        text = stringResource(R.string.settings_sec_engine),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-      )
+      SettingsAccordionSection(
+        title = stringResource(R.string.settings_sec_engine),
+        summary = engineSummary,
+        expanded = engineExpanded,
+        onToggle = { engineExpanded = !engineExpanded },
+      ) {
       Text(
         text =
           stringResource(
@@ -2624,8 +3599,302 @@ internal fun EngineSettingsSheet(
       TextButton(onClick = onShowCookiesHelp) {
         Text(stringResource(R.string.settings_export_cookies_help))
       }
+      }
 
       Spacer(modifier = Modifier.height(16.dp))
+    }
+  }
+}
+
+@Composable
+private fun SettingsAccordionSection(
+  title: String,
+  summary: String,
+  expanded: Boolean,
+  onToggle: () -> Unit,
+  content: @Composable () -> Unit,
+) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Row(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleSmall,
+          color = MaterialTheme.colorScheme.primary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = summary,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+          textAlign = androidx.compose.ui.text.style.TextAlign.End,
+        )
+        Icon(
+          imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(20.dp),
+        )
+      }
+      AnimatedVisibility(visible = expanded) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          content()
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BatchDownloadDialog(
+  stripTracking: Boolean,
+  onEnqueueBatch: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val context = LocalContext.current
+  var textInput by remember { mutableStateOf("") }
+  val detectedCount =
+    remember(textInput, stripTracking) {
+      UrlParser.extractBatchUrls(textInput, stripTracking = stripTracking).size
+    }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.dialog_batch_title)) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+          value = textInput,
+          onValueChange = { textInput = it },
+          placeholder = { Text(stringResource(R.string.hint_batch_urls)) },
+          minLines = 4,
+          maxLines = 8,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = stringResource(R.string.batch_found_count, detectedCount),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          TextButton(
+            onClick = {
+              val clip = readClipboardText(context)?.trim().orEmpty()
+              if (clip.isNotEmpty()) {
+                textInput = if (textInput.isBlank()) clip else "$textInput\n$clip"
+              }
+            },
+          ) {
+            Text(stringResource(R.string.action_paste))
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onEnqueueBatch(textInput) },
+        enabled = detectedCount > 0,
+      ) {
+        Text(stringResource(R.string.action_enqueue_all, detectedCount))
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(R.string.action_cancel))
+      }
+    },
+  )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PostProcessVideoDialog(
+  item: DownloadedItem,
+  onRun: (MediaPostProcessRequest) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var selectedMode by remember(item.id) { mutableStateOf("mp3") }
+  var startInput by remember(item.id) { mutableStateOf("") }
+  var endInput by remember(item.id) { mutableStateOf("") }
+  var rangeError by remember(item.id) { mutableStateOf<String?>(null) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.dialog_post_process_title)) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = item.fileName,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        val options =
+          listOf(
+            "mp3" to stringResource(R.string.pp_extract_mp3),
+            "m4a" to stringResource(R.string.pp_extract_m4a),
+            "720p" to stringResource(R.string.pp_compress_720),
+            "480p" to stringResource(R.string.pp_compress_480),
+            "trim" to stringResource(R.string.pp_trim_video),
+            "gif" to stringResource(R.string.pp_make_gif),
+          )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          options.forEach { (key, label) ->
+            FilterChip(
+              selected = selectedMode == key,
+              onClick = {
+                selectedMode = key
+                rangeError = null
+              },
+              label = { Text(label) },
+            )
+          }
+        }
+        if (selectedMode == "trim" || selectedMode == "gif") {
+          Text(
+            text = stringResource(R.string.pp_optional_range),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = startInput,
+              onValueChange = {
+                startInput = it
+                rangeError = null
+              },
+              label = { Text(stringResource(R.string.time_from_label)) },
+              placeholder = { Text("00:10") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+              value = endInput,
+              onValueChange = {
+                endInput = it
+                rangeError = null
+              },
+              label = { Text(stringResource(R.string.time_to_label)) },
+              placeholder = { Text("00:30") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+          }
+          rangeError?.let { err ->
+            Text(text = err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          val request =
+            when (selectedMode) {
+              "mp3" -> MediaPostProcessRequest.ExtractAudio(AudioFormat.MP3)
+              "m4a" -> MediaPostProcessRequest.ExtractAudio(AudioFormat.M4A)
+              "720p" -> MediaPostProcessRequest.CompressVideo(720)
+              "480p" -> MediaPostProcessRequest.CompressVideo(480)
+              "trim" -> {
+                when (val parsed = TimeRangeParser.parse(startInput, endInput)) {
+                  TimeRangeParseResult.Empty -> {
+                    rangeError = "Enter From / To timecode"
+                    return@Button
+                  }
+                  is TimeRangeParseResult.Error -> {
+                    rangeError = parsed.message
+                    return@Button
+                  }
+                  is TimeRangeParseResult.Valid -> MediaPostProcessRequest.TrimVideo(parsed.range)
+                }
+              }
+              "gif" -> {
+                when (val parsed = TimeRangeParser.parse(startInput, endInput)) {
+                  TimeRangeParseResult.Empty -> MediaPostProcessRequest.ConvertToGif(null, 480)
+                  is TimeRangeParseResult.Error -> {
+                    rangeError = parsed.message
+                    return@Button
+                  }
+                  is TimeRangeParseResult.Valid -> MediaPostProcessRequest.ConvertToGif(parsed.range, 480)
+                }
+              }
+              else -> return@Button
+            }
+          onRun(request)
+        },
+      ) {
+        Text(stringResource(R.string.action_apply))
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(R.string.action_cancel))
+      }
+    },
+  )
+}
+
+@Composable
+private fun ScheduleHourStepper(
+  label: String,
+  hour: Int,
+  onHourChange: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val formatted = String.format(java.util.Locale.US, "%02d:00", ((hour % 24) + 24) % 24)
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    modifier = modifier,
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { onHourChange(hour - 1) }, modifier = Modifier.size(32.dp)) {
+          Icon(Icons.Default.Remove, contentDescription = "Decrease hour", modifier = Modifier.size(18.dp))
+        }
+        Text(
+          text = formatted,
+          style = MaterialTheme.typography.titleSmall,
+          modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        IconButton(onClick = { onHourChange(hour + 1) }, modifier = Modifier.size(32.dp)) {
+          Icon(Icons.Default.Add, contentDescription = "Increase hour", modifier = Modifier.size(18.dp))
+        }
+      }
     }
   }
 }

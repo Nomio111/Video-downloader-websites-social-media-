@@ -58,7 +58,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -91,12 +90,14 @@ import com.example.videodownloader.data.CinemaSeriesHelper
 import com.example.videodownloader.data.CinemaSource
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.MediaBookmarkCodec
+import com.example.videodownloader.data.MediaLanguagePreference
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.BookmarksBottomSheet
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.QueueStatusSummaryCard
+import com.example.videodownloader.ui.common.ScrollableChipRow
 import com.example.videodownloader.ui.common.loadRemoteImageBitmap
 import com.example.videodownloader.ui.common.localizedLabel
 import com.example.videodownloader.ui.common.readClipboardTextOrNull
@@ -128,6 +129,8 @@ fun CinemaScreen(
   var showBookmarksSheet by remember { mutableStateOf(false) }
   var qualityOptionsExpanded by rememberSaveable { mutableStateOf(false) }
   var sourceExpanded by rememberSaveable { mutableStateOf(false) }
+  var audioLangExpanded by rememberSaveable { mutableStateOf(false) }
+  var subLangExpanded by rememberSaveable { mutableStateOf(false) }
 
   val bookmarkedIds = remember(state.bookmarks) { state.bookmarks.mapTo(HashSet()) { it.id } }
   val totalBookmarkUpdates = remember(state.bookmarks) { state.bookmarks.sumOf { it.newUpdatesCount } }
@@ -233,11 +236,7 @@ fun CinemaScreen(
       }
 
       item {
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
+        ScrollableChipRow {
           CinemaCategory.entries.forEach { category ->
             FilterChip(
               selected = state.selectedCategory == category,
@@ -270,11 +269,7 @@ fun CinemaScreen(
         val toggleLabel =
           stringResource(R.string.action_more_selected, activeSummary.joinToString(", "))
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
+          ScrollableChipRow {
             ExpandableToggleChip(
               label = toggleLabel,
               selected = true,
@@ -282,7 +277,11 @@ fun CinemaScreen(
               onClick = {
                 val next = !qualityOptionsExpanded
                 qualityOptionsExpanded = next
-                if (next) sourceExpanded = false
+                if (next) {
+                  sourceExpanded = false
+                  audioLangExpanded = false
+                  subLangExpanded = false
+                }
               },
               contentDescription =
                 if (qualityOptionsExpanded) {
@@ -292,13 +291,51 @@ fun CinemaScreen(
                 },
             )
             ExpandableToggleChip(
+              label = stringResource(R.string.audio_lang_chip_label, state.selectedAudioLanguage.localizedLabel()),
+              selected = state.selectedAudioLanguage != MediaLanguagePreference.AUTO,
+              expanded = audioLangExpanded,
+              onClick = {
+                val next = !audioLangExpanded
+                audioLangExpanded = next
+                if (next) {
+                  qualityOptionsExpanded = false
+                  sourceExpanded = false
+                  subLangExpanded = false
+                }
+              },
+              contentDescription =
+                if (audioLangExpanded) "Hide audio track options" else "Show audio track options",
+            )
+            if (state.includeSubtitles) {
+              ExpandableToggleChip(
+                label = stringResource(R.string.sub_lang_chip_label, state.selectedSubtitleLanguage.localizedLabel()),
+                selected = state.selectedSubtitleLanguage != MediaLanguagePreference.AUTO,
+                expanded = subLangExpanded,
+                onClick = {
+                  val next = !subLangExpanded
+                  subLangExpanded = next
+                  if (next) {
+                    qualityOptionsExpanded = false
+                    sourceExpanded = false
+                    audioLangExpanded = false
+                  }
+                },
+                contentDescription =
+                  if (subLangExpanded) "Hide subtitle language options" else "Show subtitle language options",
+              )
+            }
+            ExpandableToggleChip(
               label = stringResource(R.string.source_chip_label, state.selectedSource.localizedLabel()),
               selected = true,
               expanded = sourceExpanded,
               onClick = {
                 val next = !sourceExpanded
                 sourceExpanded = next
-                if (next) qualityOptionsExpanded = false
+                if (next) {
+                  qualityOptionsExpanded = false
+                  audioLangExpanded = false
+                  subLangExpanded = false
+                }
               },
               contentDescription =
                 if (sourceExpanded) "Hide source options" else "Show source options",
@@ -328,6 +365,32 @@ fun CinemaScreen(
               },
               label = { Text(subtitlesLabel) },
             )
+          }
+
+          ExpandableOptionsFlowRow(visible = audioLangExpanded) {
+            MediaLanguagePreference.entries.forEach { lang ->
+              FilterChip(
+                selected = state.selectedAudioLanguage == lang,
+                onClick = {
+                  viewModel.onAudioLanguageSelected(lang)
+                  audioLangExpanded = false
+                },
+                label = { Text(lang.localizedLabel()) },
+              )
+            }
+          }
+
+          ExpandableOptionsFlowRow(visible = state.includeSubtitles && subLangExpanded) {
+            MediaLanguagePreference.entries.forEach { lang ->
+              FilterChip(
+                selected = state.selectedSubtitleLanguage == lang,
+                onClick = {
+                  viewModel.onSubtitleLanguageSelected(lang)
+                  subLangExpanded = false
+                },
+                label = { Text(lang.localizedLabel()) },
+              )
+            }
           }
 
           ExpandableOptionsFlowRow(visible = sourceExpanded) {
@@ -429,36 +492,6 @@ fun CinemaScreen(
         }
       }
 
-      if (state.results.isEmpty() && !state.isSearching) {
-        item {
-          Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            SuggestionChip(
-              onClick = { viewModel.search("Наруто 1 серия") },
-              label = { Text(stringResource(R.string.cinema_try_1), maxLines = 1, softWrap = false) },
-            )
-            SuggestionChip(
-              onClick = { viewModel.search("Брат фильм") },
-              label = { Text(stringResource(R.string.cinema_try_2), maxLines = 1, softWrap = false) },
-            )
-            SuggestionChip(
-              onClick = {
-                onOpenInBrowser(
-                  CinemaMetadataClient.buildBrowserSearchUrl(
-                    state.queryInput,
-                    state.selectedCategory,
-                  ),
-                )
-              },
-              label = { Text(stringResource(R.string.action_open_web_search), maxLines = 1, softWrap = false) },
-            )
-          }
-        }
-      }
-
       if (state.results.isNotEmpty()) {
         item {
           Row(
@@ -499,7 +532,6 @@ fun CinemaScreen(
             isBookmarked = isSaved,
             onToggleBookmark = { viewModel.toggleBookmark(item) },
             onOpenSeriesEpisodes = { viewModel.openSeriesEpisodes(item) },
-            onDownload = { onEnqueueDownload(viewModel.buildDownloadOptions(item)) },
             onOpenInBrowser = { onOpenInBrowser(item.downloadUrl) },
           )
         }
@@ -566,14 +598,13 @@ private fun CinemaResultCard(
   isBookmarked: Boolean,
   onToggleBookmark: () -> Unit,
   onOpenSeriesEpisodes: () -> Unit,
-  onDownload: () -> Unit,
   onOpenInBrowser: () -> Unit,
 ) {
   Card(
     modifier =
       Modifier
         .fillMaxWidth()
-        .clickable(onClick = onDownload),
+        .clickable(onClick = onOpenSeriesEpisodes),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -623,13 +654,6 @@ private fun CinemaResultCard(
               },
           )
         }
-        IconButton(onClick = onOpenSeriesEpisodes) {
-          Icon(
-            Icons.AutoMirrored.Filled.List,
-            contentDescription = "Find series / episodes for ${item.title}",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
         IconButton(onClick = onOpenInBrowser) {
           Icon(
             Icons.Default.Language,
@@ -637,10 +661,10 @@ private fun CinemaResultCard(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        FilledTonalIconButton(onClick = onDownload) {
+        FilledTonalIconButton(onClick = onOpenSeriesEpisodes) {
           Icon(
-            Icons.Default.Download,
-            contentDescription = "Download ${item.title}",
+            Icons.AutoMirrored.Filled.List,
+            contentDescription = "Open ${item.title}",
           )
         }
       }
@@ -691,6 +715,19 @@ private fun CinemaEpisodesSheet(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+
+      Button(
+        onClick = { onDownloadSingle(seed) },
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Icon(
+          Icons.Default.Download,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(stringResource(R.string.action_download))
+      }
 
       when {
         isLoading -> {

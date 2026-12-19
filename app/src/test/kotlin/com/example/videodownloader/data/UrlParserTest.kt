@@ -69,4 +69,46 @@ class UrlParserTest {
     assertTrue(UrlParser.hasPlaylistHint("https://www.youtube.com/watch?v=abc&list=PLabc123"))
     assertFalse(UrlParser.hasPlaylistHint("https://www.youtube.com/watch?v=abc"))
   }
+
+  @Test
+  fun stripsTrackingParametersAndExtractsDeduplicatedBatchUrls() {
+    assertEquals(
+      "https://www.youtube.com/watch?v=abc&t=42",
+      UrlParser.stripTrackingParameters(
+        "https://www.youtube.com/watch?v=abc&si=xyz123&utm_source=tg&t=42&fbclid=foo",
+      ),
+    )
+    assertEquals(
+      "https://example.org/page#top",
+      UrlParser.stripTrackingParameters("https://example.org/page?utm_medium=social&yclid=9#top"),
+    )
+
+    val batch =
+      UrlParser.extractBatchUrls(
+        """
+        Check these out:
+        https://youtube.com/watch?v=1&si=aaa
+        https://youtube.com/watch?v=1&utm_source=share
+        vimeo.com/12345
+        just plain text
+        """.trimIndent(),
+        stripTracking = true,
+      )
+    assertEquals(
+      listOf("https://youtube.com/watch?v=1", "https://vimeo.com/12345"),
+      batch,
+    )
+  }
+
+  @Test
+  fun resolvesBrowserSearchWithSelectedEngine() {
+    assertEquals(
+      "https://ya.ru/search/?text=cats",
+      UrlParser.resolveBrowserInput("cats", BrowserSearchEngine.YANDEX),
+    )
+    assertEquals(
+      "https://www.google.com/search?q=cats",
+      UrlParser.resolveBrowserInput("cats", BrowserSearchEngine.GOOGLE),
+    )
+  }
 }

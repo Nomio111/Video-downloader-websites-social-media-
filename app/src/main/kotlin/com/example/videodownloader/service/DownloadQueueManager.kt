@@ -1,20 +1,25 @@
 package com.example.videodownloader.service
 
 import com.example.videodownloader.EngineInitState
+import com.example.videodownloader.data.ChargingStatusMonitor
 import com.example.videodownloader.data.DownloadEvent
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadPausedException
 import com.example.videodownloader.data.DownloadQueueStore
 import com.example.videodownloader.data.DownloadRequestOptions
+import com.example.videodownloader.data.DownloadScheduleConfig
+import com.example.videodownloader.data.DownloadSchedulePolicy
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.NetworkConnectivityMonitor
 import com.example.videodownloader.data.NetworkTransportStatus
 import com.example.videodownloader.data.PausedDownloadTask
 import com.example.videodownloader.data.PersistedDownloadQueueState
 import com.example.videodownloader.data.QueuedDownloadTask
+import com.example.videodownloader.data.ScheduleBlockReason
 import com.example.videodownloader.data.VideoRepository
 import com.example.videodownloader.data.formatDownloadError
 import com.example.videodownloader.data.isTransientDownloadError
+import java.util.Calendar
 import java.util.UUID
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
@@ -41,6 +46,7 @@ data class DownloadQueueState(
   val errorMessage: String? = null,
   val lastFailedUrl: String? = null,
   val lastFailedOrigin: DownloadOrigin? = null,
+  val lastFailedOptions: DownloadRequestOptions? = null,
   val completedBannerItem: DownloadedItem? = null,
 ) {
   val isDownloading: Boolean
@@ -63,6 +69,9 @@ class DownloadQueueManager(
   private val networkMonitor: NetworkConnectivityMonitor? = null,
   initialWifiOnly: Boolean = false,
   private val retryDelayMsProvider: (attempt: Int) -> Long = { attempt -> attempt * 2_000L },
+  private val chargingMonitor: ChargingStatusMonitor? = null,
+  initialSchedule: DownloadScheduleConfig = DownloadScheduleConfig(),
+  private val currentHourProvider: () -> Int = { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) },
 ) {
   private val stateLock = Any()
   private val _state = MutableStateFlow(DownloadQueueState())
@@ -73,16 +82,37 @@ class DownloadQueueManager(
 
   @Volatile private var workerJob: Job? = null
   @Volatile private var activeExecutionJob: Job? = null
+  @Volatile private var scheduleMonitorJob: Job? = null
   @Volatile private var pauseRequestedTaskId: String? = null
   @Volatile private var pauseForWifiTaskId: String? = null
   @Volatile private var pauseForNetworkTaskId: String? = null
   @Volatile private var activeCancelRequestedId: String? = null
   @Volatile private var resumingTaskId: String? = null
+  @Volatile private var manualOverrideTaskId: String? = null
   @Volatile private var wifiOnlyEnabled: Boolean = initialWifiOnly
+  @Volatile private var scheduleConfig: DownloadScheduleConfig = initialSchedule
 
   init {
     restorePersistedQueue()
     observeNetworkChanges()
+    observeChargingChanges()
+    updateScheduleMonitor()
+  }
+
+  fun setScheduleConfig(config: DownloadScheduleConfig) {
+    scheduleConfig = config
+    val block = evaluateScheduleBlock()
+    if (block != null) {
+      if (_state.value.activeTask != null && _state.value.activeTask?.id != manualOverrideTaskId) {
+        pauseActiveForScheduleOrCharger(block)
+      }
+    } else {
+      val paused = _state.value.pausedTask
+      if (paused != null && (paused.waitingForSchedule || paused.waitingForCharging)) {
+        resumePaused()
+      }
+    }
+    updateScheduleMonitor()
   }
 
   fun setWifiOnlyEnabled(enabled: Boolean) {
@@ -107,6 +137,7 @@ class DownloadQueueManager(
         QueuedDownloadTask(id = UUID.randomUUID().toString(), options = options)
       }
     val wifiBlocked = isBlockedByWifiOnly()
+    val scheduleBlock = if (!wifiBlocked) evaluateScheduleBlock() else null
     var shouldStartWorker = false
     var shownPausedPair: Pair<PausedDownloadTask, Int>? = null
 
@@ -118,6 +149,7 @@ class DownloadQueueManager(
             errorMessage = null,
             lastFailedUrl = null,
             lastFailedOrigin = null,
+            lastFailedOptions = null,
             statusMessage =
               when {
                 current.pausedTask?.waitingForWifi == true ->
@@ -126,21 +158,36 @@ class DownloadQueueManager(
                 current.pausedTask?.waitingForNetwork == true ->
                   if (newTasks.size == 1) "Added to queue (waiting for network)"
                   else "Added ${newTasks.size} items (waiting for network)"
+                current.pausedTask?.waitingForSchedule == true ->
+                  if (newTasks.size == 1) "Added to queue (scheduled ${scheduleConfig.formatWindow()})"
+                  else "Added ${newTasks.size} items (scheduled ${scheduleConfig.formatWindow()})"
+                current.pausedTask?.waitingForCharging == true ->
+                  if (newTasks.size == 1) "Added to queue (waiting for charger)"
+                  else "Added ${newTasks.size} items (waiting for charger)"
                 newTasks.size == 1 -> "Added to queue (paused)"
                 else -> "Added ${newTasks.size} items to queue (paused)"
               },
           )
         }
-        wifiBlocked && current.activeTask == null -> {
+        (wifiBlocked || scheduleBlock != null) && current.activeTask == null -> {
           val head = newTasks.first()
           val tail = newTasks.drop(1)
+          val waitLabel =
+            when {
+              wifiBlocked -> "Waiting for Wi-Fi"
+              scheduleBlock == ScheduleBlockReason.WAITING_FOR_SCHEDULE ->
+                "Scheduled for ${scheduleConfig.formatWindow()}"
+              else -> "Waiting for charger"
+            }
           val paused =
             PausedDownloadTask(
               task = head,
               progressPercent = 0f,
               etaSeconds = -1L,
-              statusMessage = "Waiting for Wi-Fi",
-              waitingForWifi = true,
+              statusMessage = waitLabel,
+              waitingForWifi = wifiBlocked,
+              waitingForSchedule = scheduleBlock == ScheduleBlockReason.WAITING_FOR_SCHEDULE,
+              waitingForCharging = scheduleBlock == ScheduleBlockReason.WAITING_FOR_CHARGER,
             )
           shownPausedPair = paused to (current.queuedTasks.size + tail.size)
           current.copy(
@@ -148,10 +195,11 @@ class DownloadQueueManager(
             queuedTasks = current.queuedTasks + tail,
             progressPercent = 0f,
             etaSeconds = -1L,
-            statusMessage = "Waiting for Wi-Fi",
+            statusMessage = waitLabel,
             errorMessage = null,
             lastFailedUrl = null,
             lastFailedOrigin = null,
+            lastFailedOptions = null,
           )
         }
         else -> {
@@ -161,6 +209,7 @@ class DownloadQueueManager(
             errorMessage = null,
             lastFailedUrl = null,
             lastFailedOrigin = null,
+            lastFailedOptions = null,
             statusMessage =
               when {
                 current.activeTask == null && newTasks.size == 1 -> "Preparing download..."
@@ -174,6 +223,7 @@ class DownloadQueueManager(
     }
 
     shownPausedPair?.let { (paused, count) -> onPausedStateShown(paused, count) }
+    updateScheduleMonitor()
     if (shouldStartWorker) {
       onStartForegroundService()
       ensureWorkerRunning()
@@ -188,6 +238,29 @@ class DownloadQueueManager(
     updateState(persist = true) { state ->
       state.copy(queuedTasks = state.queuedTasks.filterNot { it.id == taskId })
     }
+  }
+
+  fun moveQueuedTaskToTop(taskId: String): Boolean {
+    var moved = false
+    updateState(persist = true) { state ->
+      val index = state.queuedTasks.indexOfFirst { it.id == taskId }
+      if (index <= 0) {
+        state
+      } else {
+        moved = true
+        val reordered = state.queuedTasks.toMutableList()
+        val target = reordered.removeAt(index)
+        reordered.add(0, target)
+        state.copy(queuedTasks = reordered)
+      }
+    }
+    return moved
+  }
+
+  fun retryLastFailed(): Boolean {
+    val failedOptions = _state.value.lastFailedOptions ?: return false
+    enqueue(failedOptions)
+    return true
   }
 
   fun pauseActive() {
@@ -205,6 +278,8 @@ class DownloadQueueManager(
   private fun pauseActiveInternal(
     waitingForWifi: Boolean,
     waitingForNetwork: Boolean,
+    waitingForSchedule: Boolean = false,
+    waitingForCharging: Boolean = false,
   ) {
     val active: QueuedDownloadTask
     val execJob: Job?
@@ -226,7 +301,13 @@ class DownloadQueueManager(
       synchronized(stateLock) {
         if (workerJob === wJob) workerJob = null
       }
-      markTaskPaused(active, waitingForWifi = waitingForWifi, waitingForNetwork = waitingForNetwork)
+      markTaskPaused(
+        active,
+        waitingForWifi = waitingForWifi,
+        waitingForNetwork = waitingForNetwork,
+        waitingForSchedule = waitingForSchedule,
+        waitingForCharging = waitingForCharging,
+      )
     }
   }
 
@@ -253,6 +334,11 @@ class DownloadQueueManager(
     pauseForNetworkTaskId = null
     activeCancelRequestedId = null
     resumingTaskId = paused.task.id
+    if (paused.waitingForSchedule || paused.waitingForCharging) {
+      if (evaluateScheduleBlock() != null) {
+        manualOverrideTaskId = paused.task.id
+      }
+    }
     onPausedStateCleared()
     updateState(persist = true) {
       it.copy(
@@ -264,6 +350,7 @@ class DownloadQueueManager(
         errorMessage = null,
         lastFailedUrl = null,
         lastFailedOrigin = null,
+        lastFailedOptions = null,
       )
     }
     onStartForegroundService()
@@ -292,6 +379,7 @@ class DownloadQueueManager(
         errorMessage = null,
         lastFailedUrl = null,
         lastFailedOrigin = null,
+        lastFailedOptions = null,
       )
     }
     if (_state.value.queuedTasks.isNotEmpty() && !isBlockedByWifiOnly()) {
@@ -367,7 +455,14 @@ class DownloadQueueManager(
   }
 
   fun clearError() {
-    updateState { it.copy(errorMessage = null, lastFailedUrl = null, lastFailedOrigin = null) }
+    updateState {
+      it.copy(
+        errorMessage = null,
+        lastFailedUrl = null,
+        lastFailedOrigin = null,
+        lastFailedOptions = null,
+      )
+    }
   }
 
   private fun observeNetworkChanges() {
@@ -396,6 +491,73 @@ class DownloadQueueManager(
         }
       }
     }
+  }
+
+  private fun observeChargingChanges() {
+    val monitor = chargingMonitor ?: return
+    scope.launch {
+      monitor.isCharging.drop(1).collect { charging ->
+        if (charging) {
+          val paused = _state.value.pausedTask
+          if (paused != null && paused.waitingForCharging && evaluateScheduleBlock() == null) {
+            resumePaused()
+          }
+        } else if (scheduleConfig.chargingOnly &&
+          _state.value.activeTask != null &&
+          _state.value.activeTask?.id != manualOverrideTaskId
+        ) {
+          pauseActiveForScheduleOrCharger(ScheduleBlockReason.WAITING_FOR_CHARGER)
+        }
+      }
+    }
+  }
+
+  private fun updateScheduleMonitor() {
+    synchronized(stateLock) {
+      val needsMonitor =
+        scheduleConfig.enabled &&
+          (_state.value.activeTask != null || _state.value.pausedTask?.waitingForSchedule == true)
+      if (!needsMonitor) {
+        scheduleMonitorJob?.cancel()
+        scheduleMonitorJob = null
+        return
+      }
+      if (scheduleMonitorJob?.isActive == true) return
+      scheduleMonitorJob =
+        scope.launch {
+          while (scheduleConfig.enabled) {
+            val s = _state.value
+            if (s.activeTask == null && s.pausedTask?.waitingForSchedule != true) break
+            delay(60_000L)
+            val block = evaluateScheduleBlock()
+            val paused = _state.value.pausedTask
+            if (block == null && paused != null && (paused.waitingForSchedule || paused.waitingForCharging)) {
+              resumePaused()
+            } else if (block != null &&
+              _state.value.activeTask != null &&
+              _state.value.activeTask?.id != manualOverrideTaskId
+            ) {
+              pauseActiveForScheduleOrCharger(block)
+            }
+          }
+        }
+    }
+  }
+
+  private fun evaluateScheduleBlock(): ScheduleBlockReason? =
+    DownloadSchedulePolicy.evaluateBlockReason(
+      config = scheduleConfig,
+      currentHour = currentHourProvider(),
+      isCharging = chargingMonitor?.isCharging?.value ?: true,
+    )
+
+  private fun pauseActiveForScheduleOrCharger(reason: ScheduleBlockReason) {
+    pauseActiveInternal(
+      waitingForWifi = false,
+      waitingForNetwork = false,
+      waitingForSchedule = reason == ScheduleBlockReason.WAITING_FOR_SCHEDULE,
+      waitingForCharging = reason == ScheduleBlockReason.WAITING_FOR_CHARGER,
+    )
   }
 
   private fun isBlockedByWifiOnly(): Boolean {
@@ -440,6 +602,32 @@ class DownloadQueueManager(
                     progressPercent = 0f,
                     etaSeconds = -1L,
                     statusMessage = "Waiting for Wi-Fi",
+                  )
+                } else if (evaluateScheduleBlock() != null && nextTask.id != manualOverrideTaskId) {
+                  val reason = evaluateScheduleBlock()!!
+                  val waitLabel =
+                    if (reason == ScheduleBlockReason.WAITING_FOR_SCHEDULE) {
+                      "Scheduled for ${scheduleConfig.formatWindow()}"
+                    } else {
+                      "Waiting for charger"
+                    }
+                  blockedHeadForWifi = true
+                  shouldBreak = true
+                  current.copy(
+                    activeTask = null,
+                    pausedTask =
+                      PausedDownloadTask(
+                        task = nextTask,
+                        progressPercent = 0f,
+                        etaSeconds = -1L,
+                        statusMessage = waitLabel,
+                        waitingForSchedule = reason == ScheduleBlockReason.WAITING_FOR_SCHEDULE,
+                        waitingForCharging = reason == ScheduleBlockReason.WAITING_FOR_CHARGER,
+                      ),
+                    queuedTasks = current.queuedTasks.drop(1),
+                    progressPercent = 0f,
+                    etaSeconds = -1L,
+                    statusMessage = waitLabel,
                   )
                 } else {
                   selectedTask = nextTask
@@ -588,6 +776,7 @@ class DownloadQueueManager(
                       statusMessage = null,
                       lastFailedUrl = null,
                       lastFailedOrigin = null,
+                      lastFailedOptions = null,
                       completedBannerItem = event.item,
                     )
                   }
@@ -619,6 +808,7 @@ class DownloadQueueManager(
                   errorMessage = null,
                   lastFailedUrl = null,
                   lastFailedOrigin = null,
+                  lastFailedOptions = null,
                 )
               }
             }
@@ -646,6 +836,7 @@ class DownloadQueueManager(
                   errorMessage = formatDownloadError(e.message, task.options.url),
                   lastFailedUrl = task.options.pageUrl ?: task.options.url,
                   lastFailedOrigin = task.options.origin,
+                  lastFailedOptions = task.options,
                 )
               }
             }
@@ -745,6 +936,8 @@ class DownloadQueueManager(
     task: QueuedDownloadTask,
     waitingForWifi: Boolean = false,
     waitingForNetwork: Boolean = false,
+    waitingForSchedule: Boolean = false,
+    waitingForCharging: Boolean = false,
   ) {
     pauseRequestedTaskId = null
     pauseForWifiTaskId = null
@@ -753,6 +946,8 @@ class DownloadQueueManager(
       when {
         waitingForWifi -> "Paused — waiting for Wi-Fi"
         waitingForNetwork -> "Paused — waiting for connection"
+        waitingForSchedule -> "Scheduled for ${scheduleConfig.formatWindow()}"
+        waitingForCharging -> "Paused — waiting for charger"
         else -> "Paused"
       }
     updateState(persist = true) {
@@ -766,6 +961,8 @@ class DownloadQueueManager(
             statusMessage = statusText,
             waitingForWifi = waitingForWifi,
             waitingForNetwork = waitingForNetwork,
+            waitingForSchedule = waitingForSchedule,
+            waitingForCharging = waitingForCharging,
           ),
         etaSeconds = -1L,
         statusMessage = statusText,

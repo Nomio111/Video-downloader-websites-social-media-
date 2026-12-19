@@ -56,7 +56,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -100,6 +99,7 @@ import com.example.videodownloader.ui.common.BookmarksBottomSheet
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.QueueStatusSummaryCard
+import com.example.videodownloader.ui.common.ScrollableChipRow
 import com.example.videodownloader.ui.common.loadRemoteImageBitmap
 import com.example.videodownloader.ui.common.localizedLabel
 import com.example.videodownloader.ui.common.readClipboardTextOrNull
@@ -234,11 +234,7 @@ fun BooksScreen(
       }
 
       item {
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
+        ScrollableChipRow {
           BookCategory.entries.forEach { category ->
             FilterChip(
               selected = state.selectedCategory == category,
@@ -253,11 +249,7 @@ fun BooksScreen(
         val showFormatPicker =
           state.selectedCategory != BookCategory.AUDIOBOOKS && state.selectedSource != BookSource.LIBRIVOX
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
+          ScrollableChipRow {
             if (showFormatPicker) {
               ExpandableToggleChip(
                 label = stringResource(R.string.format_chip_label, state.selectedFormat.label),
@@ -394,36 +386,6 @@ fun BooksScreen(
                 }
               }
             }
-          }
-        }
-      }
-
-      if (state.results.isEmpty() && !state.isSearching) {
-        item {
-          Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            SuggestionChip(
-              onClick = { viewModel.search("Sherlock Holmes") },
-              label = { Text(stringResource(R.string.books_try_1), maxLines = 1, softWrap = false) },
-            )
-            SuggestionChip(
-              onClick = { viewModel.search("Chainsaw Man") },
-              label = { Text(stringResource(R.string.books_try_2), maxLines = 1, softWrap = false) },
-            )
-            SuggestionChip(
-              onClick = {
-                onOpenInBrowser(
-                  BookMetadataClient.buildBrowserSearchUrl(
-                    state.queryInput,
-                    state.selectedCategory,
-                  ),
-                )
-              },
-              label = { Text(stringResource(R.string.action_open_web_search), maxLines = 1, softWrap = false) },
-            )
           }
         }
       }

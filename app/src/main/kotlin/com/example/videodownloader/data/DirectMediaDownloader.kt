@@ -113,6 +113,8 @@ object DirectMediaDownloader {
         var sessionDownloadedBytes = 0L
         var currentTotalDownloaded = existingBytes
         var lastEmitMs = 0L
+        var throttleWindowStartMs = startedAtMs
+        var throttleWindowBytes = 0L
 
         if (canAppend && totalBytes > 0L) {
           val initialPct = (currentTotalDownloaded * 100f / totalBytes).coerceIn(0f, 100f)
@@ -136,6 +138,27 @@ object DirectMediaDownloader {
                 output.write(buffer, 0, read)
                 sessionDownloadedBytes += read
                 currentTotalDownloaded += read
+                throttleWindowBytes += read
+
+                val limitBytesPerSec = SpeedLimitParser.globalLimitBytesPerSecond
+                if (limitBytesPerSec != null && limitBytesPerSec > 0L) {
+                  val expectedElapsedMs = (throttleWindowBytes * 1000L) / limitBytesPerSec
+                  val actualElapsedMs = System.currentTimeMillis() - throttleWindowStartMs
+                  var sleepMs = expectedElapsedMs - actualElapsedMs
+                  while (sleepMs > 0L) {
+                    checkPauseOrCancel(isPaused, isCancelled)
+                    val chunk = sleepMs.coerceAtMost(100L)
+                    Thread.sleep(chunk)
+                    sleepMs -= chunk
+                  }
+                  if (System.currentTimeMillis() - throttleWindowStartMs >= 1_000L) {
+                    throttleWindowStartMs = System.currentTimeMillis()
+                    throttleWindowBytes = 0L
+                  }
+                } else if (throttleWindowBytes > 0L) {
+                  throttleWindowBytes = 0L
+                  throttleWindowStartMs = System.currentTimeMillis()
+                }
 
                 val now = System.currentTimeMillis()
                 if (now - lastEmitMs >= 200L) {

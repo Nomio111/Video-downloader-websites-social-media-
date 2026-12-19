@@ -21,8 +21,8 @@ android {
     applicationId = "com.example.videodownloader"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "2.0"
+    versionCode = 12
+    versionName = "2.1"
     ndk {
       abiFilters += listOf("arm64-v8a")
     }
@@ -87,6 +87,8 @@ dependencies {
   // Core Android dependencies
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.webkit)
+  implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.activity.compose)
 

@@ -14,7 +14,7 @@
     <ImageView
         android:layout_width="22dp"
         android:layout_height="22dp"
-        android:contentDescription="@string/quick_tile_label"
+        android:contentDescription="@string/quick_widget_picker_label"
         android:src="@drawable/ic_stat_download"
         android:tint="#FFFFFF" />
 

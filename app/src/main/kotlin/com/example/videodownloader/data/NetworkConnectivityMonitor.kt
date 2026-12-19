@@ -153,9 +153,16 @@ private val TRANSIENT_FAILURE_MARKERS =
     "unable to download video data",
     "incomplete read",
     "http error 429",
+    "http error 500",
     "http error 502",
     "http error 503",
     "http error 504",
+    "internal server error",
+    "bad gateway",
+    "service unavailable",
+    "gateway timeout",
+    "no route to host",
+    "connection lost",
     "recvfrom failed",
     "eof occurred",
     "urlopen error",
@@ -195,3 +202,11 @@ fun isTransientDownloadError(error: Throwable): Boolean {
 
   return messages.any { msg -> TRANSIENT_FAILURE_MARKERS.any { marker -> msg.contains(marker) } }
 }
+
+/** Exponential backoff delay in milliseconds for transient network retries (1→3s, 2→8s, 3→18s). */
+fun defaultRetryBackoffDelayMs(attempt: Int): Long =
+  when (attempt.coerceAtLeast(1)) {
+    1 -> 3_000L
+    2 -> 8_000L
+    else -> 18_000L
+  }

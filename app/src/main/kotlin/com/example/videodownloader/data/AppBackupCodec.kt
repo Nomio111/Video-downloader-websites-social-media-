@@ -23,17 +23,22 @@ data class AppBackupSnapshot(
   val browserCustomUserAgent: String? = null,
   val proxyUrl: String? = null,
   val downloadSpeedLimit: String? = null,
+  val concurrentFragments: Int = DEFAULT_CONCURRENT_FRAGMENTS,
+  val skipDuplicatesEnabled: Boolean = true,
+  val confirmBeforeDelete: Boolean = true,
   val scheduleEnabled: Boolean = false,
   val scheduleStartHour: Int = 1,
   val scheduleEndHour: Int = 7,
   val chargingOnly: Boolean = false,
   val stripTrackingEnabled: Boolean = true,
   val opdsCatalogUrl: String? = null,
+  val opdsCatalogs: List<OpdsCatalogEntry> = emptyList(),
   val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
   val dynamicColorEnabled: Boolean = false,
   val appLanguage: AppLanguage = AppLanguage.SYSTEM,
   val customSites: List<QuickSiteShortcut> = emptyList(),
   val hiddenQuickSiteUrls: Set<String> = emptySet(),
+  val browserBlockedDomains: Set<String> = emptySet(),
   val mediaBookmarks: List<MediaBookmark> = emptyList(),
 ) {
   companion object {
@@ -60,17 +65,22 @@ data class AppBackupSnapshot(
         browserCustomUserAgent = store.getBrowserCustomUserAgent(),
         proxyUrl = store.getProxyUrl(),
         downloadSpeedLimit = store.getDownloadSpeedLimit(),
+        concurrentFragments = store.getConcurrentFragments(),
+        skipDuplicatesEnabled = store.isSkipDuplicatesEnabled(),
+        confirmBeforeDelete = store.isConfirmBeforeDeleteEnabled(),
         scheduleEnabled = store.isScheduleEnabled(),
         scheduleStartHour = store.getScheduleStartHour(),
         scheduleEndHour = store.getScheduleEndHour(),
         chargingOnly = store.isChargingOnlyEnabled(),
         stripTrackingEnabled = store.isStripTrackingEnabled(),
         opdsCatalogUrl = store.getOpdsCatalogUrl(),
+        opdsCatalogs = store.getOpdsCatalogs(),
         themeMode = store.getThemeMode(),
         dynamicColorEnabled = store.isDynamicColorEnabled(),
         appLanguage = store.getAppLanguage(),
         customSites = store.getCustomSites(),
         hiddenQuickSiteUrls = store.getHiddenQuickSiteUrls(),
+        browserBlockedDomains = store.getBrowserBlockedDomains(),
         mediaBookmarks = store.getMediaBookmarks(),
       )
 
@@ -94,17 +104,26 @@ data class AppBackupSnapshot(
       store.setBrowserCustomUserAgent(snapshot.browserCustomUserAgent?.trim()?.takeIf { it.isNotEmpty() })
       store.setProxyUrl(snapshot.proxyUrl?.trim()?.takeIf { it.isNotEmpty() && NetworkProxyHelper.isValidProxyUrl(it) })
       store.setDownloadSpeedLimit(snapshot.downloadSpeedLimit?.trim()?.takeIf { it.isNotEmpty() })
+      store.setConcurrentFragments(normalizeConcurrentFragments(snapshot.concurrentFragments))
+      store.setSkipDuplicatesEnabled(snapshot.skipDuplicatesEnabled)
+      store.setConfirmBeforeDeleteEnabled(snapshot.confirmBeforeDelete)
       store.setScheduleEnabled(snapshot.scheduleEnabled)
       store.setScheduleStartHour(snapshot.scheduleStartHour.coerceIn(0, 23))
       store.setScheduleEndHour(snapshot.scheduleEndHour.coerceIn(0, 23))
       store.setChargingOnlyEnabled(snapshot.chargingOnly)
       store.setStripTrackingEnabled(snapshot.stripTrackingEnabled)
       store.setOpdsCatalogUrl(snapshot.opdsCatalogUrl?.trim()?.takeIf { it.isNotEmpty() })
+      val migratedOpds = OpdsCatalogCodec.migrateIfNeeded(snapshot.opdsCatalogs, snapshot.opdsCatalogUrl)
+      if (migratedOpds.isNotEmpty()) {
+        store.setOpdsCatalogs(migratedOpds)
+      }
       store.setThemeMode(snapshot.themeMode)
       store.setDynamicColorEnabled(snapshot.dynamicColorEnabled)
       store.setAppLanguage(snapshot.appLanguage)
       store.setCustomSites(snapshot.customSites)
       store.setHiddenQuickSiteUrls(snapshot.hiddenQuickSiteUrls)
+      store.setBrowserBlockedDomains(snapshot.browserBlockedDomains)
+      BrowserAdBlocker.customBlockedDomains = snapshot.browserBlockedDomains
       store.setMediaBookmarks(snapshot.mediaBookmarks)
     }
   }
@@ -135,12 +154,27 @@ object AppBackupCodec {
       appendNullStr("browserCustomUserAgent", snapshot.browserCustomUserAgent)
       appendNullStr("proxyUrl", snapshot.proxyUrl)
       appendNullStr("downloadSpeedLimit", snapshot.downloadSpeedLimit)
+      appendInt("concurrentFragments", snapshot.concurrentFragments)
+      appendBool("skipDuplicatesEnabled", snapshot.skipDuplicatesEnabled)
+      appendBool("confirmBeforeDelete", snapshot.confirmBeforeDelete)
       appendBool("scheduleEnabled", snapshot.scheduleEnabled)
       appendInt("scheduleStartHour", snapshot.scheduleStartHour)
       appendInt("scheduleEndHour", snapshot.scheduleEndHour)
       appendBool("chargingOnly", snapshot.chargingOnly)
       appendBool("stripTrackingEnabled", snapshot.stripTrackingEnabled)
       appendNullStr("opdsCatalogUrl", snapshot.opdsCatalogUrl)
+      appendKey("opdsCatalogs")
+      append('[')
+      snapshot.opdsCatalogs.forEachIndexed { idx, entry ->
+        if (idx > 0) append(',')
+        append('{')
+        appendStr("id", entry.id, first = true)
+        appendStr("name", entry.name)
+        appendStr("url", entry.url)
+        appendBool("enabled", entry.enabled)
+        append('}')
+      }
+      append(']')
       appendStr("themeMode", snapshot.themeMode.name)
       appendBool("dynamicColorEnabled", snapshot.dynamicColorEnabled)
       appendStr("appLanguage", snapshot.appLanguage.name)
@@ -161,6 +195,13 @@ object AppBackupCodec {
       snapshot.hiddenQuickSiteUrls.forEachIndexed { idx, url ->
         if (idx > 0) append(',')
         appendJson(url)
+      }
+      append(']')
+      appendKey("browserBlockedDomains")
+      append('[')
+      snapshot.browserBlockedDomains.forEachIndexed { idx, domain ->
+        if (idx > 0) append(',')
+        appendJson(domain)
       }
       append(']')
       appendKey("mediaBookmarks")
@@ -216,6 +257,12 @@ object AppBackupCodec {
         ?.toSet()
         .orEmpty()
 
+    val blockedDomains =
+      (root["browserBlockedDomains"] as? List<*>)
+        ?.mapNotNull { (it as? String)?.let(BrowserAdBlocker::extractNormalizedDomain) }
+        ?.toCollection(LinkedHashSet())
+        .orEmpty()
+
     val bookmarks =
       (root["mediaBookmarks"] as? List<*>)
         ?.mapNotNull { entry ->
@@ -246,6 +293,17 @@ object AppBackupCodec {
           )
         }.orEmpty()
 
+    val opdsCatalogs =
+      (root["opdsCatalogs"] as? List<*>)
+        ?.mapNotNull { entry ->
+          val m = entry as? Map<*, *> ?: return@mapNotNull null
+          val url = OpdsCatalogCodec.normalizeUrl(m["url"] as? String) ?: return@mapNotNull null
+          val name = OpdsCatalogCodec.deriveName(m["name"] as? String, url)
+          val id = (m["id"] as? String)?.takeIf { it.isNotBlank() } ?: url
+          val enabled = (m["enabled"] as? Boolean) ?: true
+          OpdsCatalogEntry(id = id, name = name, url = url, enabled = enabled)
+        }.orEmpty()
+
     return AppBackupSnapshot(
       schemaVersion = version,
       selectedQuality = enumOrDefault(root["selectedQuality"], VideoQuality.P720),
@@ -267,17 +325,23 @@ object AppBackupCodec {
       browserCustomUserAgent = (root["browserCustomUserAgent"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
       proxyUrl = (root["proxyUrl"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
       downloadSpeedLimit = (root["downloadSpeedLimit"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
+      concurrentFragments =
+        normalizeConcurrentFragments((root["concurrentFragments"] as? Number)?.toInt() ?: DEFAULT_CONCURRENT_FRAGMENTS),
+      skipDuplicatesEnabled = (root["skipDuplicatesEnabled"] as? Boolean) ?: true,
+      confirmBeforeDelete = (root["confirmBeforeDelete"] as? Boolean) ?: true,
       scheduleEnabled = (root["scheduleEnabled"] as? Boolean) ?: false,
       scheduleStartHour = ((root["scheduleStartHour"] as? Number)?.toInt() ?: 1).coerceIn(0, 23),
       scheduleEndHour = ((root["scheduleEndHour"] as? Number)?.toInt() ?: 7).coerceIn(0, 23),
       chargingOnly = (root["chargingOnly"] as? Boolean) ?: false,
       stripTrackingEnabled = (root["stripTrackingEnabled"] as? Boolean) ?: true,
       opdsCatalogUrl = (root["opdsCatalogUrl"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
+      opdsCatalogs = opdsCatalogs,
       themeMode = enumOrDefault(root["themeMode"], AppThemeMode.SYSTEM),
       dynamicColorEnabled = (root["dynamicColorEnabled"] as? Boolean) ?: false,
       appLanguage = enumOrDefault(root["appLanguage"], AppLanguage.SYSTEM),
       customSites = customSites,
       hiddenQuickSiteUrls = hiddenUrls,
+      browserBlockedDomains = blockedDomains,
       mediaBookmarks = bookmarks,
     )
   }

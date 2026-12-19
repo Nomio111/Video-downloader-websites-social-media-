@@ -63,6 +63,7 @@ data class BrowserUiState(
   val isDarkModeEnabled: Boolean = false,
   val isAdBlockEnabled: Boolean = true,
   val blockedAdsCount: Int = 0,
+  val customBlockedDomains: List<String> = emptyList(),
   val captureFilter: BrowserCaptureFilter = BrowserCaptureFilter.ALL,
   val isProbingMedia: Boolean = false,
   val allCapturedMedia: List<DetectedMedia> = emptyList(),
@@ -111,12 +112,19 @@ class BrowserViewModel(
   private val hiddenQuickSiteUrls =
     settingsStore?.getHiddenQuickSiteUrls().orEmpty().mapTo(mutableSetOf()) { it.lowercase() }
 
+  private val customBlockedDomainsSet =
+    settingsStore?.getBrowserBlockedDomains().orEmpty()
+      .mapNotNull { BrowserAdBlocker.extractNormalizedDomain(it) }
+      .toCollection(LinkedHashSet())
+      .also { BrowserAdBlocker.customBlockedDomains = it.toSet() }
+
   private val _uiState =
     MutableStateFlow(
       BrowserUiState(
         isDesktopMode = settingsStore?.getBrowserUserAgentProfile()?.isDesktopProfile == true,
         isDarkModeEnabled = settingsStore?.isBrowserDarkModeEnabled() ?: false,
         isAdBlockEnabled = settingsStore?.isBrowserAdBlockEnabled() ?: true,
+        customBlockedDomains = customBlockedDomainsSet.toList(),
         captureFilter = initialCaptureFilter(settingsStore),
         quickSites = buildQuickSitesList(),
         historyItems = settingsStore?.getBrowserHistory().orEmpty(),
@@ -849,6 +857,40 @@ class BrowserViewModel(
   fun openBlockedPopup() {
     val target = _uiState.value.blockedPopupUrl ?: return
     openUrl(target)
+  }
+
+  fun addBlockedDomain(rawUrlOrDomain: String): Boolean {
+    val domain = BrowserAdBlocker.extractNormalizedDomain(rawUrlOrDomain) ?: return false
+    if (!customBlockedDomainsSet.add(domain)) return true
+    syncCustomBlockedDomains()
+    return true
+  }
+
+  fun removeBlockedDomain(domain: String) {
+    if (customBlockedDomainsSet.remove(domain.lowercase())) {
+      syncCustomBlockedDomains()
+    }
+  }
+
+  fun blockCurrentPopupDomain(): String? {
+    val popupUrl = _uiState.value.blockedPopupUrl ?: return null
+    val domain = BrowserAdBlocker.extractNormalizedDomain(popupUrl) ?: return null
+    customBlockedDomainsSet.add(domain)
+    syncCustomBlockedDomains()
+    _uiState.update {
+      it.copy(
+        blockedPopupUrl = null,
+        blockedAdsCount = it.blockedAdsCount + 1,
+      )
+    }
+    return domain
+  }
+
+  private fun syncCustomBlockedDomains() {
+    val snapshot = customBlockedDomainsSet.toSet()
+    BrowserAdBlocker.customBlockedDomains = snapshot
+    settingsStore?.setBrowserBlockedDomains(snapshot)
+    _uiState.update { it.copy(customBlockedDomains = snapshot.toList()) }
   }
 
   private fun resetProbeSession() {

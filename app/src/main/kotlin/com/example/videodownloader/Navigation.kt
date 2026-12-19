@@ -65,6 +65,7 @@ import com.example.videodownloader.ui.browser.BrowserViewModel
 import com.example.videodownloader.ui.browser.rememberBrowserWebViewHolder
 import com.example.videodownloader.ui.cinema.CinemaScreen
 import com.example.videodownloader.ui.cinema.CinemaViewModel
+import com.example.videodownloader.ui.main.DuplicateDownloadDialogHost
 import com.example.videodownloader.ui.main.GlobalEngineSettingsSheetHost
 import com.example.videodownloader.ui.main.MainScreen
 import com.example.videodownloader.ui.main.MainScreenViewModel
@@ -541,6 +542,10 @@ private fun VideoDownloaderShell(
               },
               onExitBrowserToDownloads = { selectedTab = AppTab.DOWNLOADER },
               onOpenSettings = { showGlobalSettingsSheet = true },
+              onSendEpisodeUrlsToBatch = { rawUrls ->
+                mainViewModel.openBatchDialogWithUrls(rawUrls)
+                selectedTab = AppTab.DOWNLOADER
+              },
               modifier =
                 Modifier
                   .fillMaxSize()
@@ -569,6 +574,8 @@ private fun VideoDownloaderShell(
       selectedTab = AppTab.DOWNLOADER
     },
   )
+
+  DuplicateDownloadDialogHost(viewModel = mainViewModel)
 }
 
 internal data class TabQueueSummaryState(

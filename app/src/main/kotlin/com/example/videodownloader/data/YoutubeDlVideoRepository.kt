@@ -220,6 +220,22 @@ class YoutubeDlVideoRepository(
                 if (isTransientDownloadError(e)) {
                   keepJobDirOnRetry = true
                 }
+                val isEmbedFromBrowser =
+                  effectiveOptions.origin == DownloadOrigin.BROWSER &&
+                    !effectiveOptions.headers?.referer.isNullOrBlank() &&
+                    effectiveOptions.headers.referer != effectiveOptions.url
+                val rawError = e.message.orEmpty()
+                if (
+                  isEmbedFromBrowser &&
+                    (rawError.contains("Unsupported URL", ignoreCase = true) ||
+                      rawError.contains("Unable to extract", ignoreCase = true) ||
+                      rawError.contains("No video formats found", ignoreCase = true))
+                ) {
+                  throw IllegalStateException(
+                    "This embedded player cannot be extracted directly. Tap \"Open frame\" in Browser and press Play to capture the .m3u8/.mp4 stream.",
+                    e,
+                  )
+                }
                 throw e
               }
               trySend(
@@ -391,6 +407,17 @@ class YoutubeDlVideoRepository(
         ytdlCacheDir.deleteRecursively()
       }
       executed
+    }
+
+  override suspend fun getCacheSizeBytes(): Long =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        appContext.cacheDir
+          ?.walkTopDown()
+          ?.filter { it.isFile }
+          ?.sumOf { it.length().coerceAtLeast(0L) }
+          ?: 0L
+      }.getOrDefault(0L)
     }
 
   override suspend fun pruneOrphanedPartialJobs(retainedProcessIds: Set<String>) {
@@ -896,6 +923,7 @@ class YoutubeDlVideoRepository(
           when (source) {
             MusicSource.SOUNDCLOUD -> executeSearchQuery("scsearch12:$trimmed", processId)
             MusicSource.DEEZER -> MusicMetadataClient.searchDeezer(trimmed)
+            MusicSource.ARCHIVE_AUDIO -> NewSearchClients.searchArchiveAudio(trimmed)
             MusicSource.YOUTUBE -> {
               runCatching { executeSearchQuery("ytmsearch10:$trimmed", processId) }
                 .onFailure { err ->
@@ -1027,35 +1055,48 @@ class YoutubeDlVideoRepository(
         when (source) {
           CinemaSource.RUTUBE -> CinemaMetadataClient.searchRutube(trimmed)
           CinemaSource.ANILIBRIA -> CinemaMetadataClient.searchAniLibria(trimmed)
+          CinemaSource.VK_VIDEO -> NewSearchClients.searchVkVideo(trimmed)
+          CinemaSource.DAILYMOTION -> NewSearchClients.searchDailymotion(trimmed, category)
           CinemaSource.ARCHIVE -> CinemaMetadataClient.searchArchiveOrg(trimmed)
           CinemaSource.YOUTUBE -> searchCinemaOnYouTube(trimmed, category)
-          CinemaSource.AUTO ->
-            coroutineScope {
-              val rutubeDeferred = async { CinemaMetadataClient.searchRutube(trimmed) }
-              val anilibriaDeferred =
-                if (category != CinemaCategory.MOVIES) {
-                  async { CinemaMetadataClient.searchAniLibria(trimmed) }
-                } else {
-                  null
-                }
-              val primary =
-                anilibriaDeferred?.await().orEmpty() + rutubeDeferred.await()
-              val filteredPrimary =
-                CinemaJsonParser.filterAndRankResults(primary, category, fullLengthOnly)
-              if (filteredPrimary.size >= 3) {
-                primary
-              } else {
-                val archiveItems = CinemaMetadataClient.searchArchiveOrg(trimmed)
-                val combined = primary + archiveItems
-                val filteredCombined =
-                  CinemaJsonParser.filterAndRankResults(combined, category, fullLengthOnly)
-                if (filteredCombined.isNotEmpty()) {
-                  combined
-                } else {
-                  searchCinemaOnYouTube(trimmed, category)
-                }
+          CinemaSource.AUTO -> {
+            val plan = AutoSearchPriority.planCinemaAuto(trimmed, category)
+            val fetchOne: suspend (CinemaSource) -> List<CinemaSearchResult> = { src ->
+              when (src) {
+                CinemaSource.RUTUBE -> CinemaMetadataClient.searchRutube(trimmed)
+                CinemaSource.ANILIBRIA -> CinemaMetadataClient.searchAniLibria(trimmed)
+                CinemaSource.VK_VIDEO -> NewSearchClients.searchVkVideo(trimmed)
+                CinemaSource.DAILYMOTION -> NewSearchClients.searchDailymotion(trimmed, category)
+                CinemaSource.ARCHIVE -> CinemaMetadataClient.searchArchiveOrg(trimmed)
+                CinemaSource.YOUTUBE -> searchCinemaOnYouTube(trimmed, category)
+                CinemaSource.AUTO -> emptyList()
               }
             }
+            val primary =
+              MultiSourceSearchHelper.searchInParallel(
+                sources = plan.primarySources,
+                labelOf = { it.label },
+                dedupeKey = { "${it.title} ${it.sourceLabel}" },
+                fetch = fetchOne,
+              ).items
+            val filteredPrimary =
+              CinemaJsonParser.filterAndRankResults(primary, category, fullLengthOnly)
+            if (filteredPrimary.size >= 3 || plan.fallbackSources.isEmpty()) {
+              primary
+            } else {
+              val fallback =
+                MultiSourceSearchHelper.searchInParallel(
+                  sources = plan.fallbackSources,
+                  labelOf = { it.label },
+                  dedupeKey = { "${it.title} ${it.sourceLabel}" },
+                  fetch = fetchOne,
+                ).items
+              MultiSourceSearchHelper.mergeRoundRobin(
+                perSourceResults = listOf(primary, fallback),
+                dedupeKey = { "${it.title} ${it.sourceLabel}" },
+              )
+            }
+          }
         }
 
       CinemaSearchCollection(
@@ -1068,15 +1109,7 @@ class YoutubeDlVideoRepository(
     category: CinemaCategory,
     limit: Int = 10,
   ): List<CinemaSearchResult> {
-    val lower = query.lowercase()
-    val enriched =
-      when (category) {
-        CinemaCategory.ANIME ->
-          if (lower.contains("anime") || lower.contains("аниме")) query else "$query anime"
-        CinemaCategory.MOVIES ->
-          if (lower.contains("movie") || lower.contains("film") || lower.contains("фильм")) query else "$query movie"
-        CinemaCategory.ALL -> query
-      }
+    val enriched = AutoSearchPriority.enrichYouTubeCinemaQuery(query, category)
     val processId = "cinema_search_${UUID.randomUUID()}"
     activeCinemaSearchProcessId = processId
     return try {
@@ -1189,12 +1222,13 @@ class YoutubeDlVideoRepository(
         return@withContext BookSearchCollection(results = rssResults)
       }
 
-      val customOpdsUrl = settingsStore?.getOpdsCatalogUrl()
+      val enabledOpds = SearchProviderRegistry.enabledOpdsCatalogs(settingsStore)
       val preferredFormat = settingsStore?.getBookFormat() ?: BookFormat.PDF
       val combined =
         when (source) {
           BookSource.MANGADEX -> BookMetadataClient.searchMangaDex(trimmed)
           BookSource.LIBRIVOX -> BookMetadataClient.searchLibriVox(trimmed)
+          BookSource.PODCASTS -> NewSearchClients.searchItunesPodcasts(trimmed)
           BookSource.ARCHIVE ->
             when (category) {
               BookCategory.AUDIOBOOKS -> BookMetadataClient.searchArchiveOrgAudiobooks(trimmed)
@@ -1209,10 +1243,10 @@ class YoutubeDlVideoRepository(
           BookSource.OPEN_LIBRARY -> BookMetadataClient.searchOpenLibrary(trimmed)
           BookSource.GUTENDEX -> BookMetadataClient.searchGutendex(trimmed)
           BookSource.OPDS ->
-            OpdsCatalogClient.searchCatalog(
+            SearchProviderRegistry.searchEnabledOpdsCatalogs(
               query = trimmed,
-              catalogUrl = customOpdsUrl,
               preferredFormat = preferredFormat,
+              settingsStore = settingsStore,
             )
           BookSource.AUTO ->
             coroutineScope {
@@ -1227,8 +1261,8 @@ class YoutubeDlVideoRepository(
                   val archiveDeferred = async { BookMetadataClient.searchArchiveOrgBooks(trimmed) }
                   val openLibDeferred = async { BookMetadataClient.searchOpenLibrary(trimmed) }
                   val opdsDeferred =
-                    if (!customOpdsUrl.isNullOrBlank()) {
-                      async { OpdsCatalogClient.searchCatalog(trimmed, customOpdsUrl, preferredFormat) }
+                    if (enabledOpds.isNotEmpty()) {
+                      async { SearchProviderRegistry.searchEnabledOpdsCatalogs(trimmed, preferredFormat, settingsStore) }
                     } else {
                       null
                     }
@@ -1238,7 +1272,8 @@ class YoutubeDlVideoRepository(
                 BookCategory.AUDIOBOOKS -> {
                   val libriDeferred = async { BookMetadataClient.searchLibriVox(trimmed) }
                   val iaAudioDeferred = async { BookMetadataClient.searchArchiveOrgAudiobooks(trimmed) }
-                  libriDeferred.await() + iaAudioDeferred.await()
+                  val podDeferred = async { NewSearchClients.searchItunesPodcasts(trimmed, limit = 8) }
+                  libriDeferred.await() + iaAudioDeferred.await() + podDeferred.await()
                 }
                 BookCategory.ALL -> {
                   val mangaDeferred = async { BookMetadataClient.searchMangaDex(trimmed) }
@@ -1246,8 +1281,8 @@ class YoutubeDlVideoRepository(
                   val openLibDeferred = async { BookMetadataClient.searchOpenLibrary(trimmed) }
                   val libriDeferred = async { BookMetadataClient.searchLibriVox(trimmed) }
                   val opdsDeferred =
-                    if (!customOpdsUrl.isNullOrBlank()) {
-                      async { OpdsCatalogClient.searchCatalog(trimmed, customOpdsUrl, preferredFormat) }
+                    if (enabledOpds.isNotEmpty()) {
+                      async { SearchProviderRegistry.searchEnabledOpdsCatalogs(trimmed, preferredFormat, settingsStore) }
                     } else {
                       null
                     }
@@ -1969,7 +2004,9 @@ class YoutubeDlVideoRepository(
       addOption("--no-update")
       addOption("--continue")
       addOption("--restrict-filenames")
-      addOption("--concurrent-fragments", "4")
+      val concurrentFragments =
+        normalizeConcurrentFragments(settingsStore?.getConcurrentFragments() ?: DEFAULT_CONCURRENT_FRAGMENTS)
+      addOption("--concurrent-fragments", concurrentFragments.toString())
       addOption("--retries", "5")
       addOption("--fragment-retries", "5")
       addOption("--socket-timeout", "15")
@@ -2269,6 +2306,7 @@ class YoutubeDlVideoRepository(
                   mimeType = mime,
                   sizeBytes = size,
                   savedLocation = relPath,
+                  dateAddedMs = dateAdded * 1000L,
                 )
           }
         }
@@ -2314,6 +2352,7 @@ class YoutubeDlVideoRepository(
               mimeType = guessMimeType(file.extension),
               sizeBytes = file.length(),
               savedLocation = resolvedLabel,
+              dateAddedMs = file.lastModified(),
             )
       }
     }
@@ -2392,6 +2431,7 @@ class YoutubeDlVideoRepository(
                 mimeType = resolvedMime,
                 sizeBytes = size,
                 savedLocation = folderLabel,
+                dateAddedMs = modified,
               )
         }
       }
@@ -2513,6 +2553,7 @@ class YoutubeDlVideoRepository(
           mimeType = mimeType,
           sizeBytes = fileSize,
           savedLocation = relativePath,
+          dateAddedMs = System.currentTimeMillis(),
         )
       } catch (e: Exception) {
         resolver.delete(uri, null, null)
@@ -2567,6 +2608,7 @@ class YoutubeDlVideoRepository(
       mimeType = mimeType,
       sizeBytes = fileSize,
       savedLocation = folderName,
+      dateAddedMs = System.currentTimeMillis(),
     )
   }
 
@@ -2651,6 +2693,7 @@ class YoutubeDlVideoRepository(
       mimeType = mimeType,
       sizeBytes = fileSize,
       savedLocation = savedLocationLabel,
+      dateAddedMs = System.currentTimeMillis(),
     )
   }
 

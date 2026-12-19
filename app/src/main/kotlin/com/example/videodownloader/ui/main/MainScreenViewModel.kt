@@ -15,15 +15,26 @@ import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.BrowserSearchEngine
 import com.example.videodownloader.data.BrowserUserAgentProfile
+import com.example.videodownloader.data.DEFAULT_CONCURRENT_FRAGMENTS
+import com.example.videodownloader.data.DownloadArchiveHelper
 import com.example.videodownloader.data.DownloadOrigin
+import com.example.videodownloader.data.normalizeConcurrentFragments
 import com.example.videodownloader.data.DownloadPathHelper
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.DownloadScheduleConfig
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.EngineUpdateStatus
+import com.example.videodownloader.data.HistoryDateFilter
+import com.example.videodownloader.data.HistorySizeFilter
+import com.example.videodownloader.data.HistorySortOrder
 import com.example.videodownloader.data.MediaLanguagePreference
+import com.example.videodownloader.data.StorageBreakdown
+import com.example.videodownloader.data.StorageCleanupHelper
+import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.data.MediaPostProcessRequest
+import com.example.videodownloader.data.OpdsCatalogCodec
+import com.example.videodownloader.data.OpdsCatalogEntry
 import com.example.videodownloader.data.MediaSniffer
 import com.example.videodownloader.data.NetworkProxyHelper
 import com.example.videodownloader.data.PausedDownloadTask
@@ -83,6 +94,21 @@ enum class HistoryMediaFilter(val label: String) {
     }
 }
 
+sealed interface PendingDuplicatePrompt {
+  data class Single(
+    val options: DownloadRequestOptions,
+    val clearInputIfIdle: Boolean,
+    val normalizedInputUrl: String?,
+    val inQueue: Boolean,
+  ) : PendingDuplicatePrompt
+
+  data class Batch(
+    val newOptions: List<DownloadRequestOptions>,
+    val duplicateOptions: List<DownloadRequestOptions>,
+    val inQueueCount: Int,
+  ) : PendingDuplicatePrompt
+}
+
 data class MainUiState(
   val urlInput: String = "",
   val clipboardSuggestionUrl: String? = null,
@@ -112,6 +138,12 @@ data class MainUiState(
   val browserSearchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
   val browserUserAgentProfile: BrowserUserAgentProfile = BrowserUserAgentProfile.MOBILE,
   val browserCustomUserAgent: String = "",
+  val concurrentFragments: Int = DEFAULT_CONCURRENT_FRAGMENTS,
+  val skipDuplicatesEnabled: Boolean = true,
+  val confirmBeforeDelete: Boolean = true,
+  val archiveCount: Int = 0,
+  val pendingDuplicatePrompt: PendingDuplicatePrompt? = null,
+  val pendingBatchUrlsDraft: String? = null,
   val isProcessingLocalMedia: Boolean = false,
   val backupStatusMessage: String? = null,
   val updateChannel: EngineUpdateChannel = EngineUpdateChannel.STABLE,
@@ -153,23 +185,47 @@ data class MainUiState(
   val downloadedItems: List<DownloadedItem> = emptyList(),
   val historyFilter: HistoryMediaFilter = HistoryMediaFilter.ALL,
   val historySearchQuery: String = "",
+  val historySortOrder: HistorySortOrder = HistorySortOrder.NEWEST,
+  val historySizeFilter: HistorySizeFilter = HistorySizeFilter.ANY,
+  val historyDateFilter: HistoryDateFilter = HistoryDateFilter.ANY,
+  val historyFolderFilter: String? = null,
+  val cacheSizeBytes: Long = 0L,
+  val isDeletingBulk: Boolean = false,
   val proxyUrl: String = "",
   val isTestingProxy: Boolean = false,
   val proxyCheckResult: ProxyCheckResult? = null,
   val downloadSpeedLimit: String = "",
   val opdsCatalogUrl: String = "",
+  val opdsCatalogs: List<OpdsCatalogEntry> = emptyList(),
   val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
   val dynamicColorEnabled: Boolean = false,
   val appLanguage: AppLanguage = AppLanguage.SYSTEM,
 ) {
   val filteredDownloadedItems: List<DownloadedItem>
-    get() {
-      val q = historySearchQuery.trim()
-      return downloadedItems.filter { item ->
-        historyFilter.matches(item) &&
-          (q.isEmpty() || item.fileName.contains(q, ignoreCase = true) || item.savedLocation.contains(q, ignoreCase = true))
-      }
-    }
+    get() =
+      StorageCleanupHelper.filterAndSort(
+        items = downloadedItems,
+        mediaFilter = historyFilter,
+        searchQuery = historySearchQuery,
+        sortOrder = historySortOrder,
+        sizeFilter = historySizeFilter,
+        dateFilter = historyDateFilter,
+        folderFilter = historyFolderFilter,
+        nowMs = System.currentTimeMillis(),
+      )
+
+  val hasActiveHistorySortOrFilter: Boolean
+    get() =
+      historySortOrder != HistorySortOrder.NEWEST ||
+        historySizeFilter != HistorySizeFilter.ANY ||
+        historyDateFilter != HistoryDateFilter.ANY ||
+        !historyFolderFilter.isNullOrBlank()
+
+  val availableHistoryFolders: List<String>
+    get() = StorageCleanupHelper.availableFolders(downloadedItems)
+
+  val storageBreakdown: StorageBreakdown
+    get() = StorageCleanupHelper.computeBreakdown(downloadedItems, cacheSizeBytes)
 }
 
 private data class LocalScreenState(
@@ -201,6 +257,13 @@ private data class LocalScreenState(
   val browserSearchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
   val browserUserAgentProfile: BrowserUserAgentProfile = BrowserUserAgentProfile.MOBILE,
   val browserCustomUserAgent: String = "",
+  val concurrentFragments: Int = DEFAULT_CONCURRENT_FRAGMENTS,
+  val skipDuplicatesEnabled: Boolean = true,
+  val confirmBeforeDelete: Boolean = true,
+  val stagedDeletionIds: Set<String> = emptySet(),
+  val archiveCount: Int = 0,
+  val pendingDuplicatePrompt: PendingDuplicatePrompt? = null,
+  val pendingBatchUrlsDraft: String? = null,
   val isProcessingLocalMedia: Boolean = false,
   val backupStatusMessage: String? = null,
   val updateChannel: EngineUpdateChannel = EngineUpdateChannel.STABLE,
@@ -229,11 +292,18 @@ private data class LocalScreenState(
   val downloadedItems: List<DownloadedItem> = emptyList(),
   val historyFilter: HistoryMediaFilter = HistoryMediaFilter.ALL,
   val historySearchQuery: String = "",
+  val historySortOrder: HistorySortOrder = HistorySortOrder.NEWEST,
+  val historySizeFilter: HistorySizeFilter = HistorySizeFilter.ANY,
+  val historyDateFilter: HistoryDateFilter = HistoryDateFilter.ANY,
+  val historyFolderFilter: String? = null,
+  val cacheSizeBytes: Long = 0L,
+  val isDeletingBulk: Boolean = false,
   val proxyUrl: String = "",
   val isTestingProxy: Boolean = false,
   val proxyCheckResult: ProxyCheckResult? = null,
   val downloadSpeedLimit: String = "",
   val opdsCatalogUrl: String = "",
+  val opdsCatalogs: List<OpdsCatalogEntry> = emptyList(),
   val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
   val dynamicColorEnabled: Boolean = false,
   val appLanguage: AppLanguage = AppLanguage.SYSTEM,
@@ -282,7 +352,12 @@ class MainScreenViewModel(
         browserSearchEngine = settings.getBrowserSearchEngine(),
         browserUserAgentProfile = settings.getBrowserUserAgentProfile(),
         browserCustomUserAgent = settings.getBrowserCustomUserAgent().orEmpty(),
+        concurrentFragments = settings.getConcurrentFragments(),
+        skipDuplicatesEnabled = settings.isSkipDuplicatesEnabled(),
+        confirmBeforeDelete = settings.isConfirmBeforeDeleteEnabled(),
+        archiveCount = settings.getDownloadedUrlArchive().size,
         opdsCatalogUrl = settings.getOpdsCatalogUrl().orEmpty(),
+        opdsCatalogs = settings.getOpdsCatalogs(),
         themeMode = settings.getThemeMode(),
         dynamicColorEnabled = settings.isDynamicColorEnabled(),
         appLanguage = settings.getAppLanguage(),
@@ -333,6 +408,7 @@ class MainScreenViewModel(
     }
     viewModelScope.launch {
       queueManager.completedEvents.collect {
+        localState.update { it.copy(archiveCount = settings.getDownloadedUrlArchive().size) }
         refreshSavedItems()
       }
     }
@@ -372,6 +448,12 @@ class MainScreenViewModel(
       browserSearchEngine = local.browserSearchEngine,
       browserUserAgentProfile = local.browserUserAgentProfile,
       browserCustomUserAgent = local.browserCustomUserAgent,
+      concurrentFragments = local.concurrentFragments,
+      skipDuplicatesEnabled = local.skipDuplicatesEnabled,
+      confirmBeforeDelete = local.confirmBeforeDelete,
+      archiveCount = local.archiveCount,
+      pendingDuplicatePrompt = local.pendingDuplicatePrompt,
+      pendingBatchUrlsDraft = local.pendingBatchUrlsDraft,
       isProcessingLocalMedia = local.isProcessingLocalMedia,
       backupStatusMessage = local.backupStatusMessage,
       updateChannel = local.updateChannel,
@@ -410,14 +492,26 @@ class MainScreenViewModel(
       appUpdateDownloadedApkPath = local.appUpdateDownloadedApkPath,
       appUpdateDownloadError = local.appUpdateDownloadError,
       completedBannerItem = queue.completedBannerItem,
-      downloadedItems = local.downloadedItems,
+      downloadedItems =
+        if (local.stagedDeletionIds.isEmpty()) {
+          local.downloadedItems
+        } else {
+          local.downloadedItems.filterNot { it.id in local.stagedDeletionIds }
+        },
       historyFilter = local.historyFilter,
       historySearchQuery = local.historySearchQuery,
+      historySortOrder = local.historySortOrder,
+      historySizeFilter = local.historySizeFilter,
+      historyDateFilter = local.historyDateFilter,
+      historyFolderFilter = local.historyFolderFilter,
+      cacheSizeBytes = local.cacheSizeBytes,
+      isDeletingBulk = local.isDeletingBulk,
       proxyUrl = local.proxyUrl,
       isTestingProxy = local.isTestingProxy,
       proxyCheckResult = local.proxyCheckResult,
       downloadSpeedLimit = local.downloadSpeedLimit,
       opdsCatalogUrl = local.opdsCatalogUrl,
+      opdsCatalogs = local.opdsCatalogs,
       themeMode = local.themeMode,
       dynamicColorEnabled = local.dynamicColorEnabled,
       appLanguage = local.appLanguage,
@@ -430,7 +524,8 @@ class MainScreenViewModel(
         runCatching { repository.loadSavedItems() }
           .getOrDefault(emptyList())
           .filterNot { item -> isHiddenFromHistory(item, hiddenIds) }
-      localState.update { it.copy(downloadedItems = items) }
+      val cacheBytes = runCatching { repository.getCacheSizeBytes() }.getOrDefault(0L)
+      localState.update { it.copy(downloadedItems = items, cacheSizeBytes = cacheBytes) }
     }
   }
 
@@ -818,6 +913,192 @@ class MainScreenViewModel(
     localState.update { it.copy(browserCustomUserAgent = trimmed) }
   }
 
+  fun onConcurrentFragmentsSelected(count: Int) {
+    val normalized = normalizeConcurrentFragments(count)
+    settings.setConcurrentFragments(normalized)
+    localState.update { it.copy(concurrentFragments = normalized) }
+  }
+
+  fun onSkipDuplicatesChanged(enabled: Boolean) {
+    settings.setSkipDuplicatesEnabled(enabled)
+    localState.update { it.copy(skipDuplicatesEnabled = enabled) }
+  }
+
+  fun onConfirmBeforeDeleteChanged(enabled: Boolean) {
+    settings.setConfirmBeforeDeleteEnabled(enabled)
+    localState.update { it.copy(confirmBeforeDelete = enabled) }
+  }
+
+  fun stageItemsForDeletion(items: List<DownloadedItem>) {
+    if (items.isEmpty()) return
+    val ids = items.mapTo(HashSet()) { it.id }
+    localState.update { it.copy(stagedDeletionIds = it.stagedDeletionIds + ids) }
+  }
+
+  fun cancelStagedDeletion(items: List<DownloadedItem>) {
+    if (items.isEmpty()) return
+    val ids = items.mapTo(HashSet()) { it.id }
+    localState.update { it.copy(stagedDeletionIds = it.stagedDeletionIds - ids) }
+  }
+
+  fun commitStagedDeletion(items: List<DownloadedItem>) {
+    if (items.isEmpty()) return
+    val ids = items.mapTo(HashSet()) { it.id }
+    localState.update { it.copy(stagedDeletionIds = it.stagedDeletionIds - ids) }
+    deleteSavedItemsBulk(items)
+  }
+
+  fun moveSavedItemsBulk(
+    itemsToMove: List<DownloadedItem>,
+    newSubfolder: String?,
+  ) {
+    if (itemsToMove.isEmpty() || localState.value.isProcessingLocalMedia) return
+    val sanitizedSubfolder = DownloadPathHelper.sanitizeSubfolderName(newSubfolder)
+    viewModelScope.launch {
+      localState.update { it.copy(isProcessingLocalMedia = true, localErrorMessage = null) }
+      val updatedMap = HashMap<String, DownloadedItem>()
+      var movedCount = 0
+      itemsToMove.forEach { item ->
+        val updated =
+          runCatching {
+            repository.renameOrMoveSavedItem(item, newBaseName = null, newSubfolder = sanitizedSubfolder)
+          }.getOrNull()
+        if (updated != null) {
+          updatedMap[item.id] = updated
+          movedCount++
+        }
+      }
+      localState.update { state ->
+        state.copy(
+          isProcessingLocalMedia = false,
+          downloadedItems = state.downloadedItems.map { existing -> updatedMap[existing.id] ?: existing },
+          localStatusMessage = "Moved $movedCount/${itemsToMove.size} files",
+        )
+      }
+    }
+  }
+
+  fun clearDownloadedUrlArchive() {
+    settings.setDownloadedUrlArchive(emptySet())
+    localState.update {
+      it.copy(
+        archiveCount = 0,
+        localStatusMessage = "Downloaded URL archive cleared",
+      )
+    }
+  }
+
+  fun dismissDuplicatePrompt() {
+    localState.update { it.copy(pendingDuplicatePrompt = null) }
+  }
+
+  fun openBatchDialogWithUrls(rawText: String) {
+    localState.update { it.copy(pendingBatchUrlsDraft = rawText) }
+  }
+
+  fun consumePendingBatchUrlsDraft() {
+    localState.update { it.copy(pendingBatchUrlsDraft = null) }
+  }
+
+  fun confirmDuplicatePromptSkip() {
+    val prompt = localState.value.pendingDuplicatePrompt ?: return
+    localState.update { it.copy(pendingDuplicatePrompt = null) }
+    if (prompt is PendingDuplicatePrompt.Batch && prompt.newOptions.isNotEmpty()) {
+      localState.update {
+        it.copy(localErrorMessage = null, localStatusMessage = "Added ${prompt.newOptions.size} links to queue")
+      }
+      queueManager.enqueueAll(prompt.newOptions)
+    }
+  }
+
+  fun confirmDuplicatePromptDownloadAgain() {
+    val prompt = localState.value.pendingDuplicatePrompt ?: return
+    localState.update { it.copy(pendingDuplicatePrompt = null) }
+    when (prompt) {
+      is PendingDuplicatePrompt.Single ->
+        enqueueDownloadRequest(
+          options = prompt.options,
+          clearInputIfIdle = prompt.clearInputIfIdle,
+          normalizedInputUrl = prompt.normalizedInputUrl,
+          bypassDuplicateCheck = true,
+        )
+      is PendingDuplicatePrompt.Batch -> {
+        val all = prompt.newOptions + prompt.duplicateOptions
+        if (all.isNotEmpty()) {
+          localState.update {
+            it.copy(localErrorMessage = null, localStatusMessage = "Added ${all.size} links to queue")
+          }
+          queueManager.enqueueAll(all)
+        }
+      }
+    }
+  }
+
+  private fun activeAndQueuedArchiveKeys(): Set<String> {
+    val q = queueManager.state.value
+    val result = HashSet<String>()
+    fun addOpts(opts: DownloadRequestOptions?) {
+      if (opts == null) return
+      val k1 = DownloadArchiveHelper.normalizeArchiveUrl(opts.url)
+      if (k1.isNotEmpty()) result.add(k1)
+      opts.pageUrl?.let { p ->
+        val k2 = DownloadArchiveHelper.normalizeArchiveUrl(p)
+        if (k2.isNotEmpty()) result.add(k2)
+      }
+    }
+    addOpts(q.activeTask?.options)
+    addOpts(q.pausedTask?.task?.options)
+    q.queuedTasks.forEach { addOpts(it.options) }
+    return result
+  }
+
+  private fun handleBatchDuplicateCheck(optionsList: List<DownloadRequestOptions>): Boolean {
+    if (!localState.value.skipDuplicatesEnabled || optionsList.isEmpty()) {
+      localState.update {
+        it.copy(localErrorMessage = null, localStatusMessage = "Added ${optionsList.size} links to queue")
+      }
+      queueManager.enqueueAll(optionsList)
+      return true
+    }
+    val archive = settings.getDownloadedUrlArchive()
+    val inQueue = activeAndQueuedArchiveKeys()
+    val newOptions = mutableListOf<DownloadRequestOptions>()
+    val duplicateOptions = mutableListOf<DownloadRequestOptions>()
+    var inQueueCount = 0
+    optionsList.forEach { opts ->
+      val keyPrimary = DownloadArchiveHelper.normalizeArchiveUrl(opts.pageUrl ?: opts.url)
+      val keyDirect = DownloadArchiveHelper.normalizeArchiveUrl(opts.url)
+      when {
+        keyPrimary in inQueue || keyDirect in inQueue -> {
+          inQueueCount++
+          duplicateOptions.add(opts)
+        }
+        keyPrimary in archive || keyDirect in archive -> {
+          duplicateOptions.add(opts)
+        }
+        else -> newOptions.add(opts)
+      }
+    }
+    if (duplicateOptions.isNotEmpty()) {
+      localState.update {
+        it.copy(
+          pendingDuplicatePrompt =
+            PendingDuplicatePrompt.Batch(
+              newOptions = newOptions,
+              duplicateOptions = duplicateOptions,
+              inQueueCount = inQueueCount,
+            ),
+        )
+      }
+      return false
+    }
+    localState.update {
+      it.copy(localErrorMessage = null, localStatusMessage = "Added ${optionsList.size} links to queue")
+    }
+    queueManager.enqueueAll(optionsList)
+    return true
+  }
+
   fun enqueueBatchUrls(rawText: String): Int {
     val initState = engineState.value
     if (initState is EngineInitState.Initializing) {
@@ -850,11 +1131,7 @@ class MainScreenViewModel(
           customSubfolder = subfolder,
         )
       }
-    localState.update {
-      it.copy(localErrorMessage = null, localStatusMessage = "Added ${optionsList.size} links to queue")
-    }
-    queueManager.enqueueAll(optionsList)
-    return optionsList.size
+    return if (handleBatchDuplicateCheck(optionsList)) optionsList.size else 0
   }
 
   fun postProcessSavedItem(
@@ -949,7 +1226,12 @@ class MainScreenViewModel(
         browserSearchEngine = settings.getBrowserSearchEngine(),
         browserUserAgentProfile = settings.getBrowserUserAgentProfile(),
         browserCustomUserAgent = settings.getBrowserCustomUserAgent().orEmpty(),
+        concurrentFragments = settings.getConcurrentFragments(),
+        skipDuplicatesEnabled = settings.isSkipDuplicatesEnabled(),
+        confirmBeforeDelete = settings.isConfirmBeforeDeleteEnabled(),
+        archiveCount = settings.getDownloadedUrlArchive().size,
         opdsCatalogUrl = settings.getOpdsCatalogUrl().orEmpty(),
+        opdsCatalogs = settings.getOpdsCatalogs(),
         themeMode = settings.getThemeMode(),
         dynamicColorEnabled = settings.isDynamicColorEnabled(),
         appLanguage = settings.getAppLanguage(),
@@ -1022,6 +1304,61 @@ class MainScreenViewModel(
 
   fun onHistorySearchQueryChanged(query: String) {
     localState.update { it.copy(historySearchQuery = query) }
+  }
+
+  fun onHistorySortOrderSelected(order: HistorySortOrder) {
+    localState.update { it.copy(historySortOrder = order) }
+  }
+
+  fun onHistorySizeFilterSelected(filter: HistorySizeFilter) {
+    localState.update { it.copy(historySizeFilter = filter) }
+  }
+
+  fun onHistoryDateFilterSelected(filter: HistoryDateFilter) {
+    localState.update { it.copy(historyDateFilter = filter) }
+  }
+
+  fun onHistoryFolderFilterSelected(folder: String?) {
+    localState.update { it.copy(historyFolderFilter = folder?.takeIf { f -> f.isNotBlank() }) }
+  }
+
+  fun resetHistorySortAndFilters() {
+    localState.update {
+      it.copy(
+        historySortOrder = HistorySortOrder.NEWEST,
+        historySizeFilter = HistorySizeFilter.ANY,
+        historyDateFilter = HistoryDateFilter.ANY,
+        historyFolderFilter = null,
+      )
+    }
+  }
+
+  fun deleteSavedItemsBulk(itemsToDelete: List<DownloadedItem>) {
+    if (itemsToDelete.isEmpty() || localState.value.isDeletingBulk) return
+    viewModelScope.launch {
+      localState.update { it.copy(isDeletingBulk = true, localErrorMessage = null) }
+      var deletedCount = 0
+      var freedBytes = 0L
+      val deletedIds = HashSet<String>()
+      itemsToDelete.forEach { item ->
+        val ok = runCatching { repository.deleteSavedItem(item) }.getOrDefault(false)
+        if (ok) {
+          deletedCount++
+          freedBytes += item.sizeBytes.coerceAtLeast(0L)
+          deletedIds.add(item.id)
+          deletedIds.add(item.contentUri)
+        }
+      }
+      val cacheBytes = runCatching { repository.getCacheSizeBytes() }.getOrDefault(0L)
+      localState.update { state ->
+        state.copy(
+          isDeletingBulk = false,
+          downloadedItems = state.downloadedItems.filterNot { it.id in deletedIds || it.contentUri in deletedIds },
+          cacheSizeBytes = cacheBytes,
+          localStatusMessage = "Deleted $deletedCount files (${formatFileSize(freedBytes)})",
+        )
+      }
+    }
   }
 
   fun onProxyUrlSaved(rawProxyUrl: String): Boolean {
@@ -1114,10 +1451,57 @@ class MainScreenViewModel(
   fun onOpdsCatalogUrlSaved(rawUrl: String) {
     val clean = rawUrl.trim()
     settings.setOpdsCatalogUrl(clean.ifEmpty { null })
+    val updated = if (clean.isEmpty()) emptyList() else OpdsCatalogCodec.migrateIfNeeded(emptyList(), clean)
+    settings.setOpdsCatalogs(updated)
     localState.update {
       it.copy(
         opdsCatalogUrl = clean,
+        opdsCatalogs = updated,
         localStatusMessage = if (clean.isEmpty()) "OPDS catalog reset to default" else "OPDS catalog saved",
+      )
+    }
+  }
+
+  fun addOpdsCatalog(rawName: String, rawUrl: String): Boolean {
+    val normalizedUrl = OpdsCatalogCodec.normalizeUrl(rawUrl) ?: return false
+    val current = localState.value.opdsCatalogs
+    if (current.any { it.url.equals(normalizedUrl, ignoreCase = true) }) return true
+    val entry =
+      OpdsCatalogEntry(
+        name = OpdsCatalogCodec.deriveName(rawName, normalizedUrl),
+        url = normalizedUrl,
+        enabled = true,
+      )
+    val next = current + entry
+    settings.setOpdsCatalogs(next)
+    localState.update {
+      it.copy(
+        opdsCatalogs = next,
+        opdsCatalogUrl = next.firstOrNull { c -> c.enabled }?.url.orEmpty(),
+        localStatusMessage = "Added OPDS: ${entry.name}",
+      )
+    }
+    return true
+  }
+
+  fun toggleOpdsCatalog(id: String) {
+    val next = localState.value.opdsCatalogs.map { if (it.id == id) it.copy(enabled = !it.enabled) else it }
+    settings.setOpdsCatalogs(next)
+    localState.update {
+      it.copy(
+        opdsCatalogs = next,
+        opdsCatalogUrl = next.firstOrNull { c -> c.enabled }?.url.orEmpty(),
+      )
+    }
+  }
+
+  fun removeOpdsCatalog(id: String) {
+    val next = localState.value.opdsCatalogs.filterNot { it.id == id }
+    settings.setOpdsCatalogs(next)
+    localState.update {
+      it.copy(
+        opdsCatalogs = next,
+        opdsCatalogUrl = next.firstOrNull { c -> c.enabled }?.url.orEmpty(),
       )
     }
   }
@@ -1427,16 +1811,42 @@ class MainScreenViewModel(
       localState.update { it.copy(localErrorMessage = initState.message) }
       return false
     }
-    localState.update { it.copy(localErrorMessage = null, localStatusMessage = null) }
-    queueManager.enqueueAll(optionsList)
-    return true
+    return handleBatchDuplicateCheck(optionsList)
   }
 
   private fun enqueueDownloadRequest(
     options: DownloadRequestOptions,
     clearInputIfIdle: Boolean,
     normalizedInputUrl: String?,
+    bypassDuplicateCheck: Boolean = false,
   ) {
+    if (!bypassDuplicateCheck && localState.value.skipDuplicatesEnabled) {
+      val keyPrimary = DownloadArchiveHelper.normalizeArchiveUrl(options.pageUrl ?: options.url)
+      val keyDirect = DownloadArchiveHelper.normalizeArchiveUrl(options.url)
+      val inQueueKeys = activeAndQueuedArchiveKeys()
+      val inQueue = keyPrimary in inQueueKeys || keyDirect in inQueueKeys
+      val inArchive =
+        if (!inQueue) {
+          val archive = settings.getDownloadedUrlArchive()
+          keyPrimary in archive || keyDirect in archive
+        } else {
+          false
+        }
+      if (inQueue || inArchive) {
+        localState.update {
+          it.copy(
+            pendingDuplicatePrompt =
+              PendingDuplicatePrompt.Single(
+                options = options,
+                clearInputIfIdle = clearInputIfIdle,
+                normalizedInputUrl = normalizedInputUrl,
+                inQueue = inQueue,
+              ),
+          )
+        }
+        return
+      }
+    }
     val busyOrPaused = queueManager.state.value.isDownloading || queueManager.state.value.isPaused
     val clearedInput = !clearInputIfIdle && busyOrPaused
     localState.update {
@@ -1564,9 +1974,11 @@ class MainScreenViewModel(
         )
       }
       val ok = runCatching { repository.clearEngineCache() }.getOrDefault(false)
+      val cacheBytes = runCatching { repository.getCacheSizeBytes() }.getOrDefault(0L)
       localState.update {
         it.copy(
           isClearingCache = false,
+          cacheSizeBytes = cacheBytes,
           localStatusMessage = if (ok) "yt-dlp cache cleared" else "Download cache cleared",
         )
       }

@@ -44,6 +44,7 @@ enum class MusicSource(val label: String) {
   AUTO("Auto"),
   SOUNDCLOUD("SoundCloud"),
   DEEZER("Deezer"),
+  ARCHIVE_AUDIO("Archive.org"),
   YOUTUBE("YouTube"),
 }
 
@@ -57,6 +58,8 @@ enum class CinemaSource(val label: String) {
   AUTO("Auto"),
   RUTUBE("Rutube"),
   ANILIBRIA("AniLibria"),
+  VK_VIDEO("VK Video"),
+  DAILYMOTION("Dailymotion"),
   ARCHIVE("Archive.org"),
   YOUTUBE("YouTube"),
 }
@@ -79,6 +82,7 @@ enum class BookSource(val label: String) {
   AUTO("Auto"),
   MANGADEX("MangaDex"),
   LIBRIVOX("LibriVox"),
+  PODCASTS("Podcasts"),
   ARCHIVE("Archive.org"),
   OPEN_LIBRARY("Open Library"),
   GUTENDEX("Gutenberg"),
@@ -177,6 +181,12 @@ enum class EngineUpdateChannel(val label: String) {
   STABLE("Stable"),
   NIGHTLY("Nightly"),
 }
+
+val CONCURRENT_FRAGMENT_OPTIONS: List<Int> = listOf(1, 2, 4, 8)
+const val DEFAULT_CONCURRENT_FRAGMENTS: Int = 4
+
+fun normalizeConcurrentFragments(value: Int): Int =
+  if (value in CONCURRENT_FRAGMENT_OPTIONS) value else DEFAULT_CONCURRENT_FRAGMENTS
 
 data class DownloadHttpHeaders(
   val referer: String? = null,
@@ -414,6 +424,7 @@ data class DownloadedItem(
   val mimeType: String,
   val sizeBytes: Long,
   val savedLocation: String = "Movies/VideoDownloader",
+  val dateAddedMs: Long = 0L,
 )
 
 data class QuickSiteShortcut(
@@ -478,6 +489,8 @@ interface VideoRepository {
   fun getEngineVersion(): String? = null
 
   suspend fun clearEngineCache(): Boolean = true
+
+  suspend fun getCacheSizeBytes(): Long = 0L
 
   suspend fun loadSavedItems(): List<DownloadedItem> = emptyList()
 

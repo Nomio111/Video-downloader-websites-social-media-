@@ -59,4 +59,11 @@ class AppBackupCodecTest {
     assertNull(AppBackupCodec.decode(""))
     assertNull(AppBackupCodec.decode("{invalid"))
   }
+
+  @Test
+  fun backupCodec_roundTripsConfirmBeforeDeleteSetting() {
+    val encoded = AppBackupCodec.encode(AppBackupSnapshot(confirmBeforeDelete = false))
+    val decoded = requireNotNull(AppBackupCodec.decode(encoded))
+    assertEquals(false, decoded.confirmBeforeDelete)
+  }
 }

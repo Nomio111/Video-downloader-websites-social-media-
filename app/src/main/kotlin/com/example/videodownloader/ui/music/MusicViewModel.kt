@@ -8,6 +8,7 @@ import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DeezerLinkParser
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
+import com.example.videodownloader.data.MultiSourceSearchHelper
 import com.example.videodownloader.data.MusicSearchResult
 import com.example.videodownloader.data.MusicSource
 import com.example.videodownloader.data.MusicTrackMetadata
@@ -36,9 +37,13 @@ data class MusicUiState(
   val embedLyrics: Boolean = true,
   val embedAudioMetadata: Boolean = true,
   val removeSponsors: Boolean = false,
-  val selectedSource: MusicSource = MusicSource.AUTO,
+  val selectedSources: Set<MusicSource> = setOf(MusicSource.AUTO),
+  val failedSourceLabels: List<String> = emptyList(),
   val engineReady: Boolean = true,
-)
+) {
+  val selectedSource: MusicSource
+    get() = selectedSources.firstOrNull() ?: MusicSource.AUTO
+}
 
 /** Manages Spowlo-style song search, Spotify link lookup, and audio download option building. */
 class MusicViewModel(
@@ -55,7 +60,7 @@ class MusicViewModel(
         embedLyrics = settings.isEmbedLyricsEnabled(),
         embedAudioMetadata = settings.getEmbedAudioMetadata(),
         removeSponsors = settings.getRemoveSponsors(),
-        selectedSource = settings.getMusicSource(),
+        selectedSources = settings.getMusicSources(),
         engineReady = initialEngineState.value is EngineInitState.Ready,
       ),
     )
@@ -79,7 +84,7 @@ class MusicViewModel(
         embedLyrics = settings.isEmbedLyricsEnabled(),
         embedAudioMetadata = settings.getEmbedAudioMetadata(),
         removeSponsors = settings.getRemoveSponsors(),
-        selectedSource = settings.getMusicSource(),
+        selectedSources = settings.getMusicSources(),
       )
     }
   }
@@ -104,8 +109,14 @@ class MusicViewModel(
   }
 
   fun onMusicSourceSelected(source: MusicSource) {
-    settings.setMusicSource(source)
-    _uiState.update { it.copy(selectedSource = source) }
+    val next =
+      MultiSourceSearchHelper.toggleSelection(
+        current = _uiState.value.selectedSources,
+        toggled = source,
+        autoValue = MusicSource.AUTO,
+      )
+    settings.setMusicSources(next)
+    _uiState.update { it.copy(selectedSources = next) }
   }
 
   fun search(queryOverride: String? = null) {
@@ -120,10 +131,11 @@ class MusicViewModel(
       _uiState.update { it.copy(queryInput = query) }
     }
 
+    val selectedSources = _uiState.value.selectedSources
     val isSpotifyOrDeezer =
       SpotifyLinkParser.isSpotifyUrl(query) ||
         DeezerLinkParser.isDeezerUrl(query) ||
-        _uiState.value.selectedSource == MusicSource.DEEZER
+        selectedSources.all { it == MusicSource.DEEZER || it == MusicSource.ARCHIVE_AUDIO }
     if (!isSpotifyOrDeezer && initialEngineState.value !is EngineInitState.Ready) {
       _uiState.update {
         it.copy(errorMessage = "Downloader engine is still starting, please wait a moment.")
@@ -139,33 +151,73 @@ class MusicViewModel(
           it.copy(
             isSearching = true,
             errorMessage = null,
+            failedSourceLabels = emptyList(),
             collectionTitle = null,
             isSpotifyCollection = false,
             isTruncated = false,
           )
         }
         try {
-          val source = _uiState.value.selectedSource
-          val result = repository.searchMusic(query, source)
-          if (result.tracks.isEmpty()) {
-            _uiState.update {
-              it.copy(
-                isSearching = false,
-                tracks = emptyList(),
-                isTruncated = false,
-                errorMessage = "No matching tracks found for \"$query\".",
+          val activeSources = _uiState.value.selectedSources
+          val isDirectUrl = SpotifyLinkParser.isSpotifyUrl(query) || DeezerLinkParser.isDeezerUrl(query)
+          if (!isDirectUrl && activeSources.size > 1 && MusicSource.AUTO !in activeSources) {
+            val multi =
+              MultiSourceSearchHelper.searchInParallel(
+                sources = activeSources.toList(),
+                labelOf = { it.label },
+                dedupeKey = { "${it.title} ${it.artist.orEmpty()}" },
+                fetch = { src ->
+                  if (src != MusicSource.DEEZER && src != MusicSource.ARCHIVE_AUDIO && initialEngineState.value !is EngineInitState.Ready) {
+                    throw IllegalStateException("Engine starting")
+                  }
+                  repository.searchMusic(query, src).tracks
+                },
               )
+            if (multi.items.isEmpty()) {
+              _uiState.update {
+                it.copy(
+                  isSearching = false,
+                  tracks = emptyList(),
+                  failedSourceLabels = multi.failedLabels,
+                  isTruncated = false,
+                  errorMessage = "No matching tracks found for \"$query\".",
+                )
+              }
+            } else {
+              _uiState.update {
+                it.copy(
+                  isSearching = false,
+                  tracks = multi.items,
+                  failedSourceLabels = multi.failedLabels,
+                  errorMessage = null,
+                )
+              }
             }
           } else {
-            _uiState.update {
-              it.copy(
-                isSearching = false,
-                collectionTitle = result.collectionTitle,
-                isSpotifyCollection = result.isSpotifyCollection,
-                isTruncated = result.isTruncated,
-                tracks = result.tracks,
-                errorMessage = null,
-              )
+            val source = activeSources.firstOrNull() ?: MusicSource.AUTO
+            val result = repository.searchMusic(query, source)
+            if (result.tracks.isEmpty()) {
+              _uiState.update {
+                it.copy(
+                  isSearching = false,
+                  tracks = emptyList(),
+                  failedSourceLabels = emptyList(),
+                  isTruncated = false,
+                  errorMessage = "No matching tracks found for \"$query\".",
+                )
+              }
+            } else {
+              _uiState.update {
+                it.copy(
+                  isSearching = false,
+                  collectionTitle = result.collectionTitle,
+                  isSpotifyCollection = result.isSpotifyCollection,
+                  isTruncated = result.isTruncated,
+                  tracks = result.tracks,
+                  failedSourceLabels = emptyList(),
+                  errorMessage = null,
+                )
+              }
             }
           }
         } catch (_: CancellationException) {

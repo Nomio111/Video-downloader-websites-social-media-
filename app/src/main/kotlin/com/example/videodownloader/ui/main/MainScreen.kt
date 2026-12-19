@@ -8,13 +8,16 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,14 +43,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
@@ -57,10 +63,12 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
@@ -89,6 +97,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -109,9 +118,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -135,13 +146,19 @@ import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.BrowserSearchEngine
 import com.example.videodownloader.data.BrowserUserAgentProfile
+import com.example.videodownloader.data.CONCURRENT_FRAGMENT_OPTIONS
 import com.example.videodownloader.data.DownloadFolderHelper
 import com.example.videodownloader.data.DownloadPathHelper
 import com.example.videodownloader.data.DownloadScheduleConfig
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.EngineUpdateChannel
+import com.example.videodownloader.data.HistoryDateFilter
+import com.example.videodownloader.data.HistorySizeFilter
+import com.example.videodownloader.data.HistorySortOrder
 import com.example.videodownloader.data.MediaLanguagePreference
+import com.example.videodownloader.data.StorageCleanupHelper
 import com.example.videodownloader.data.MediaPostProcessRequest
+import com.example.videodownloader.data.OpdsCatalogCodec
 import com.example.videodownloader.data.PlaylistEntry
 import com.example.videodownloader.data.PlaylistInfo
 import com.example.videodownloader.data.ProxyCheckResult
@@ -160,6 +177,8 @@ import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.RemoteImageCache
 import com.example.videodownloader.ui.common.ScrollableChipRow
 import com.example.videodownloader.ui.common.localizedLabel
+import com.example.videodownloader.ui.player.InAppMediaPlayerDialog
+import com.example.videodownloader.ui.player.PlayerFormatHelper
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
 import java.io.File
 import kotlinx.coroutines.launch
@@ -218,6 +237,9 @@ fun MainScreen(
     }
   }
 
+  var activePlayerItem by remember { mutableStateOf<DownloadedItem?>(null) }
+  var lastPlayedItemId by rememberSaveable { mutableStateOf<String?>(null) }
+
   if (!useExternalPermissionHandler) {
     LaunchedEffect(viewModel) {
       viewModel.completedEvents.collect { item ->
@@ -229,7 +251,12 @@ fun MainScreen(
             duration = SnackbarDuration.Long,
           )
         if (result == SnackbarResult.ActionPerformed) {
-          openMediaItem(context, item)
+          if (PlayerFormatHelper.supportsInAppPlayback(item.mimeType)) {
+            activePlayerItem = item
+            lastPlayedItemId = item.id
+          } else {
+            openMediaItem(context, item)
+          }
         }
       }
     }
@@ -482,7 +509,33 @@ fun MainScreen(
     onResetDownloadFolderClicked = viewModel::onResetDownloadFolder,
     onUpdateEngineClicked = viewModel::updateEngine,
     onClearCacheClicked = viewModel::clearEngineCache,
-    onOpenItem = { item -> openMediaItem(context, item) },
+    onOpenItem = { item ->
+      if (PlayerFormatHelper.supportsInAppPlayback(item.mimeType)) {
+        activePlayerItem = item
+        lastPlayedItemId = item.id
+      } else {
+        openMediaItem(context, item)
+      }
+    },
+    onOpenPlayerFromTopBar = {
+      val playable = uiState.filteredDownloadedItems.filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) }
+        .ifEmpty { uiState.downloadedItems.filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) } }
+      val target =
+        playable.firstOrNull { it.id == lastPlayedItemId }
+          ?: playable.firstOrNull()
+      if (target != null) {
+        activePlayerItem = target
+        lastPlayedItemId = target.id
+      } else {
+        coroutineScope.launch {
+          snackbarHostState.showSnackbar(
+            message = context.getString(R.string.player_empty_library),
+            duration = SnackbarDuration.Short,
+          )
+        }
+      }
+    },
+    onOpenItemExternal = { item -> openMediaItem(context, item) },
     onShareItem = { item -> shareMediaItem(context, item) },
     onRemoveFromHistory = { item ->
       viewModel.removeFromHistory(item)
@@ -519,14 +572,67 @@ fun MainScreen(
         }
       }
     },
-    onDeleteItem = { item -> pendingDeleteItem = item },
+    onDeleteItem = { item ->
+      if (uiState.confirmBeforeDelete) {
+        pendingDeleteItem = item
+      } else {
+        val singleBatch = listOf(item)
+        viewModel.stageItemsForDeletion(singleBatch)
+        coroutineScope.launch {
+          snackbarHostState.currentSnackbarData?.dismiss()
+          val res =
+            snackbarHostState.showSnackbar(
+              message = context.getString(R.string.snackbar_deleted_single, item.fileName),
+              actionLabel = context.getString(R.string.action_undo),
+              withDismissAction = true,
+              duration = SnackbarDuration.Short,
+            )
+          if (res == SnackbarResult.ActionPerformed) {
+            viewModel.cancelStagedDeletion(singleBatch)
+          } else {
+            viewModel.commitStagedDeletion(singleBatch)
+          }
+        }
+      }
+    },
+    onBulkDeleteWithPolicy = { items ->
+      if (items.isNotEmpty()) {
+        if (uiState.confirmBeforeDelete) {
+          viewModel.deleteSavedItemsBulk(items)
+        } else {
+          viewModel.stageItemsForDeletion(items)
+          coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val res =
+              snackbarHostState.showSnackbar(
+                message = context.getString(R.string.snackbar_deleted_count, items.size),
+                actionLabel = context.getString(R.string.action_undo),
+                withDismissAction = true,
+                duration = SnackbarDuration.Short,
+              )
+            if (res == SnackbarResult.ActionPerformed) {
+              viewModel.cancelStagedDeletion(items)
+            } else {
+              viewModel.commitStagedDeletion(items)
+            }
+          }
+        }
+      }
+    },
+    onBulkShareItems = { items -> shareMediaItems(context, items) },
+    onBulkMoveItems = { items, subfolder -> viewModel.moveSavedItemsBulk(items, subfolder) },
+    onConfirmBeforeDeleteChanged = viewModel::onConfirmBeforeDeleteChanged,
     onRenameMoveItem = { item -> pendingRenameItem = item },
     onPostProcessItem = { item -> pendingPostProcessItem = item },
     onEnqueueBatchUrls = { raw -> viewModel.enqueueBatchUrls(raw) },
+    onConsumePendingBatchUrlsDraft = viewModel::consumePendingBatchUrlsDraft,
     onStripTrackingParamsChanged = viewModel::onStripTrackingParamsChanged,
     onBrowserSearchEngineSelected = viewModel::onBrowserSearchEngineSelected,
     onBrowserUserAgentProfileSelected = viewModel::onBrowserUserAgentProfileSelected,
     onBrowserCustomUserAgentSaved = viewModel::onBrowserCustomUserAgentSaved,
+    onConcurrentFragmentsSelected = viewModel::onConcurrentFragmentsSelected,
+    onSkipDuplicatesChanged = viewModel::onSkipDuplicatesChanged,
+    onClearArchiveClicked = viewModel::clearDownloadedUrlArchive,
     onExportBackupClicked = { exportBackupLauncher.launch("videodownloader-backup.json") },
     onImportBackupClicked = { importBackupLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
     onCustomDownloadTitleChanged = viewModel::onCustomDownloadTitleChanged,
@@ -540,16 +646,44 @@ fun MainScreen(
     onRetryEngineInit = { (context.applicationContext as VideoDownloaderApp).retryEngineInit() },
     onHistoryFilterSelected = viewModel::onHistoryFilterSelected,
     onHistorySearchQueryChanged = viewModel::onHistorySearchQueryChanged,
+    onHistorySortOrderSelected = viewModel::onHistorySortOrderSelected,
+    onHistorySizeFilterSelected = viewModel::onHistorySizeFilterSelected,
+    onHistoryDateFilterSelected = viewModel::onHistoryDateFilterSelected,
+    onHistoryFolderFilterSelected = viewModel::onHistoryFolderFilterSelected,
+    onResetHistorySortAndFilters = viewModel::resetHistorySortAndFilters,
+    onDeleteItemsBulk = viewModel::deleteSavedItemsBulk,
     onProxyUrlSaved = viewModel::onProxyUrlSaved,
     onCheckProxyClicked = viewModel::checkProxyConnection,
     onProxyInputEditedOrCleared = viewModel::clearProxyCheckResult,
     onDownloadSpeedLimitSaved = viewModel::onDownloadSpeedLimitSaved,
     onOpdsCatalogUrlSaved = viewModel::onOpdsCatalogUrlSaved,
+    onAddOpdsCatalog = viewModel::addOpdsCatalog,
+    onToggleOpdsCatalog = viewModel::toggleOpdsCatalog,
+    onRemoveOpdsCatalog = viewModel::removeOpdsCatalog,
     onThemeModeSelected = viewModel::onThemeModeSelected,
     onDynamicColorChanged = viewModel::onDynamicColorChanged,
     onAppLanguageSelected = viewModel::onAppLanguageSelected,
     modifier = modifier,
   )
+
+  activePlayerItem?.let { item ->
+    val playablePlaylist =
+      uiState.filteredDownloadedItems
+        .filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) }
+        .ifEmpty { uiState.downloadedItems.filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) } }
+        .ifEmpty { listOf(item) }
+    InAppMediaPlayerDialog(
+      item = item,
+      playlist = playablePlaylist,
+      onSelectItem = { next ->
+        activePlayerItem = next
+        lastPlayedItemId = next.id
+      },
+      onOpenExternal = { openMediaItem(context, item) },
+      onShare = { shareMediaItem(context, item) },
+      onDismiss = { activePlayerItem = null },
+    )
+  }
 
   pendingDeleteItem?.let { item ->
     AlertDialog(
@@ -595,6 +729,94 @@ fun MainScreen(
       },
       onDismiss = { pendingPostProcessItem = null },
     )
+  }
+}
+
+@Composable
+internal fun DuplicateDownloadDialogHost(
+  viewModel: MainScreenViewModel,
+) {
+  val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val prompt = state.pendingDuplicatePrompt ?: return
+  when (prompt) {
+    is PendingDuplicatePrompt.Single -> {
+      AlertDialog(
+        onDismissRequest = viewModel::dismissDuplicatePrompt,
+        title = {
+          Text(
+            stringResource(
+              if (prompt.inQueue) {
+                R.string.dialog_duplicate_in_queue_title
+              } else {
+                R.string.dialog_duplicate_single_title
+              },
+            ),
+          )
+        },
+        text = {
+          Text(
+            stringResource(
+              if (prompt.inQueue) {
+                R.string.dialog_duplicate_in_queue_body
+              } else {
+                R.string.dialog_duplicate_single_body
+              },
+            ),
+          )
+        },
+        confirmButton = {
+          Button(onClick = viewModel::confirmDuplicatePromptDownloadAgain) {
+            Text(stringResource(R.string.action_download_again))
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = viewModel::dismissDuplicatePrompt) {
+            Text(stringResource(R.string.action_skip))
+          }
+        },
+      )
+    }
+    is PendingDuplicatePrompt.Batch -> {
+      val downloadedDupes = (prompt.duplicateOptions.size - prompt.inQueueCount).coerceAtLeast(0)
+      val totalCount = prompt.newOptions.size + prompt.duplicateOptions.size
+      AlertDialog(
+        onDismissRequest = viewModel::dismissDuplicatePrompt,
+        title = { Text(stringResource(R.string.dialog_duplicate_batch_title)) },
+        text = {
+          Text(
+            stringResource(
+              R.string.dialog_duplicate_batch_body,
+              prompt.newOptions.size,
+              downloadedDupes,
+              prompt.inQueueCount,
+            ),
+          )
+        },
+        confirmButton = {
+          if (prompt.newOptions.isNotEmpty()) {
+            Button(onClick = viewModel::confirmDuplicatePromptSkip) {
+              Text(stringResource(R.string.action_skip_duplicates, prompt.newOptions.size))
+            }
+          } else {
+            Button(onClick = viewModel::confirmDuplicatePromptDownloadAgain) {
+              Text(stringResource(R.string.action_download_all_count, totalCount))
+            }
+          }
+        },
+        dismissButton = {
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (prompt.newOptions.isNotEmpty()) {
+              TextButton(onClick = viewModel::confirmDuplicatePromptDownloadAgain) {
+                Text(stringResource(R.string.action_download_all_count, totalCount))
+              }
+            }
+            TextButton(onClick = viewModel::dismissDuplicatePrompt) {
+              Text(stringResource(R.string.action_cancel))
+            }
+          }
+        },
+      )
+    }
   }
 }
 
@@ -690,6 +912,9 @@ internal fun GlobalEngineSettingsSheetHost(
       onProxyInputEditedOrCleared = viewModel::clearProxyCheckResult,
       onDownloadSpeedLimitSaved = viewModel::onDownloadSpeedLimitSaved,
       onOpdsCatalogUrlSaved = viewModel::onOpdsCatalogUrlSaved,
+      onAddOpdsCatalog = viewModel::addOpdsCatalog,
+      onToggleOpdsCatalog = viewModel::toggleOpdsCatalog,
+      onRemoveOpdsCatalog = viewModel::removeOpdsCatalog,
       onThemeModeSelected = viewModel::onThemeModeSelected,
       onDynamicColorChanged = viewModel::onDynamicColorChanged,
       onAppLanguageSelected = viewModel::onAppLanguageSelected,
@@ -700,8 +925,13 @@ internal fun GlobalEngineSettingsSheetHost(
       onBrowserSearchEngineSelected = viewModel::onBrowserSearchEngineSelected,
       onBrowserUserAgentProfileSelected = viewModel::onBrowserUserAgentProfileSelected,
       onBrowserCustomUserAgentSaved = viewModel::onBrowserCustomUserAgentSaved,
+      onConcurrentFragmentsSelected = viewModel::onConcurrentFragmentsSelected,
+      onSkipDuplicatesChanged = viewModel::onSkipDuplicatesChanged,
+      onConfirmBeforeDeleteChanged = viewModel::onConfirmBeforeDeleteChanged,
+      onClearArchiveClicked = viewModel::clearDownloadedUrlArchive,
       onExportBackupClicked = { exportBackupLauncher.launch("videodownloader-backup.json") },
       onImportBackupClicked = { importBackupLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+      onDeleteItemsBulk = viewModel::deleteSavedItemsBulk,
     )
   }
 
@@ -736,6 +966,8 @@ internal fun MainScreenContent(
   onUpdateEngineClicked: () -> Unit,
   onClearCacheClicked: () -> Unit,
   onOpenItem: (DownloadedItem) -> Unit,
+  onOpenPlayerFromTopBar: () -> Unit = {},
+  onOpenItemExternal: (DownloadedItem) -> Unit = onOpenItem,
   onShareItem: (DownloadedItem) -> Unit,
   onDeleteItem: (DownloadedItem) -> Unit,
   modifier: Modifier = Modifier,
@@ -779,23 +1011,40 @@ internal fun MainScreenContent(
   onRetryEngineInit: () -> Unit = {},
   onHistoryFilterSelected: (HistoryMediaFilter) -> Unit = {},
   onHistorySearchQueryChanged: (String) -> Unit = {},
+  onHistorySortOrderSelected: (HistorySortOrder) -> Unit = {},
+  onHistorySizeFilterSelected: (HistorySizeFilter) -> Unit = {},
+  onHistoryDateFilterSelected: (HistoryDateFilter) -> Unit = {},
+  onHistoryFolderFilterSelected: (String?) -> Unit = {},
+  onResetHistorySortAndFilters: () -> Unit = {},
+  onDeleteItemsBulk: (List<DownloadedItem>) -> Unit = {},
   onProxyUrlSaved: (String) -> Boolean = { true },
   onCheckProxyClicked: (String) -> Unit = {},
   onProxyInputEditedOrCleared: () -> Unit = {},
   onDownloadSpeedLimitSaved: (String) -> Boolean = { true },
   onOpdsCatalogUrlSaved: (String) -> Unit = {},
+  onAddOpdsCatalog: (String, String) -> Boolean = { _, _ -> false },
+  onToggleOpdsCatalog: (String) -> Unit = {},
+  onRemoveOpdsCatalog: (String) -> Unit = {},
   onThemeModeSelected: (AppThemeMode) -> Unit = {},
   onDynamicColorChanged: (Boolean) -> Unit = {},
   onAppLanguageSelected: (AppLanguage) -> Unit = {},
   onRenameMoveItem: (DownloadedItem) -> Unit = {},
   onPostProcessItem: (DownloadedItem) -> Unit = {},
   onEnqueueBatchUrls: (String) -> Int = { 0 },
+  onConsumePendingBatchUrlsDraft: () -> Unit = {},
   onStripTrackingParamsChanged: (Boolean) -> Unit = {},
   onBrowserSearchEngineSelected: (BrowserSearchEngine) -> Unit = {},
   onBrowserUserAgentProfileSelected: (BrowserUserAgentProfile) -> Unit = {},
   onBrowserCustomUserAgentSaved: (String) -> Unit = {},
+  onConcurrentFragmentsSelected: (Int) -> Unit = {},
+  onSkipDuplicatesChanged: (Boolean) -> Unit = {},
+  onConfirmBeforeDeleteChanged: (Boolean) -> Unit = {},
+  onClearArchiveClicked: () -> Unit = {},
   onExportBackupClicked: () -> Unit = {},
   onImportBackupClicked: () -> Unit = {},
+  onBulkDeleteWithPolicy: (List<DownloadedItem>) -> Unit = {},
+  onBulkShareItems: (List<DownloadedItem>) -> Unit = {},
+  onBulkMoveItems: (List<DownloadedItem>, String?) -> Unit = { _, _ -> },
   onCustomDownloadTitleChanged: (String) -> Unit = {},
   onCustomDownloadSubfolderChanged: (String) -> Unit = {},
   onScheduleEnabledChanged: (Boolean) -> Unit = {},
@@ -803,8 +1052,32 @@ internal fun MainScreenContent(
   onChargingOnlyDownloadsChanged: (Boolean) -> Unit = {},
 ) {
   val focusManager = LocalFocusManager.current
+  val haptic = LocalHapticFeedback.current
   var showSettingsSheet by remember { mutableStateOf(false) }
   var showBatchDialog by remember { mutableStateOf(false) }
+  var selectedItemIds by remember { mutableStateOf(emptySet<String>()) }
+  var showBulkMoveDialog by remember { mutableStateOf(false) }
+  var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+  val isSelectionMode = selectedItemIds.isNotEmpty()
+  LaunchedEffect(state.downloadedItems) {
+    if (selectedItemIds.isNotEmpty()) {
+      val existingIds = state.downloadedItems.mapTo(HashSet()) { it.id }
+      val pruned = selectedItemIds.filterTo(HashSet()) { it in existingIds }
+      if (pruned.size != selectedItemIds.size) {
+        selectedItemIds = pruned
+      }
+    }
+  }
+  BackHandler(enabled = isSelectionMode) { selectedItemIds = emptySet() }
+  var batchInitialText by remember { mutableStateOf("") }
+  LaunchedEffect(state.pendingBatchUrlsDraft) {
+    val draft = state.pendingBatchUrlsDraft
+    if (!draft.isNullOrBlank()) {
+      batchInitialText = draft
+      showBatchDialog = true
+      onConsumePendingBatchUrlsDraft()
+    }
+  }
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
   var moreQualitiesExpanded by rememberSaveable { mutableStateOf(false) }
   var audioLangExpanded by rememberSaveable { mutableStateOf(false) }
@@ -837,15 +1110,11 @@ internal fun MainScreenContent(
               contentDescription = stringResource(R.string.action_batch_links),
             )
           }
-          IconButton(
-            onClick = onUpdateEngineClicked,
-            enabled = !state.isUpdatingEngine && !state.isDownloading && !state.isPaused,
-          ) {
-            if (state.isUpdatingEngine) {
-              CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            } else {
-              Icon(Icons.Default.Refresh, contentDescription = "Update yt-dlp")
-            }
+          IconButton(onClick = onOpenPlayerFromTopBar) {
+            Icon(
+              Icons.Default.PlayCircleOutline,
+              contentDescription = stringResource(R.string.action_open_player),
+            )
           }
           IconButton(onClick = { showSettingsSheet = true }) {
             Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
@@ -1677,11 +1946,99 @@ internal fun MainScreenContent(
 
       if (state.downloadedItems.isNotEmpty()) {
         val showSearchBox = historySearchExpanded || state.historySearchQuery.isNotBlank()
+        val availableFolders = state.availableHistoryFolders
+        val visibleItemsSnapshot = state.filteredDownloadedItems
+        val selectedItems = state.downloadedItems.filter { it.id in selectedItemIds }
+        if (isSelectionMode) {
+          item(key = "multiselect_bar") {
+            Surface(
+              color = MaterialTheme.colorScheme.secondaryContainer,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                IconButton(
+                  onClick = { selectedItemIds = emptySet() },
+                  modifier = Modifier.size(36.dp),
+                ) {
+                  Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_cancel))
+                }
+                Text(
+                  text = stringResource(R.string.multiselect_count, selectedItems.size),
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                  onClick = {
+                    val allVisibleIds = visibleItemsSnapshot.mapTo(HashSet()) { it.id }
+                    selectedItemIds =
+                      if (allVisibleIds.isNotEmpty() && selectedItemIds.containsAll(allVisibleIds)) {
+                        emptySet()
+                      } else {
+                        allVisibleIds
+                      }
+                  },
+                  modifier = Modifier.size(36.dp),
+                ) {
+                  Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.multiselect_select_all))
+                }
+                IconButton(
+                  onClick = {
+                    if (selectedItems.isNotEmpty()) {
+                      onBulkShareItems(selectedItems)
+                    }
+                  },
+                  modifier = Modifier.size(36.dp),
+                ) {
+                  Icon(Icons.Default.Share, contentDescription = stringResource(R.string.action_share))
+                }
+                IconButton(
+                  onClick = {
+                    if (selectedItems.isNotEmpty()) {
+                      showBulkMoveDialog = true
+                    }
+                  },
+                  modifier = Modifier.size(36.dp),
+                ) {
+                  Icon(Icons.Default.Folder, contentDescription = stringResource(R.string.multiselect_move))
+                }
+                IconButton(
+                  onClick = {
+                    if (selectedItems.isNotEmpty()) {
+                      if (state.confirmBeforeDelete) {
+                        showBulkDeleteConfirm = true
+                      } else {
+                        val toDelete = selectedItems.toList()
+                        selectedItemIds = emptySet()
+                        onBulkDeleteWithPolicy(toDelete)
+                      }
+                    }
+                  },
+                  modifier = Modifier.size(36.dp),
+                ) {
+                  Icon(
+                    Icons.Default.Delete,
+                    contentDescription = stringResource(R.string.action_delete),
+                    tint = MaterialTheme.colorScheme.error,
+                  )
+                }
+              }
+            }
+          }
+        } else {
         item {
+          var showSortMenu by remember { mutableStateOf(false) }
           Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
           ) {
             Text(
               text = stringResource(R.string.downloaded_files_header, state.downloadedItems.size),
@@ -1716,14 +2073,193 @@ internal fun MainScreenContent(
                 modifier = Modifier.size(20.dp),
               )
             }
-            TextButton(onClick = onClearHistory) {
-              Text(
-                text = stringResource(R.string.clear_history),
-                maxLines = 1,
-                softWrap = false,
+            Box {
+              IconButton(
+                onClick = { showSortMenu = true },
+                modifier = Modifier.size(36.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.Sort,
+                  contentDescription = stringResource(R.string.history_sort_filter),
+                  tint =
+                    if (state.hasActiveHistorySortOrFilter) {
+                      MaterialTheme.colorScheme.primary
+                    } else {
+                      MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+              DropdownMenu(
+                expanded = showSortMenu,
+                onDismissRequest = { showSortMenu = false },
+              ) {
+                DropdownMenuItem(
+                  text = {
+                    Text(
+                      stringResource(R.string.history_sort_section),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  },
+                  onClick = {},
+                  enabled = false,
+                )
+                listOf(
+                  HistorySortOrder.NEWEST to R.string.history_sort_newest,
+                  HistorySortOrder.OLDEST to R.string.history_sort_oldest,
+                  HistorySortOrder.LARGEST to R.string.history_sort_largest,
+                  HistorySortOrder.NAME to R.string.history_sort_name,
+                ).forEach { (order, labelRes) ->
+                  DropdownMenuItem(
+                    text = { Text(stringResource(labelRes)) },
+                    trailingIcon = {
+                      if (state.historySortOrder == order) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                      }
+                    },
+                    onClick = {
+                      onHistorySortOrderSelected(order)
+                      showSortMenu = false
+                    },
+                  )
+                }
+                HorizontalDivider()
+                DropdownMenuItem(
+                  text = {
+                    Text(
+                      stringResource(R.string.history_filter_size),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  },
+                  onClick = {},
+                  enabled = false,
+                )
+                listOf(
+                  HistorySizeFilter.ANY to R.string.history_filter_size_any,
+                  HistorySizeFilter.OVER_50_MB to R.string.history_filter_size_50,
+                  HistorySizeFilter.OVER_200_MB to R.string.history_filter_size_200,
+                ).forEach { (filter, labelRes) ->
+                  DropdownMenuItem(
+                    text = { Text(stringResource(labelRes)) },
+                    trailingIcon = {
+                      if (state.historySizeFilter == filter) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                      }
+                    },
+                    onClick = {
+                      onHistorySizeFilterSelected(filter)
+                      showSortMenu = false
+                    },
+                  )
+                }
+                HorizontalDivider()
+                DropdownMenuItem(
+                  text = {
+                    Text(
+                      stringResource(R.string.history_filter_date),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  },
+                  onClick = {},
+                  enabled = false,
+                )
+                listOf(
+                  HistoryDateFilter.ANY to R.string.history_filter_date_any,
+                  HistoryDateFilter.LAST_7_DAYS to R.string.history_filter_date_7d,
+                  HistoryDateFilter.OLDER_THAN_30_DAYS to R.string.history_filter_date_30d,
+                ).forEach { (filter, labelRes) ->
+                  DropdownMenuItem(
+                    text = { Text(stringResource(labelRes)) },
+                    trailingIcon = {
+                      if (state.historyDateFilter == filter) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                      }
+                    },
+                    onClick = {
+                      onHistoryDateFilterSelected(filter)
+                      showSortMenu = false
+                    },
+                  )
+                }
+                if (availableFolders.size > 1) {
+                  HorizontalDivider()
+                  DropdownMenuItem(
+                    text = {
+                      Text(
+                        stringResource(R.string.history_filter_folder),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                      )
+                    },
+                    onClick = {},
+                    enabled = false,
+                  )
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.history_filter_folder_all)) },
+                    trailingIcon = {
+                      if (state.historyFolderFilter.isNullOrBlank()) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                      }
+                    },
+                    onClick = {
+                      onHistoryFolderFilterSelected(null)
+                      showSortMenu = false
+                    },
+                  )
+                  availableFolders.forEach { folder ->
+                    DropdownMenuItem(
+                      text = {
+                        Text(
+                          folder.substringAfterLast('/'),
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      },
+                      trailingIcon = {
+                        if (state.historyFolderFilter.equals(folder, ignoreCase = true)) {
+                          Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                      },
+                      onClick = {
+                        onHistoryFolderFilterSelected(folder)
+                        showSortMenu = false
+                      },
+                    )
+                  }
+                }
+                if (state.hasActiveHistorySortOrFilter) {
+                  HorizontalDivider()
+                  DropdownMenuItem(
+                    text = {
+                      Text(
+                        stringResource(R.string.history_reset_filters),
+                        color = MaterialTheme.colorScheme.primary,
+                      )
+                    },
+                    onClick = {
+                      onResetHistorySortAndFilters()
+                      showSortMenu = false
+                    },
+                  )
+                }
+              }
+            }
+            IconButton(
+              onClick = onClearHistory,
+              modifier = Modifier.size(36.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Default.DeleteSweep,
+                contentDescription = stringResource(R.string.clear_history),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
               )
             }
           }
+        }
         }
 
         if (state.isProcessingLocalMedia) {
@@ -1807,10 +2343,24 @@ internal fun MainScreenContent(
           }
         } else {
           items(visibleItems, key = { it.id }) { item ->
+            val selected = item.id in selectedItemIds
             DownloadedItemCard(
               item = item,
-              onOpen = { onOpenItem(item) },
+              selectionMode = isSelectionMode,
+              selected = selected,
+              onOpen = {
+                if (isSelectionMode) {
+                  selectedItemIds = if (selected) selectedItemIds - item.id else selectedItemIds + item.id
+                } else {
+                  onOpenItem(item)
+                }
+              },
+              onLongPress = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                selectedItemIds = if (selected) selectedItemIds - item.id else selectedItemIds + item.id
+              },
               onShare = { onShareItem(item) },
+              onOpenExternal = { onOpenItemExternal(item) },
               onRenameMove = { onRenameMoveItem(item) },
               onPostProcess = { onPostProcessItem(item) },
               onRemoveFromHistory = { onRemoveFromHistory(item) },
@@ -1858,6 +2408,9 @@ internal fun MainScreenContent(
       onProxyInputEditedOrCleared = onProxyInputEditedOrCleared,
       onDownloadSpeedLimitSaved = onDownloadSpeedLimitSaved,
       onOpdsCatalogUrlSaved = onOpdsCatalogUrlSaved,
+      onAddOpdsCatalog = onAddOpdsCatalog,
+      onToggleOpdsCatalog = onToggleOpdsCatalog,
+      onRemoveOpdsCatalog = onRemoveOpdsCatalog,
       onThemeModeSelected = onThemeModeSelected,
       onDynamicColorChanged = onDynamicColorChanged,
       onAppLanguageSelected = onAppLanguageSelected,
@@ -1868,19 +2421,84 @@ internal fun MainScreenContent(
       onBrowserSearchEngineSelected = onBrowserSearchEngineSelected,
       onBrowserUserAgentProfileSelected = onBrowserUserAgentProfileSelected,
       onBrowserCustomUserAgentSaved = onBrowserCustomUserAgentSaved,
+      onConcurrentFragmentsSelected = onConcurrentFragmentsSelected,
+      onSkipDuplicatesChanged = onSkipDuplicatesChanged,
+      onConfirmBeforeDeleteChanged = onConfirmBeforeDeleteChanged,
+      onClearArchiveClicked = onClearArchiveClicked,
       onExportBackupClicked = onExportBackupClicked,
       onImportBackupClicked = onImportBackupClicked,
+      onDeleteItemsBulk = onDeleteItemsBulk,
+    )
+  }
+
+  if (showBulkMoveDialog && selectedItemIds.isNotEmpty()) {
+    val selectedList = state.downloadedItems.filter { it.id in selectedItemIds }
+    BulkMoveFolderDialog(
+      count = selectedList.size,
+      onConfirm = { subfolder ->
+        showBulkMoveDialog = false
+        selectedItemIds = emptySet()
+        onBulkMoveItems(selectedList, subfolder)
+      },
+      onDismiss = { showBulkMoveDialog = false },
+    )
+  }
+
+  if (showBulkDeleteConfirm && selectedItemIds.isNotEmpty()) {
+    val selectedList = state.downloadedItems.filter { it.id in selectedItemIds }
+    val selectedBytes = selectedList.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+    AlertDialog(
+      onDismissRequest = { showBulkDeleteConfirm = false },
+      title = { Text(stringResource(R.string.dialog_cleanup_confirm_title)) },
+      text = {
+        Text(
+          stringResource(
+            R.string.dialog_cleanup_confirm_body,
+            selectedList.size,
+            formatFileSize(selectedBytes),
+          ),
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showBulkDeleteConfirm = false
+            selectedItemIds = emptySet()
+            onBulkDeleteWithPolicy(selectedList)
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+        ) {
+          Text(stringResource(R.string.action_confirm_delete_forever))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showBulkDeleteConfirm = false }) {
+          Text(stringResource(R.string.action_cancel))
+        }
+      },
     )
   }
 
   if (showBatchDialog) {
+    LaunchedEffect(state.pendingDuplicatePrompt) {
+      if (state.pendingDuplicatePrompt != null) {
+        showBatchDialog = false
+      }
+    }
     BatchDownloadDialog(
       stripTracking = state.stripTrackingParams,
+      initialText = batchInitialText,
       onEnqueueBatch = { raw ->
         val count = onEnqueueBatchUrls(raw)
-        if (count > 0) showBatchDialog = false
+        if (count > 0) {
+          showBatchDialog = false
+          batchInitialText = ""
+        }
       },
-      onDismiss = { showBatchDialog = false },
+      onDismiss = {
+        showBatchDialog = false
+        batchInitialText = ""
+      },
     )
   }
 
@@ -2505,11 +3123,16 @@ private fun CompletedDownloadBanner(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadedItemCard(
   item: DownloadedItem,
+  selectionMode: Boolean = false,
+  selected: Boolean = false,
   onOpen: () -> Unit,
+  onLongPress: () -> Unit = {},
   onShare: () -> Unit,
+  onOpenExternal: () -> Unit = onOpen,
   onRenameMove: () -> Unit,
   onPostProcess: () -> Unit,
   onRemoveFromHistory: () -> Unit,
@@ -2519,16 +3142,31 @@ private fun DownloadedItemCard(
   val isVideo = item.mimeType.startsWith("video/")
 
   Card(
+    colors =
+      if (selected) {
+        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+      } else {
+        CardDefaults.cardColors()
+      },
     modifier =
       Modifier
         .fillMaxWidth()
-        .clickable(onClick = onOpen),
+        .combinedClickable(
+          onClick = onOpen,
+          onLongClick = onLongPress,
+        ),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+      if (selectionMode) {
+        Checkbox(
+          checked = selected,
+          onCheckedChange = { onOpen() },
+        )
+      }
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
           text = item.fileName,
@@ -2544,6 +3182,7 @@ private fun DownloadedItemCard(
           overflow = TextOverflow.Ellipsis,
         )
       }
+      if (!selectionMode) {
       Box {
         IconButton(onClick = { showItemMenu = true }) {
           Icon(
@@ -2563,6 +3202,16 @@ private fun DownloadedItemCard(
               onOpen()
             },
           )
+          if (PlayerFormatHelper.supportsInAppPlayback(item.mimeType)) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_open_external_player)) },
+              leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null) },
+              onClick = {
+                showItemMenu = false
+                onOpenExternal()
+              },
+            )
+          }
           DropdownMenuItem(
             text = { Text(stringResource(R.string.action_share)) },
             leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
@@ -2618,6 +3267,7 @@ private fun DownloadedItemCard(
             },
           )
         }
+      }
       }
     }
   }
@@ -2720,6 +3370,9 @@ internal fun EngineSettingsSheet(
   onProxyInputEditedOrCleared: () -> Unit = {},
   onDownloadSpeedLimitSaved: (String) -> Boolean = { true },
   onOpdsCatalogUrlSaved: (String) -> Unit = {},
+  onAddOpdsCatalog: (String, String) -> Boolean = { _, _ -> false },
+  onToggleOpdsCatalog: (String) -> Unit = {},
+  onRemoveOpdsCatalog: (String) -> Unit = {},
   onThemeModeSelected: (AppThemeMode) -> Unit = {},
   onDynamicColorChanged: (Boolean) -> Unit = {},
   onAppLanguageSelected: (AppLanguage) -> Unit = {},
@@ -2730,14 +3383,22 @@ internal fun EngineSettingsSheet(
   onBrowserSearchEngineSelected: (BrowserSearchEngine) -> Unit = {},
   onBrowserUserAgentProfileSelected: (BrowserUserAgentProfile) -> Unit = {},
   onBrowserCustomUserAgentSaved: (String) -> Unit = {},
+  onConcurrentFragmentsSelected: (Int) -> Unit = {},
+  onSkipDuplicatesChanged: (Boolean) -> Unit = {},
+  onConfirmBeforeDeleteChanged: (Boolean) -> Unit = {},
+  onClearArchiveClicked: () -> Unit = {},
   onExportBackupClicked: () -> Unit = {},
   onImportBackupClicked: () -> Unit = {},
+  onDeleteItemsBulk: (List<DownloadedItem>) -> Unit = {},
 ) {
+  var showStorageCleanupDialog by remember { mutableStateOf(false) }
   var proxyInput by rememberSaveable(state.proxyUrl) { mutableStateOf(state.proxyUrl) }
   var proxyInvalid by remember { mutableStateOf(false) }
   var speedLimitInput by rememberSaveable(state.downloadSpeedLimit) { mutableStateOf(state.downloadSpeedLimit) }
   var speedLimitInvalid by remember { mutableStateOf(false) }
   var opdsInput by rememberSaveable(state.opdsCatalogUrl) { mutableStateOf(state.opdsCatalogUrl) }
+  var opdsNameInput by rememberSaveable { mutableStateOf("") }
+  var opdsInvalid by remember { mutableStateOf(false) }
   var customUaInput by rememberSaveable(state.browserCustomUserAgent) { mutableStateOf(state.browserCustomUserAgent) }
 
   var appearanceExpanded by rememberSaveable { mutableStateOf(true) }
@@ -2786,14 +3447,19 @@ internal fun EngineSettingsSheet(
     buildList {
       proxySummaryTag?.let(::add)
       limitSummaryTag?.let(::add)
+      add("${state.concurrentFragments}x")
       if (state.wifiOnlyDownloads) add("Wi‑Fi")
       scheduleSummaryTag?.let(::add)
       if (state.chargingOnlyDownloads) add(stringResource(R.string.settings_summary_charging))
     }.joinToString(" • ").ifEmpty { defaultSummary }
   val booksSummary =
-    runCatching {
-      state.opdsCatalogUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it).host?.removePrefix("www.") }
-    }.getOrNull() ?: defaultSummary
+    when {
+      state.opdsCatalogs.isEmpty() -> defaultSummary
+      state.opdsCatalogs.size == 1 ->
+        runCatching { Uri.parse(state.opdsCatalogs.first().url).host?.removePrefix("www.") }.getOrNull()
+          ?: state.opdsCatalogs.first().name
+      else -> "${state.opdsCatalogs.count { it.enabled }}/${state.opdsCatalogs.size}"
+    }
   val updatesSummary =
     buildList {
       add("v${state.currentAppVersion}")
@@ -3135,6 +3801,67 @@ internal fun EngineSettingsSheet(
           onCheckedChange = onStripTrackingParamsChanged,
         )
       }
+      HorizontalDivider()
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          stringResource(R.string.settings_concurrent_fragments_title),
+          style = MaterialTheme.typography.bodyLarge,
+        )
+        Text(
+          stringResource(R.string.settings_concurrent_fragments_desc),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          CONCURRENT_FRAGMENT_OPTIONS.forEach { count ->
+            FilterChip(
+              selected = state.concurrentFragments == count,
+              onClick = { onConcurrentFragmentsSelected(count) },
+              label = { Text("${count}x") },
+            )
+          }
+        }
+      }
+      HorizontalDivider()
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            stringResource(R.string.settings_skip_duplicates_title),
+            style = MaterialTheme.typography.bodyLarge,
+          )
+          Text(
+            stringResource(R.string.settings_skip_duplicates_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.skipDuplicatesEnabled,
+          onCheckedChange = onSkipDuplicatesChanged,
+        )
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          stringResource(R.string.settings_archive_count, state.archiveCount),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (state.archiveCount > 0) {
+          TextButton(onClick = onClearArchiveClicked) {
+            Text(stringResource(R.string.action_clear))
+          }
+        }
+      }
       }
 
       SettingsAccordionSection(
@@ -3225,6 +3952,24 @@ internal fun EngineSettingsSheet(
         Switch(
           checked = state.autoDownloadShared,
           onCheckedChange = onAutoDownloadSharedChanged,
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(stringResource(R.string.settings_confirm_delete_title), style = MaterialTheme.typography.bodyLarge)
+          Text(
+            stringResource(R.string.settings_confirm_delete_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = state.confirmBeforeDelete,
+          onCheckedChange = onConfirmBeforeDeleteChanged,
         )
       }
 
@@ -3346,51 +4091,166 @@ internal fun EngineSettingsSheet(
         expanded = booksExpanded,
         onToggle = { booksExpanded = !booksExpanded },
       ) {
-      OutlinedTextField(
-        value = opdsInput,
-        onValueChange = { opdsInput = it },
-        label = {
+        if (state.opdsCatalogs.isEmpty()) {
           Text(
-            text = stringResource(R.string.settings_opds_label),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        },
-        placeholder = {
-          Text(
-            text = stringResource(R.string.settings_opds_hint),
+            text = stringResource(R.string.settings_opds_empty),
             style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-        },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onClick = { onOpdsCatalogUrlSaved(opdsInput) }) {
-          Text(stringResource(R.string.action_save))
+        } else {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            state.opdsCatalogs.forEach { entry ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Checkbox(
+                  checked = entry.enabled,
+                  onCheckedChange = { onToggleOpdsCatalog(entry.id) },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = entry.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = entry.url,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+                IconButton(
+                  onClick = { onRemoveOpdsCatalog(entry.id) },
+                  modifier = Modifier.size(32.dp),
+                ) {
+                  Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_remove))
+                }
+              }
+            }
+          }
         }
-        if (opdsInput.isNotBlank() || state.opdsCatalogUrl.isNotBlank()) {
-          OutlinedButton(
-            onClick = {
-              opdsInput = ""
-              onOpdsCatalogUrlSaved("")
+        HorizontalDivider()
+        OutlinedTextField(
+          value = opdsNameInput,
+          onValueChange = { opdsNameInput = it },
+          label = { Text(stringResource(R.string.settings_opds_name_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+          value = opdsInput,
+          onValueChange = {
+            opdsInput = it
+            opdsInvalid = false
+          },
+          label = {
+            Text(
+              text = stringResource(R.string.settings_opds_label),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+          placeholder = {
+            Text(
+              text = stringResource(R.string.settings_opds_hint),
+              style = MaterialTheme.typography.bodySmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+          isError = opdsInvalid,
+          supportingText =
+            if (opdsInvalid) {
+              { Text(stringResource(R.string.settings_opds_invalid)) }
+            } else {
+              null
             },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        FilledTonalButton(
+          onClick = {
+            if (onAddOpdsCatalog(opdsNameInput, opdsInput)) {
+              opdsNameInput = ""
+              opdsInput = ""
+              opdsInvalid = false
+            } else {
+              opdsInvalid = true
+            }
+          },
+          enabled = opdsInput.isNotBlank(),
+        ) {
+          Text(stringResource(R.string.action_add))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = stringResource(R.string.settings_opds_presets_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            Text(stringResource(R.string.action_reset))
+            OpdsCatalogCodec.PRESET_CATALOGS.forEach { preset ->
+              val alreadyAdded = state.opdsCatalogs.any { it.url.equals(preset.url, ignoreCase = true) }
+              FilterChip(
+                selected = alreadyAdded,
+                onClick = {
+                  if (!alreadyAdded) {
+                    onAddOpdsCatalog(preset.name, preset.url)
+                  }
+                },
+                label = { Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              )
+            }
           }
         }
       }
 
-      }
-
+      val breakdown = state.storageBreakdown
       SettingsAccordionSection(
         title = stringResource(R.string.settings_sec_data),
-        summary = "JSON",
+        summary = formatFileSize(breakdown.grandTotalBytes),
         expanded = dataExpanded,
         onToggle = { dataExpanded = !dataExpanded },
       ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = stringResource(R.string.settings_storage_title),
+            style = MaterialTheme.typography.bodyLarge,
+          )
+          StorageBreakdownRow(stringResource(R.string.settings_storage_video), breakdown.videoBytes)
+          StorageBreakdownRow(stringResource(R.string.settings_storage_audio), breakdown.audioBytes)
+          StorageBreakdownRow(stringResource(R.string.settings_storage_other), breakdown.otherBytes)
+          StorageBreakdownRow(stringResource(R.string.settings_storage_cache), breakdown.cacheBytes)
+          Text(
+            text = stringResource(R.string.settings_storage_total, formatFileSize(breakdown.grandTotalBytes)),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(
+              onClick = { showStorageCleanupDialog = true },
+              enabled = state.downloadedItems.isNotEmpty() && !state.isDeletingBulk,
+              modifier = Modifier.weight(1f),
+            ) {
+              Text(stringResource(R.string.action_free_up_space), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+              onClick = onClearCacheClicked,
+              enabled = !state.isClearingCache && !state.isDownloading && !state.isPaused && breakdown.cacheBytes > 0L,
+              modifier = Modifier.weight(1f),
+            ) {
+              Text(stringResource(R.string.settings_clear_cache), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
+        }
+        HorizontalDivider()
         Text(
           text = stringResource(R.string.settings_backup_desc),
           style = MaterialTheme.typography.bodySmall,
@@ -3417,6 +4277,17 @@ internal fun EngineSettingsSheet(
             Text(stringResource(R.string.action_import_backup))
           }
         }
+      }
+
+      if (showStorageCleanupDialog) {
+        StorageCleanupDialog(
+          items = state.downloadedItems,
+          onConfirmDelete = { toDelete ->
+            showStorageCleanupDialog = false
+            onDeleteItemsBulk(toDelete)
+          },
+          onDismiss = { showStorageCleanupDialog = false },
+        )
       }
 
       SettingsAccordionSection(
@@ -3667,11 +4538,12 @@ private fun SettingsAccordionSection(
 @Composable
 private fun BatchDownloadDialog(
   stripTracking: Boolean,
+  initialText: String = "",
   onEnqueueBatch: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
-  var textInput by remember { mutableStateOf("") }
+  var textInput by remember(initialText) { mutableStateOf(initialText) }
   val detectedCount =
     remember(textInput, stripTracking) {
       UrlParser.extractBatchUrls(textInput, stripTracking = stripTracking).size
@@ -4072,6 +4944,56 @@ private fun shareMediaItem(context: Context, item: DownloadedItem) {
   runCatching { context.startActivity(Intent.createChooser(intent, title)) }
 }
 
+private fun shareMediaItems(context: Context, items: List<DownloadedItem>) {
+  if (items.isEmpty()) return
+  if (items.size == 1) {
+    shareMediaItem(context, items.first())
+    return
+  }
+  val uris = ArrayList<Uri>(items.map { Uri.parse(it.contentUri) })
+  val commonPrefix = items.map { it.mimeType.substringBefore('/') }.distinct().singleOrNull()
+  val sharedMime = if (commonPrefix != null) "$commonPrefix/*" else "*/*"
+  val intent =
+    Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+      type = sharedMime
+      putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+  runCatching { context.startActivity(Intent.createChooser(intent, context.getString(R.string.action_share))) }
+}
+
+@Composable
+private fun BulkMoveFolderDialog(
+  count: Int,
+  onConfirm: (String?) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var subfolderInput by remember { mutableStateOf("") }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.dialog_bulk_move_title, count)) },
+    text = {
+      OutlinedTextField(
+        value = subfolderInput,
+        onValueChange = { subfolderInput = it },
+        placeholder = { Text(stringResource(R.string.dialog_bulk_move_hint)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    },
+    confirmButton = {
+      Button(onClick = { onConfirm(subfolderInput.trim().ifEmpty { null }) }) {
+        Text(stringResource(R.string.action_move))
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(R.string.action_cancel))
+      }
+    },
+  )
+}
+
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 fun MainScreenPreview() {
@@ -4117,4 +5039,221 @@ fun MainScreenPreview() {
       onDeleteItem = {},
     )
   }
+}
+
+@Composable
+private fun StorageBreakdownRow(
+  label: String,
+  bytes: Long,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+      text = formatFileSize(bytes),
+      style = MaterialTheme.typography.bodySmall,
+    )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StorageCleanupDialog(
+  items: List<DownloadedItem>,
+  onConfirmDelete: (List<DownloadedItem>) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val nowMs = remember { System.currentTimeMillis() }
+  var olderMode by remember { mutableStateOf(true) }
+  var selectedDays by remember { mutableStateOf(30) }
+  var manualSelectedIds by remember { mutableStateOf(emptySet<String>()) }
+  var awaitingFinalConfirm by remember { mutableStateOf(false) }
+
+  val sortedItems = remember(items) { items.sortedByDescending { it.sizeBytes } }
+  val targets =
+    remember(olderMode, selectedDays, manualSelectedIds, sortedItems, nowMs) {
+      if (olderMode) {
+        StorageCleanupHelper.itemsOlderThanDays(sortedItems, selectedDays, nowMs)
+      } else {
+        sortedItems.filter { it.id in manualSelectedIds }
+      }
+    }
+  val totalBytes = remember(targets) { targets.sumOf { it.sizeBytes.coerceAtLeast(0L) } }
+
+  if (awaitingFinalConfirm && targets.isNotEmpty()) {
+    AlertDialog(
+      onDismissRequest = { awaitingFinalConfirm = false },
+      title = { Text(stringResource(R.string.dialog_cleanup_confirm_title)) },
+      text = {
+        Text(
+          stringResource(
+            R.string.dialog_cleanup_confirm_body,
+            targets.size,
+            formatFileSize(totalBytes),
+          ),
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = { onConfirmDelete(targets) },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+        ) {
+          Text(stringResource(R.string.action_confirm_delete_forever))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { awaitingFinalConfirm = false }) {
+          Text(stringResource(R.string.action_cancel))
+        }
+      },
+    )
+    return
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.dialog_cleanup_title)) },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          FilterChip(
+            selected = olderMode,
+            onClick = { olderMode = true },
+            label = { Text(stringResource(R.string.cleanup_mode_older)) },
+          )
+          FilterChip(
+            selected = !olderMode,
+            onClick = { olderMode = false },
+            label = { Text(stringResource(R.string.cleanup_mode_manual)) },
+          )
+        }
+        if (olderMode) {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            StorageCleanupHelper.OLDER_THAN_DAY_OPTIONS.forEach { days ->
+              FilterChip(
+                selected = selectedDays == days,
+                onClick = { selectedDays = days },
+                label = { Text(stringResource(R.string.cleanup_days_chip, days)) },
+              )
+            }
+          }
+        }
+        Text(
+          text =
+            if (targets.isEmpty() && olderMode) {
+              stringResource(R.string.cleanup_no_matches)
+            } else {
+              stringResource(R.string.cleanup_selected_summary, targets.size, formatFileSize(totalBytes))
+            },
+          style = MaterialTheme.typography.labelLarge,
+          color = if (targets.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val previewList = if (olderMode) targets else sortedItems
+        if (previewList.isNotEmpty()) {
+          Column(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .heightIn(max = 260.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            previewList.forEach { item ->
+              val checked = olderMode || item.id in manualSelectedIds
+              val ageDays =
+                if (item.dateAddedMs > 0L) {
+                  ((nowMs - item.dateAddedMs) / StorageCleanupHelper.MILLIS_PER_DAY).coerceAtLeast(0L).toInt()
+                } else {
+                  null
+                }
+              val ageText =
+                when (ageDays) {
+                  null -> ""
+                  0 -> " • ${stringResource(R.string.cleanup_age_today)}"
+                  else -> " • ${stringResource(R.string.cleanup_age_days, ageDays)}"
+                }
+              Row(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !olderMode) {
+                      manualSelectedIds =
+                        if (item.id in manualSelectedIds) {
+                          manualSelectedIds - item.id
+                        } else {
+                          manualSelectedIds + item.id
+                        }
+                    }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Checkbox(
+                  checked = checked,
+                  onCheckedChange =
+                    if (olderMode) {
+                      null
+                    } else {
+                      { isChecked ->
+                        manualSelectedIds =
+                          if (isChecked) {
+                            manualSelectedIds + item.id
+                          } else {
+                            manualSelectedIds - item.id
+                          }
+                      }
+                    },
+                  enabled = !olderMode,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = item.fileName,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = "${formatFileSize(item.sizeBytes)}$ageText",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { awaitingFinalConfirm = true },
+        enabled = targets.isNotEmpty(),
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+      ) {
+        Text(stringResource(R.string.cleanup_delete_selected, targets.size))
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(R.string.action_cancel))
+      }
+    },
+  )
 }

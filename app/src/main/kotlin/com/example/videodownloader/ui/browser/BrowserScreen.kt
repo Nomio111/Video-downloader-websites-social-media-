@@ -19,6 +19,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -42,6 +44,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,6 +55,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -65,11 +69,13 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -103,18 +109,23 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -145,6 +156,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.example.videodownloader.R
+import com.example.videodownloader.data.AndroidVideoMetadataExtractor
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.BrowserCaptureFilter
@@ -152,6 +164,7 @@ import com.example.videodownloader.data.BrowserUserAgentProfile
 import com.example.videodownloader.data.resolveBrowserUserAgent
 import com.example.videodownloader.data.DetectedMedia
 import com.example.videodownloader.data.DetectedMediaType
+import com.example.videodownloader.data.DownloadFormatGuard
 import com.example.videodownloader.data.DownloadHttpHeaders
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
@@ -271,6 +284,7 @@ fun BrowserScreen(
   onShowMessage: (String) -> Unit,
   onExitBrowserToDownloads: () -> Unit,
   onOpenSettings: () -> Unit = {},
+  onSendEpisodeUrlsToBatch: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -282,6 +296,7 @@ fun BrowserScreen(
   var showAddSiteDialog by remember { mutableStateOf(false) }
   var showHistorySheet by remember { mutableStateOf(false) }
   var showTabsSheet by remember { mutableStateOf(false) }
+  var showBlockedDomainsDialog by remember { mutableStateOf(false) }
   var showClearDataDialog by remember { mutableStateOf(false) }
   var addSiteInitialName by remember { mutableStateOf("") }
   var addSiteInitialUrl by remember { mutableStateOf("") }
@@ -474,6 +489,20 @@ fun BrowserScreen(
             onShowMessage(context.getString(R.string.browser_external_error))
           }
         },
+        blockedDomainsCount = state.customBlockedDomains.size,
+        onOpenBlockedDomains = { showBlockedDomainsDialog = true },
+        onCollectEpisodes = {
+          val wv = webViewHolder.webView ?: return@BrowserToolbar
+          wv.evaluateJavascript(EpisodeLinkExtractor.extractionScript) { raw ->
+            val episodes = EpisodeLinkExtractor.extractEpisodeLinks(raw, state.currentUrl)
+            if (episodes.isEmpty()) {
+              onShowMessage(context.getString(R.string.browser_episodes_none))
+            } else {
+              onShowMessage(context.getString(R.string.browser_episodes_found, episodes.size))
+              onSendEpisodeUrlsToBatch(episodes.joinToString("\n"))
+            }
+          }
+        },
         onClearBrowserData = { showClearDataDialog = true },
         onClearDetected = viewModel::clearDetectedMedia,
         onAddCurrentToQuickSites = {
@@ -495,6 +524,12 @@ fun BrowserScreen(
         BlockedPopupBanner(
           url = popupUrl,
           onOpen = viewModel::openBlockedPopup,
+          onBlockDomain = {
+            val blocked = viewModel.blockCurrentPopupDomain()
+            if (blocked != null) {
+              onShowMessage(context.getString(R.string.browser_blocked_added, blocked))
+            }
+          },
           onDismiss = viewModel::dismissBlockedPopup,
         )
       }
@@ -802,13 +837,13 @@ fun BrowserScreen(
             showDetectedSheet = true
           },
           containerColor =
-            if (count > 0 || embedsCount > 0) {
+            if (count > 0) {
               MaterialTheme.colorScheme.primary
             } else {
               MaterialTheme.colorScheme.secondaryContainer
             },
           contentColor =
-            if (count > 0 || embedsCount > 0) {
+            if (count > 0) {
               MaterialTheme.colorScheme.onPrimary
             } else {
               MaterialTheme.colorScheme.onSecondaryContainer
@@ -817,16 +852,10 @@ fun BrowserScreen(
             if (count == 0 && adsCount == 0 && embedsCount == 0 && state.isProbingMedia) {
               CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             } else {
-              val badgeCount =
-                when {
-                  count > 0 -> count
-                  embedsCount > 0 -> embedsCount
-                  else -> adsCount
-                }
               BadgedBox(
                 badge = {
-                  if (badgeCount > 0) {
-                    Badge { Text(badgeCount.toString()) }
+                  if (count > 0) {
+                    Badge { Text(count.toString()) }
                   }
                 },
               ) {
@@ -887,7 +916,7 @@ fun BrowserScreen(
         viewModel.openUrl(embedUrl, refererUrl = state.currentUrl)
       },
       onDownloadDetected = { media, timeRange ->
-        val options =
+        val rawOptions =
           buildDetectedDownloadOptions(
             media = media,
             fallbackTitle = state.pageTitle,
@@ -903,7 +932,9 @@ fun BrowserScreen(
             embedAudioMetadata = embedAudioMetadata,
             embedLyrics = embedLyrics,
           )
-        onEnqueueDownload(options)
+        val checked = DownloadFormatGuard.normalizeAndVerify(rawOptions)
+        checked.correctionReason?.let { onShowMessage(it) }
+        onEnqueueDownload(checked.options)
         showDetectedSheet = false
       },
       onDownloadAllAudio = { audioItems ->
@@ -951,9 +982,11 @@ fun BrowserScreen(
         showDetectedSheet = false
       },
       onDownloadPageWithYtDlp = { pageUrl, timeRange ->
-        val options =
+        val rawOptions =
           buildPageYtDlpOptions(
             pageUrl = pageUrl,
+            parentPageUrl = state.currentUrl,
+            fallbackTitle = state.pageTitle,
             userAgent = webViewHolder.effectiveUserAgent(state.isDesktopMode),
             quality = selectedQuality,
             audioFormat = selectedAudioFormat,
@@ -966,7 +999,9 @@ fun BrowserScreen(
             embedAudioMetadata = embedAudioMetadata,
             embedLyrics = embedLyrics,
           )
-        onEnqueueDownload(options)
+        val checked = DownloadFormatGuard.normalizeAndVerify(rawOptions)
+        checked.correctionReason?.let { onShowMessage(it) }
+        onEnqueueDownload(checked.options)
         showDetectedSheet = false
       },
       onCopyUrl = { url ->
@@ -974,6 +1009,21 @@ fun BrowserScreen(
         onShowMessage("Video link copied")
       },
       onDismiss = { showDetectedSheet = false },
+    )
+  }
+
+  if (showBlockedDomainsDialog) {
+    BlockedDomainsDialog(
+      domains = state.customBlockedDomains,
+      onAddDomain = { raw ->
+        val ok = viewModel.addBlockedDomain(raw)
+        if (!ok) {
+          onShowMessage(context.getString(R.string.browser_blocked_invalid))
+        }
+        ok
+      },
+      onRemoveDomain = viewModel::removeBlockedDomain,
+      onDismiss = { showBlockedDomainsDialog = false },
     )
   }
 
@@ -1084,6 +1134,9 @@ private fun BrowserToolbar(
   openTabsCount: Int = 1,
   onOpenTabs: () -> Unit = {},
   onOpenInExternalBrowser: () -> Unit = {},
+  blockedDomainsCount: Int = 0,
+  onOpenBlockedDomains: () -> Unit = {},
+  onCollectEpisodes: () -> Unit = {},
   onClearBrowserData: () -> Unit,
   onClearDetected: () -> Unit,
   onAddCurrentToQuickSites: () -> Unit,
@@ -1205,6 +1258,14 @@ private fun BrowserToolbar(
           )
           if (!isOnStartPage) {
             DropdownMenuItem(
+              text = { Text(stringResource(R.string.browser_menu_collect_episodes)) },
+              leadingIcon = { Icon(Icons.Default.ViewList, contentDescription = null) },
+              onClick = {
+                showMenu = false
+                onCollectEpisodes()
+              },
+            )
+            DropdownMenuItem(
               text = { Text(stringResource(R.string.browser_menu_open_external)) },
               leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
               onClick = {
@@ -1213,6 +1274,14 @@ private fun BrowserToolbar(
               },
             )
           }
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.browser_menu_blocked_domains, blockedDomainsCount)) },
+            leadingIcon = { Icon(Icons.Default.Block, contentDescription = null) },
+            onClick = {
+              showMenu = false
+              onOpenBlockedDomains()
+            },
+          )
           DropdownMenuItem(
             text = { Text(stringResource(R.string.browser_menu_history)) },
             leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
@@ -1312,13 +1381,14 @@ private fun BrowserToolbar(
 private fun BlockedPopupBanner(
   url: String,
   onOpen: () -> Unit,
+  onBlockDomain: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       Text(
         text = stringResource(R.string.browser_blocked_popup, url),
@@ -1327,7 +1397,18 @@ private fun BlockedPopupBanner(
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
-      TextButton(onClick = onOpen) { Text(stringResource(R.string.action_open)) }
+      TextButton(
+        onClick = onBlockDomain,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+      ) {
+        Text(stringResource(R.string.browser_action_block_domain))
+      }
+      TextButton(
+        onClick = onOpen,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+      ) {
+        Text(stringResource(R.string.action_open))
+      }
       IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
         Icon(Icons.Default.Close, contentDescription = "Dismiss")
       }
@@ -2223,14 +2304,6 @@ private fun DetectedVideosSheet(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(12.dp),
               )
-              if (captureFilter != BrowserCaptureFilter.ALL) {
-                TextButton(
-                  onClick = { onCaptureFilterSelected(BrowserCaptureFilter.ALL) },
-                  modifier = Modifier.padding(horizontal = 4.dp),
-                ) {
-                  Text(stringResource(R.string.browser_switch_filter_all))
-                }
-              }
             }
           }
         } else {
@@ -2413,6 +2486,9 @@ private fun DetectedMediaCard(
       },
   ) {
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      if (media.type == DetectedMediaType.VIDEO || media.type == DetectedMediaType.HLS || media.type == DetectedMediaType.DASH || media.type == DetectedMediaType.GIF) {
+        DetectedMediaThumbnailRow(media = media)
+      }
       if (warningReasons.isNotEmpty()) {
         Surface(
           color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -2633,6 +2709,8 @@ private fun buildDetectedDownloadOptions(
 
 private fun buildPageYtDlpOptions(
   pageUrl: String,
+  parentPageUrl: String? = null,
+  fallbackTitle: String? = null,
   userAgent: String,
   quality: VideoQuality,
   audioFormat: AudioFormat,
@@ -2645,20 +2723,29 @@ private fun buildPageYtDlpOptions(
   embedAudioMetadata: Boolean = true,
   embedLyrics: Boolean = true,
 ): DownloadRequestOptions {
-  val cookiesMap = collectBrowserCookies(pageUrl)
+  val isEmbed = !parentPageUrl.isNullOrBlank() && parentPageUrl != pageUrl
+  val cookiesMap =
+    if (isEmbed) {
+      collectBrowserCookies(pageUrl, parentPageUrl)
+    } else {
+      collectBrowserCookies(pageUrl)
+    }
+  val headers =
+    DownloadFormatGuard.resolveEmbedHeaders(
+      embedUrl = pageUrl,
+      parentPageUrl = if (isEmbed) parentPageUrl else pageUrl,
+      userAgent = userAgent,
+      cookiesByUrl = cookiesMap,
+    )
   return DownloadRequestOptions(
     url = pageUrl,
     quality = quality,
     audioFormat = audioFormat,
     includeSubtitles = includeSubtitles,
+    customTitle = if (isEmbed) fallbackTitle?.takeIf { it.isNotBlank() } else null,
     pageUrl = pageUrl,
-    headers =
-      DownloadHttpHeaders(
-        referer = pageUrl,
-        userAgent = userAgent.takeIf { it.isNotBlank() },
-        cookiesByUrl = cookiesMap,
-      ),
-    allowDirectFallback = false,
+    headers = headers,
+    allowDirectFallback = DownloadFormatGuard.isDirectVideoStreamUrl(pageUrl),
     timeRange = timeRange,
     removeSponsors = removeSponsors,
     embedAudioMetadata = embedAudioMetadata,
@@ -3043,4 +3130,161 @@ private fun BrowserTabsSheet(
       Spacer(modifier = Modifier.height(12.dp))
     }
   }
+}
+
+@Composable
+private fun DetectedMediaThumbnailRow(media: DetectedMedia) {
+  val thumbnail by
+    produceState<Bitmap?>(
+      initialValue = AndroidVideoMetadataExtractor.getCachedThumbnail(media.url),
+      key1 = media.url,
+    ) {
+      if (value == null) {
+        val cookie = runCatching { CookieManager.getInstance().getCookie(media.url) }.getOrNull()
+        value = AndroidVideoMetadataExtractor.extractThumbnail(media, cookie)
+      }
+    }
+
+  Box(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .height(112.dp)
+        .clip(RoundedCornerShape(8.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+    contentAlignment = Alignment.Center,
+  ) {
+    val bmp = thumbnail
+    if (bmp != null) {
+      Image(
+        bitmap = bmp.asImageBitmap(),
+        contentDescription = media.title ?: media.fileName,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+      )
+    } else {
+      Icon(
+        imageVector = Icons.Default.PlayArrow,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+        modifier = Modifier.size(34.dp),
+      )
+    }
+    media.qualityLabel?.let { quality ->
+      Box(
+        modifier =
+          Modifier
+            .align(Alignment.BottomStart)
+            .padding(6.dp)
+            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+      ) {
+        Text(
+          text = quality,
+          style = MaterialTheme.typography.labelSmall,
+          color = Color.White,
+        )
+      }
+    }
+    media.durationSeconds?.let { duration ->
+      Box(
+        modifier =
+          Modifier
+            .align(Alignment.BottomEnd)
+            .padding(6.dp)
+            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+      ) {
+        Text(
+          text = formatDurationSeconds(duration),
+          style = MaterialTheme.typography.labelSmall,
+          color = Color.White,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun BlockedDomainsDialog(
+  domains: List<String>,
+  onAddDomain: (String) -> Boolean,
+  onRemoveDomain: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var input by remember { mutableStateOf("") }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.browser_dialog_blocked_title)) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = stringResource(R.string.browser_dialog_blocked_desc),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedTextField(
+            value = input,
+            onValueChange = { input = it },
+            placeholder = { Text(stringResource(R.string.browser_blocked_input_hint)) },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+          FilledTonalButton(
+            onClick = {
+              if (onAddDomain(input)) {
+                input = ""
+              }
+            },
+            enabled = input.isNotBlank(),
+          ) {
+            Text(stringResource(R.string.action_save))
+          }
+        }
+        if (domains.isEmpty()) {
+          Text(
+            text = stringResource(R.string.browser_blocked_empty),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        } else {
+          Column(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            domains.forEach { domain ->
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = domain,
+                  style = MaterialTheme.typography.bodyMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                  onClick = { onRemoveDomain(domain) },
+                  modifier = Modifier.size(32.dp),
+                ) {
+                  Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_remove))
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(R.string.action_close))
+      }
+    },
+  )
 }

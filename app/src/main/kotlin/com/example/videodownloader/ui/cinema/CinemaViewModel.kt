@@ -13,6 +13,7 @@ import com.example.videodownloader.data.MediaBookmark
 import com.example.videodownloader.data.MediaBookmarkCodec
 import com.example.videodownloader.data.MediaBookmarkStoreHelper
 import com.example.videodownloader.data.MediaLanguagePreference
+import com.example.videodownloader.data.MultiSourceSearchHelper
 import com.example.videodownloader.data.SavedMediaKind
 import com.example.videodownloader.data.SettingsStore
 import com.example.videodownloader.data.VideoQuality
@@ -36,7 +37,8 @@ data class CinemaUiState(
   val selectedSubtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
   val removeSponsors: Boolean = false,
   val selectedCategory: CinemaCategory = CinemaCategory.ALL,
-  val selectedSource: CinemaSource = CinemaSource.AUTO,
+  val selectedSources: Set<CinemaSource> = setOf(CinemaSource.AUTO),
+  val failedSourceLabels: List<String> = emptyList(),
   val fullLengthOnly: Boolean = false,
   val engineReady: Boolean = true,
   val bookmarks: List<MediaBookmark> = emptyList(),
@@ -65,6 +67,9 @@ data class CinemaUiState(
         it.downloadUrl == seed.downloadUrl || CinemaSeriesHelper.isSameAuthor(seed, it)
       }
     }
+
+  val selectedSource: CinemaSource
+    get() = selectedSources.firstOrNull() ?: CinemaSource.AUTO
 }
 
 /** Manages movie & anime search across Rutube, Archive.org, and YouTube, plus series batch & bookmarks. */
@@ -86,7 +91,7 @@ class CinemaViewModel(
         selectedSubtitleLanguage = settings.getPreferredSubtitleLanguage(),
         removeSponsors = settings.getRemoveSponsors(),
         selectedCategory = settings.getCinemaCategory(),
-        selectedSource = settings.getCinemaSource(),
+        selectedSources = settings.getCinemaSources(),
         fullLengthOnly = settings.isCinemaFullLengthOnly(),
         engineReady = initialEngineState.value is EngineInitState.Ready,
         bookmarks = MediaBookmarkStoreHelper.loadByKinds(settings, movieBookmarkKinds),
@@ -115,7 +120,7 @@ class CinemaViewModel(
         selectedSubtitleLanguage = settings.getPreferredSubtitleLanguage(),
         removeSponsors = settings.getRemoveSponsors(),
         selectedCategory = settings.getCinemaCategory(),
-        selectedSource = settings.getCinemaSource(),
+        selectedSources = settings.getCinemaSources(),
         fullLengthOnly = settings.isCinemaFullLengthOnly(),
         bookmarks = MediaBookmarkStoreHelper.loadByKinds(settings, movieBookmarkKinds),
       )
@@ -153,8 +158,14 @@ class CinemaViewModel(
   }
 
   fun onSourceSelected(source: CinemaSource) {
-    settings.setCinemaSource(source)
-    _uiState.update { it.copy(selectedSource = source) }
+    val next =
+      MultiSourceSearchHelper.toggleSelection(
+        current = _uiState.value.selectedSources,
+        toggled = source,
+        autoValue = CinemaSource.AUTO,
+      )
+    settings.setCinemaSources(next)
+    _uiState.update { it.copy(selectedSources = next) }
   }
 
   fun onFullLengthOnlyChanged(enabled: Boolean) {
@@ -174,8 +185,8 @@ class CinemaViewModel(
       _uiState.update { it.copy(queryInput = query) }
     }
 
-    val currentSource = _uiState.value.selectedSource
-    if (currentSource == CinemaSource.YOUTUBE && initialEngineState.value !is EngineInitState.Ready) {
+    val currentSources = _uiState.value.selectedSources
+    if (currentSources == setOf(CinemaSource.YOUTUBE) && initialEngineState.value !is EngineInitState.Ready) {
       _uiState.update {
         it.copy(errorMessage = "Downloader engine is still starting, please wait a moment.")
       }
@@ -187,16 +198,40 @@ class CinemaViewModel(
     searchJob =
       viewModelScope.launch {
         val stateSnapshot = _uiState.value
-        _uiState.update { it.copy(isSearching = true, errorMessage = null) }
+        _uiState.update { it.copy(isSearching = true, errorMessage = null, failedSourceLabels = emptyList()) }
         try {
-          val collection =
-            repository.searchCinema(
-              query = query,
-              category = stateSnapshot.selectedCategory,
-              source = stateSnapshot.selectedSource,
-              fullLengthOnly = stateSnapshot.fullLengthOnly,
-            )
-          if (collection.results.isEmpty()) {
+          val activeSources = stateSnapshot.selectedSources
+          val (mergedResults, failedLabels) =
+            if (activeSources.size > 1 && CinemaSource.AUTO !in activeSources) {
+              val multi =
+                MultiSourceSearchHelper.searchInParallel(
+                  sources = activeSources.toList(),
+                  labelOf = { it.label },
+                  dedupeKey = { "${it.title} ${it.sourceLabel}" },
+                  fetch = { src ->
+                    if (src == CinemaSource.YOUTUBE && initialEngineState.value !is EngineInitState.Ready) {
+                      throw IllegalStateException("Engine starting")
+                    }
+                    repository.searchCinema(
+                      query = query,
+                      category = stateSnapshot.selectedCategory,
+                      source = src,
+                      fullLengthOnly = stateSnapshot.fullLengthOnly,
+                    ).results
+                  },
+                )
+              multi.items to multi.failedLabels
+            } else {
+              val collection =
+                repository.searchCinema(
+                  query = query,
+                  category = stateSnapshot.selectedCategory,
+                  source = activeSources.firstOrNull() ?: CinemaSource.AUTO,
+                  fullLengthOnly = stateSnapshot.fullLengthOnly,
+                )
+              collection.results to emptyList()
+            }
+          if (mergedResults.isEmpty()) {
             val hint =
               if (stateSnapshot.fullLengthOnly) {
                 "No 10+ min videos found for \"$query\". Try turning off '10+ min' or opening Yandex search in Browser."
@@ -207,6 +242,7 @@ class CinemaViewModel(
               it.copy(
                 isSearching = false,
                 results = emptyList(),
+                failedSourceLabels = failedLabels,
                 errorMessage = hint,
               )
             }
@@ -214,7 +250,8 @@ class CinemaViewModel(
             _uiState.update {
               it.copy(
                 isSearching = false,
-                results = collection.results,
+                results = mergedResults,
+                failedSourceLabels = failedLabels,
                 errorMessage = null,
               )
             }

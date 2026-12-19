@@ -96,6 +96,7 @@ import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.BookmarksBottomSheet
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
+import com.example.videodownloader.ui.common.formatCinemaSourcesLabel
 import com.example.videodownloader.ui.common.QueueStatusSummaryCard
 import com.example.videodownloader.ui.common.ScrollableChipRow
 import com.example.videodownloader.ui.common.loadRemoteImageBitmap
@@ -325,7 +326,7 @@ fun CinemaScreen(
               )
             }
             ExpandableToggleChip(
-              label = stringResource(R.string.source_chip_label, state.selectedSource.localizedLabel()),
+              label = stringResource(R.string.source_chip_label, formatCinemaSourcesLabel(state.selectedSources)),
               selected = true,
               expanded = sourceExpanded,
               onClick = {
@@ -395,15 +396,25 @@ fun CinemaScreen(
 
           ExpandableOptionsFlowRow(visible = sourceExpanded) {
             CinemaSource.entries.forEach { source ->
+              val isSelected = source in state.selectedSources
               FilterChip(
-                selected = state.selectedSource == source,
+                selected = isSelected,
                 onClick = {
                   viewModel.onSourceSelected(source)
-                  sourceExpanded = false
+                  if (source == CinemaSource.AUTO) {
+                    sourceExpanded = false
+                  }
                 },
                 label = { Text(source.localizedLabel()) },
               )
             }
+          }
+          if (state.failedSourceLabels.isNotEmpty()) {
+            Text(
+              text = stringResource(R.string.search_partial_failed, state.failedSourceLabels.joinToString(", ")),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
         }
       }

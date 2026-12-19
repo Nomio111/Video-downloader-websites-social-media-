@@ -119,6 +119,9 @@ class VideoDownloaderApp : Application() {
         initialWifiOnly = preferences.isWifiOnlyDownloadsEnabled(),
         chargingMonitor = chargingMonitor,
         initialSchedule = initialSchedule,
+        onTaskCompletedWithOptions = { _, options ->
+          runCatching { preferences.recordDownloadedUrls(options.url, options.pageUrl) }
+        },
       )
 
     val restoredState = queueManager.state.value

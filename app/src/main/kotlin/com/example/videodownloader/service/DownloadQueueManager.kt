@@ -3,6 +3,7 @@ package com.example.videodownloader.service
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.ChargingStatusMonitor
 import com.example.videodownloader.data.DownloadEvent
+import com.example.videodownloader.data.DownloadFormatGuard
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadPausedException
 import com.example.videodownloader.data.DownloadQueueStore
@@ -17,6 +18,7 @@ import com.example.videodownloader.data.PersistedDownloadQueueState
 import com.example.videodownloader.data.QueuedDownloadTask
 import com.example.videodownloader.data.ScheduleBlockReason
 import com.example.videodownloader.data.VideoRepository
+import com.example.videodownloader.data.defaultRetryBackoffDelayMs
 import com.example.videodownloader.data.formatDownloadError
 import com.example.videodownloader.data.isTransientDownloadError
 import java.util.Calendar
@@ -68,10 +70,11 @@ class DownloadQueueManager(
   private val queueStore: DownloadQueueStore? = null,
   private val networkMonitor: NetworkConnectivityMonitor? = null,
   initialWifiOnly: Boolean = false,
-  private val retryDelayMsProvider: (attempt: Int) -> Long = { attempt -> attempt * 2_000L },
+  private val retryDelayMsProvider: (attempt: Int) -> Long = ::defaultRetryBackoffDelayMs,
   private val chargingMonitor: ChargingStatusMonitor? = null,
   initialSchedule: DownloadScheduleConfig = DownloadScheduleConfig(),
   private val currentHourProvider: () -> Int = { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) },
+  private val onTaskCompletedWithOptions: (DownloadedItem, DownloadRequestOptions) -> Unit = { _, _ -> },
 ) {
   private val stateLock = Any()
   private val _state = MutableStateFlow(DownloadQueueState())
@@ -134,7 +137,8 @@ class DownloadQueueManager(
     if (optionsList.isEmpty()) return
     val newTasks =
       optionsList.map { options ->
-        QueuedDownloadTask(id = UUID.randomUUID().toString(), options = options)
+        val normalized = DownloadFormatGuard.normalizeAndVerify(options).options
+        QueuedDownloadTask(id = UUID.randomUUID().toString(), options = normalized)
       }
     val wifiBlocked = isBlockedByWifiOnly()
     val scheduleBlock = if (!wifiBlocked) evaluateScheduleBlock() else null
@@ -781,6 +785,7 @@ class DownloadQueueManager(
                     )
                   }
                   onTaskCompleted(event.item)
+                  onTaskCompletedWithOptions(event.item, task.options)
                   _completedEvents.trySend(event.item)
                 }
               }
@@ -872,11 +877,17 @@ class DownloadQueueManager(
         retryAttempt++
         currentFloorPercent = _state.value.progressPercent
         val delayMs = retryDelayMsProvider(retryAttempt).coerceAtLeast(0L)
+        val delaySec = ((delayMs + 999L) / 1_000L).coerceAtLeast(1L)
         updateState(persist = true) {
           it.copy(
             progressPercent = currentFloorPercent,
             etaSeconds = -1L,
-            statusMessage = "Connection interrupted. Retrying ($retryAttempt/$MAX_TRANSIENT_RETRIES)...",
+            statusMessage =
+              if (delayMs > 0L) {
+                "Connection interrupted. Retrying in ${delaySec}s ($retryAttempt/$MAX_TRANSIENT_RETRIES)..."
+              } else {
+                "Connection interrupted. Retrying ($retryAttempt/$MAX_TRANSIENT_RETRIES)..."
+              },
             errorMessage = null,
           )
         }

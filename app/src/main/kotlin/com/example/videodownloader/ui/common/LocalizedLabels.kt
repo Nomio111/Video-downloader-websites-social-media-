@@ -16,6 +16,7 @@ import com.example.videodownloader.data.CinemaSource
 import com.example.videodownloader.data.EngineUpdateChannel
 import com.example.videodownloader.data.MangaChapterLanguageFilter
 import com.example.videodownloader.data.MediaLanguagePreference
+import com.example.videodownloader.data.MultiSourceSearchHelper
 import com.example.videodownloader.data.MusicSource
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.ui.main.HistoryMediaFilter
@@ -80,6 +81,7 @@ fun BookCategory.localizedLabel(): String =
 fun BookSource.localizedLabel(): String =
   when (this) {
     BookSource.AUTO -> stringResource(R.string.label_auto)
+    BookSource.PODCASTS -> stringResource(R.string.source_podcasts)
     else -> label
   }
 
@@ -158,3 +160,33 @@ fun BrowserUserAgentProfile.localizedLabel(): String =
     BrowserUserAgentProfile.SAFARI_IOS -> stringResource(R.string.ua_profile_safari_ios)
     BrowserUserAgentProfile.CUSTOM -> stringResource(R.string.ua_profile_custom)
   }
+
+@Composable
+fun formatMusicSourcesLabel(sources: Set<MusicSource>): String {
+  val labels = sources.associateWith { it.localizedLabel() }
+  return MultiSourceSearchHelper.formatSelectionSummary(
+    selected = sources,
+    autoValue = MusicSource.AUTO,
+    labelOf = { labels[it] ?: it.label },
+  )
+}
+
+@Composable
+fun formatCinemaSourcesLabel(sources: Set<CinemaSource>): String {
+  val labels = sources.associateWith { it.localizedLabel() }
+  return MultiSourceSearchHelper.formatSelectionSummary(
+    selected = sources,
+    autoValue = CinemaSource.AUTO,
+    labelOf = { labels[it] ?: it.label },
+  )
+}
+
+@Composable
+fun formatBookSourcesLabel(sources: Set<BookSource>): String {
+  val labels = sources.associateWith { it.localizedLabel() }
+  return MultiSourceSearchHelper.formatSelectionSummary(
+    selected = sources,
+    autoValue = BookSource.AUTO,
+    labelOf = { labels[it] ?: it.label },
+  )
+}

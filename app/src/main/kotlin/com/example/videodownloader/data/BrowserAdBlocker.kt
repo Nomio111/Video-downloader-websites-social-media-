@@ -7,6 +7,18 @@ import java.net.URI
  * so WebView pages load cleaner and avoid ad hijacks.
  */
 object BrowserAdBlocker {
+  @Volatile var customBlockedDomains: Set<String> = emptySet()
+
+  fun extractNormalizedDomain(rawUrlOrDomain: String?): String? {
+    val trimmed = rawUrlOrDomain?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+    val withScheme = if ("://" in trimmed) trimmed else "https://$trimmed"
+    val host =
+      runCatching { URI(withScheme).host }.getOrNull()?.lowercase()?.removePrefix("www.")
+        ?: trimmed.substringBefore('/').substringBefore('?').substringBefore('#').substringBefore(':').removePrefix("www.")
+    if (host.isBlank() || !host.contains('.') || host.any { it.isWhitespace() }) return null
+    return host
+  }
+
   private val blockedDomains =
     setOf(
       // Global ad & tracking networks
@@ -114,7 +126,8 @@ object BrowserAdBlocker {
   }
 
   private fun matchesBlockedDomain(host: String): Boolean =
-    blockedDomains.any { domain -> host == domain || host.endsWith(".$domain") }
+    blockedDomains.any { domain -> host == domain || host.endsWith(".$domain") } ||
+      customBlockedDomains.any { domain -> host == domain || host.endsWith(".$domain") }
 
   private fun parseHttpUri(url: String): URI? =
     runCatching {

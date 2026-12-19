@@ -16,6 +16,7 @@ import com.example.videodownloader.data.MangaChapterLanguageFilter
 import com.example.videodownloader.data.MediaBookmark
 import com.example.videodownloader.data.MediaBookmarkCodec
 import com.example.videodownloader.data.MediaBookmarkStoreHelper
+import com.example.videodownloader.data.MultiSourceSearchHelper
 import com.example.videodownloader.data.SavedMediaKind
 import com.example.videodownloader.data.SettingsStore
 import com.example.videodownloader.data.VideoQuality
@@ -36,7 +37,8 @@ data class BooksUiState(
   val results: List<BookSearchResult> = emptyList(),
   val selectedCategory: BookCategory = BookCategory.ALL,
   val selectedFormat: BookFormat = BookFormat.PDF,
-  val selectedSource: BookSource = BookSource.AUTO,
+  val selectedSources: Set<BookSource> = setOf(BookSource.AUTO),
+  val failedSourceLabels: List<String> = emptyList(),
   val selectedManga: BookSearchResult? = null,
   val isLoadingChapters: Boolean = false,
   val chaptersError: String? = null,
@@ -59,6 +61,9 @@ data class BooksUiState(
         null -> chapters
         else -> chapters.filter { it.language.equals(code, ignoreCase = true) }
       }
+
+  val selectedSource: BookSource
+    get() = selectedSources.firstOrNull() ?: BookSource.AUTO
 }
 
 /** Manages search for public books (Archive.org, Open Library), MangaDex chapters/volumes, and bookmarks. */
@@ -75,7 +80,7 @@ class BooksViewModel(
       BooksUiState(
         selectedCategory = settings.getBookCategory(),
         selectedFormat = settings.getBookFormat(),
-        selectedSource = settings.getBookSource(),
+        selectedSources = settings.getBookSources(),
         bookmarks = MediaBookmarkStoreHelper.loadByKinds(settings, bookBookmarkKinds),
       ),
     )
@@ -106,8 +111,14 @@ class BooksViewModel(
   }
 
   fun onSourceSelected(source: BookSource) {
-    settings.setBookSource(source)
-    _uiState.update { it.copy(selectedSource = source) }
+    val next =
+      MultiSourceSearchHelper.toggleSelection(
+        current = _uiState.value.selectedSources,
+        toggled = source,
+        autoValue = BookSource.AUTO,
+      )
+    settings.setBookSources(next)
+    _uiState.update { it.copy(selectedSources = next) }
   }
 
   fun search(queryOverride: String? = null) {
@@ -127,19 +138,40 @@ class BooksViewModel(
     searchJob =
       viewModelScope.launch {
         val snap = _uiState.value
-        _uiState.update { it.copy(isSearching = true, errorMessage = null) }
+        _uiState.update { it.copy(isSearching = true, errorMessage = null, failedSourceLabels = emptyList()) }
         try {
-          val collection =
-            repository.searchBooksAndManga(
-              query = query,
-              category = snap.selectedCategory,
-              source = snap.selectedSource,
-            )
-          if (collection.results.isEmpty()) {
+          val activeSources = snap.selectedSources
+          val (mergedResults, failedLabels) =
+            if (activeSources.size > 1 && BookSource.AUTO !in activeSources) {
+              val multi =
+                MultiSourceSearchHelper.searchInParallel(
+                  sources = activeSources.toList(),
+                  labelOf = { it.label },
+                  dedupeKey = { "${it.title} ${it.author.orEmpty()} ${it.sourceLabel}" },
+                  fetch = { src ->
+                    repository.searchBooksAndManga(
+                      query = query,
+                      category = snap.selectedCategory,
+                      source = src,
+                    ).results
+                  },
+                )
+              multi.items to multi.failedLabels
+            } else {
+              val collection =
+                repository.searchBooksAndManga(
+                  query = query,
+                  category = snap.selectedCategory,
+                  source = activeSources.firstOrNull() ?: BookSource.AUTO,
+                )
+              collection.results to emptyList()
+            }
+          if (mergedResults.isEmpty()) {
             _uiState.update {
               it.copy(
                 isSearching = false,
                 results = emptyList(),
+                failedSourceLabels = failedLabels,
                 errorMessage = "No open books or manga chapters found for \"$query\". Try another source or search in Browser.",
               )
             }
@@ -147,7 +179,8 @@ class BooksViewModel(
             _uiState.update {
               it.copy(
                 isSearching = false,
-                results = collection.results,
+                results = mergedResults,
+                failedSourceLabels = failedLabels,
                 errorMessage = null,
               )
             }

@@ -112,6 +112,13 @@ interface SettingsStore {
   fun getOpdsCatalogUrl(): String? = null
   fun setOpdsCatalogUrl(url: String?) = Unit
 
+  fun getOpdsCatalogs(): List<OpdsCatalogEntry> =
+    OpdsCatalogCodec.migrateIfNeeded(emptyList(), getOpdsCatalogUrl())
+
+  fun setOpdsCatalogs(catalogs: List<OpdsCatalogEntry>) {
+    setOpdsCatalogUrl(catalogs.firstOrNull { it.enabled }?.url)
+  }
+
   fun hasPromptedNotificationPermission(): Boolean = false
   fun setPromptedNotificationPermission(prompted: Boolean) = Unit
 
@@ -150,6 +157,41 @@ interface SettingsStore {
 
   fun getBrowserCustomUserAgent(): String? = null
   fun setBrowserCustomUserAgent(userAgent: String?) = Unit
+
+  fun getConcurrentFragments(): Int = DEFAULT_CONCURRENT_FRAGMENTS
+  fun setConcurrentFragments(count: Int) = Unit
+
+  fun isSkipDuplicatesEnabled(): Boolean = true
+  fun setSkipDuplicatesEnabled(enabled: Boolean) = Unit
+
+  fun getDownloadedUrlArchive(): Set<String> = emptySet()
+  fun setDownloadedUrlArchive(urls: Set<String>) = Unit
+
+  fun getBrowserBlockedDomains(): Set<String> = emptySet()
+  fun setBrowserBlockedDomains(domains: Set<String>) = Unit
+
+  fun isConfirmBeforeDeleteEnabled(): Boolean = true
+  fun setConfirmBeforeDeleteEnabled(enabled: Boolean) = Unit
+
+  fun getMusicSources(): Set<MusicSource> = setOf(getMusicSource())
+  fun setMusicSources(sources: Set<MusicSource>) {
+    setMusicSource(sources.firstOrNull() ?: MusicSource.AUTO)
+  }
+
+  fun getCinemaSources(): Set<CinemaSource> = setOf(getCinemaSource())
+  fun setCinemaSources(sources: Set<CinemaSource>) {
+    setCinemaSource(sources.firstOrNull() ?: CinemaSource.AUTO)
+  }
+
+  fun getBookSources(): Set<BookSource> = setOf(getBookSource())
+  fun setBookSources(sources: Set<BookSource>) {
+    setBookSource(sources.firstOrNull() ?: BookSource.AUTO)
+  }
+
+  fun recordDownloadedUrls(vararg urls: String?) {
+    if (urls.all { it.isNullOrBlank() }) return
+    setDownloadedUrlArchive(DownloadArchiveHelper.addToArchive(getDownloadedUrlArchive(), *urls))
+  }
 }
 
 /** Encodes/decodes custom quick sites as tab-separated lines for SharedPreferences storage. */
@@ -552,6 +594,21 @@ class AppPreferences(context: Context) : SettingsStore {
     }
   }
 
+  override fun getOpdsCatalogs(): List<OpdsCatalogEntry> {
+    val decoded = OpdsCatalogCodec.decode(prefs.getString(KEY_OPDS_CATALOGS, null))
+    return OpdsCatalogCodec.migrateIfNeeded(decoded, getOpdsCatalogUrl())
+  }
+
+  override fun setOpdsCatalogs(catalogs: List<OpdsCatalogEntry>) {
+    val encoded = OpdsCatalogCodec.encode(catalogs)
+    val firstEnabled = catalogs.firstOrNull { it.enabled }?.url
+    prefs.edit().apply {
+      if (encoded.isBlank()) remove(KEY_OPDS_CATALOGS) else putString(KEY_OPDS_CATALOGS, encoded)
+      if (firstEnabled == null) remove(KEY_OPDS_CATALOG_URL) else putString(KEY_OPDS_CATALOG_URL, firstEnabled)
+      apply()
+    }
+  }
+
   override fun hasPromptedNotificationPermission(): Boolean =
     prefs.getBoolean(KEY_PROMPTED_NOTIF_PERM, false)
 
@@ -666,6 +723,112 @@ class AppPreferences(context: Context) : SettingsStore {
     }.apply()
   }
 
+  override fun getConcurrentFragments(): Int =
+    normalizeConcurrentFragments(prefs.getInt(KEY_CONCURRENT_FRAGMENTS, DEFAULT_CONCURRENT_FRAGMENTS))
+
+  override fun setConcurrentFragments(count: Int) {
+    prefs.edit().putInt(KEY_CONCURRENT_FRAGMENTS, normalizeConcurrentFragments(count)).apply()
+  }
+
+  override fun isSkipDuplicatesEnabled(): Boolean =
+    prefs.getBoolean(KEY_SKIP_DUPLICATES, true)
+
+  override fun setSkipDuplicatesEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_SKIP_DUPLICATES, enabled).apply()
+  }
+
+  override fun getDownloadedUrlArchive(): Set<String> {
+    val raw = prefs.getString(KEY_DOWNLOADED_URL_ARCHIVE, null).orEmpty()
+    if (raw.isBlank()) return emptySet()
+    return raw.lineSequence().filter { it.isNotBlank() }.toCollection(LinkedHashSet())
+  }
+
+  override fun setDownloadedUrlArchive(urls: Set<String>) {
+    val trimmed = DownloadArchiveHelper.addToArchive(emptySet(), *urls.toTypedArray())
+    prefs.edit().apply {
+      if (trimmed.isEmpty()) {
+        remove(KEY_DOWNLOADED_URL_ARCHIVE)
+      } else {
+        putString(KEY_DOWNLOADED_URL_ARCHIVE, trimmed.joinToString("\n"))
+      }
+    }.apply()
+  }
+
+  override fun getBrowserBlockedDomains(): Set<String> {
+    val raw = prefs.getString(KEY_BROWSER_BLOCKED_DOMAINS, null).orEmpty()
+    if (raw.isBlank()) return emptySet()
+    return raw
+      .lineSequence()
+      .mapNotNull { BrowserAdBlocker.extractNormalizedDomain(it) }
+      .toCollection(LinkedHashSet())
+  }
+
+  override fun setBrowserBlockedDomains(domains: Set<String>) {
+    val normalized =
+      domains
+        .mapNotNull { BrowserAdBlocker.extractNormalizedDomain(it) }
+        .toCollection(LinkedHashSet())
+    prefs.edit().apply {
+      if (normalized.isEmpty()) {
+        remove(KEY_BROWSER_BLOCKED_DOMAINS)
+      } else {
+        putString(KEY_BROWSER_BLOCKED_DOMAINS, normalized.joinToString("\n"))
+      }
+    }.apply()
+  }
+
+  override fun isConfirmBeforeDeleteEnabled(): Boolean =
+    prefs.getBoolean(KEY_CONFIRM_BEFORE_DELETE, true)
+
+  override fun setConfirmBeforeDeleteEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_CONFIRM_BEFORE_DELETE, enabled).apply()
+  }
+
+  override fun getMusicSources(): Set<MusicSource> {
+    val raw = prefs.getString(KEY_MUSIC_SOURCES, null).orEmpty()
+    if (raw.isBlank()) return setOf(getMusicSource())
+    val parsed = raw.split(',').mapNotNull { token -> MusicSource.entries.firstOrNull { it.name == token } }
+    return MultiSourceSearchHelper.normalizeSelection(parsed, MusicSource.AUTO)
+  }
+
+  override fun setMusicSources(sources: Set<MusicSource>) {
+    val normalized = MultiSourceSearchHelper.normalizeSelection(sources, MusicSource.AUTO)
+    prefs.edit()
+      .putString(KEY_MUSIC_SOURCES, normalized.joinToString(",") { it.name })
+      .putString(KEY_MUSIC_SOURCE, normalized.first().name)
+      .apply()
+  }
+
+  override fun getCinemaSources(): Set<CinemaSource> {
+    val raw = prefs.getString(KEY_CINEMA_SOURCES, null).orEmpty()
+    if (raw.isBlank()) return setOf(getCinemaSource())
+    val parsed = raw.split(',').mapNotNull { token -> CinemaSource.entries.firstOrNull { it.name == token } }
+    return MultiSourceSearchHelper.normalizeSelection(parsed, CinemaSource.AUTO)
+  }
+
+  override fun setCinemaSources(sources: Set<CinemaSource>) {
+    val normalized = MultiSourceSearchHelper.normalizeSelection(sources, CinemaSource.AUTO)
+    prefs.edit()
+      .putString(KEY_CINEMA_SOURCES, normalized.joinToString(",") { it.name })
+      .putString(KEY_CINEMA_SOURCE, normalized.first().name)
+      .apply()
+  }
+
+  override fun getBookSources(): Set<BookSource> {
+    val raw = prefs.getString(KEY_BOOK_SOURCES, null).orEmpty()
+    if (raw.isBlank()) return setOf(getBookSource())
+    val parsed = raw.split(',').mapNotNull { token -> BookSource.entries.firstOrNull { it.name == token } }
+    return MultiSourceSearchHelper.normalizeSelection(parsed, BookSource.AUTO)
+  }
+
+  override fun setBookSources(sources: Set<BookSource>) {
+    val normalized = MultiSourceSearchHelper.normalizeSelection(sources, BookSource.AUTO)
+    prefs.edit()
+      .putString(KEY_BOOK_SOURCES, normalized.joinToString(",") { it.name })
+      .putString(KEY_BOOK_SOURCE, normalized.first().name)
+      .apply()
+  }
+
   private companion object {
     const val KEY_SELECTED_QUALITY = "selected_quality"
     const val KEY_AUDIO_FORMAT = "audio_format"
@@ -703,6 +866,7 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_DYNAMIC_COLOR = "dynamic_color"
     const val KEY_APP_LANGUAGE = "app_language"
     const val KEY_OPDS_CATALOG_URL = "opds_catalog_url"
+    const val KEY_OPDS_CATALOGS = "opds_catalogs_multi"
     const val KEY_PROMPTED_NOTIF_PERM = "prompted_notif_perm"
     const val KEY_BROWSER_DARK_MODE = "browser_dark_mode"
     const val KEY_PREFERRED_AUDIO_LANG = "preferred_audio_lang"
@@ -716,6 +880,14 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_BROWSER_SEARCH_ENGINE = "browser_search_engine"
     const val KEY_BROWSER_USER_AGENT_PROFILE = "browser_user_agent_profile"
     const val KEY_BROWSER_CUSTOM_USER_AGENT = "browser_custom_user_agent"
+    const val KEY_CONCURRENT_FRAGMENTS = "concurrent_fragments"
+    const val KEY_SKIP_DUPLICATES = "skip_duplicates"
+    const val KEY_DOWNLOADED_URL_ARCHIVE = "downloaded_url_archive"
+    const val KEY_BROWSER_BLOCKED_DOMAINS = "browser_blocked_domains"
+    const val KEY_CONFIRM_BEFORE_DELETE = "confirm_before_delete"
+    const val KEY_MUSIC_SOURCES = "music_sources_multi"
+    const val KEY_CINEMA_SOURCES = "cinema_sources_multi"
+    const val KEY_BOOK_SOURCES = "book_sources_multi"
     const val MAX_HIDDEN_HISTORY_IDS = 500
   }
 }

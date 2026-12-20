@@ -641,12 +641,12 @@ internal fun PostProcessVideoDialog(
               }
               "gif" -> {
                 when (val parsed = TimeRangeParser.parse(startInput, endInput)) {
-                  TimeRangeParseResult.Empty -> MediaPostProcessRequest.ConvertToGif(null, 480)
+                  TimeRangeParseResult.Empty -> MediaPostProcessRequest.ConvertToGif(null, 360)
                   is TimeRangeParseResult.Error -> {
                     rangeError = parsed.message
                     return@Button
                   }
-                  is TimeRangeParseResult.Valid -> MediaPostProcessRequest.ConvertToGif(parsed.range, 480)
+                  is TimeRangeParseResult.Valid -> MediaPostProcessRequest.ConvertToGif(parsed.range, 360)
                 }
               }
               else -> return@Button

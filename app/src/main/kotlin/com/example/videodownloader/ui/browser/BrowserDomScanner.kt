@@ -127,8 +127,9 @@ object BrowserDomScanner {
         if (/\.pdf$/.test(pathOnly) || /(?:^|[&?])(?:format|type|ext)=pdf(?:&|$)/.test(lower)) return 'application/pdf';
         if (/\.fb2$/.test(pathOnly) || /(?:^|[&?])(?:format|type|ext)=fb2(?:&|$)/.test(lower)) return 'application/x-fictionbook+xml';
         if (/\.cbz$/.test(pathOnly) || /(?:^|[&?])(?:format|type|ext)=cbz(?:&|$)/.test(lower)) return 'application/vnd.comicbook+zip';
+        if (/\.torrent$/.test(pathOnly) || /(?:^|[&?])(?:format|type|ext)=torrent(?:&|$)/.test(lower)) return 'application/x-bittorrent';
         var t = String(attrType || '').toLowerCase();
-        if (t.indexOf('epub') >= 0 || t.indexOf('pdf') >= 0 || t.indexOf('fictionbook') >= 0 || t.indexOf('comicbook') >= 0) return t;
+        if (t.indexOf('epub') >= 0 || t.indexOf('pdf') >= 0 || t.indexOf('fictionbook') >= 0 || t.indexOf('comicbook') >= 0 || t.indexOf('bittorrent') >= 0) return t;
         return '';
       }
       function inferAudioMime(url, attrType) {

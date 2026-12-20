@@ -76,7 +76,7 @@
     <string name="capture_desc_video">HLS, DASH &amp; video files</string>
     <string name="capture_desc_gifs">Animated GIF files</string>
     <string name="capture_desc_audio">MP3, M4B, OGG, FLAC...</string>
-    <string name="capture_desc_books">PDF, EPUB, FB2, CBZ</string>
+    <string name="capture_desc_books">PDF, EPUB, FB2, CBZ, TORRENT</string>
 
     <!-- Navigation & Queue Snackbars -->
     <string name="snackbar_download_complete">Download complete: %1$s</string>
@@ -559,4 +559,30 @@
     <string name="player_recent_external_title">Recent device files</string>
     <string name="player_recent_clear">Clear</string>
     <string name="player_plays_count">%1$d×</string>
+    <string name="viewer_image_error">Could not display this image or GIF inside the app.</string>
+    <string name="viewer_reset_zoom">Reset zoom</string>
+    <string name="player_hub_tab_video">Video</string>
+    <string name="player_hub_tab_music">Music</string>
+    <string name="player_hub_tab_playlists">Playlists</string>
+    <string name="player_hub_all_videos">All videos</string>
+    <string name="player_hub_all_music">All music</string>
+    <string name="player_hub_downloader_chip">Downloader</string>
+    <string name="player_hub_recent">Recent</string>
+    <string name="player_hub_added_videos">%1$d Videos added</string>
+    <string name="player_hub_added_audio">%1$d Audio added</string>
+    <string name="player_hub_folders_count">%1$d FOLDERS</string>
+    <string name="player_hub_new_badge">NEW</string>
+    <string name="player_hub_search_hint">Search videos or folders…</string>
+    <string name="player_hub_refresh">Refresh library</string>
+    <string name="player_hub_play_folder">Play folder</string>
+    <string name="player_hub_new_playlist">New playlist</string>
+    <string name="player_hub_playlist_name_hint">Playlist name</string>
+    <string name="player_hub_add_to_playlist">Add to playlist</string>
+    <string name="player_hub_create_and_add">Create &amp; add</string>
+    <string name="player_hub_permission_hint">Allow media access to browse all device folders (Download, Telegram, Camera…)</string>
+    <string name="player_hub_grant_permission">Allow</string>
+    <string name="player_hub_search">Search</string>
+    <string name="player_hub_sort">Sort</string>
+    <string name="player_hub_rename">Rename</string>
+    <string name="player_hub_downloaded">Downloaded</string>
 </resources>

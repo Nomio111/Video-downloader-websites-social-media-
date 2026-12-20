@@ -337,14 +337,18 @@ class HttpMediaProbeClient(
     }
   }
 
-  private fun probeDocument(candidate: DetectedMedia): ProbeOutcome =
-    probeBinaryCandidate(
+  private fun probeDocument(candidate: DetectedMedia): ProbeOutcome {
+    val isTorrent =
+      candidate.extensionHint.equals("torrent", ignoreCase = true) ||
+        candidate.url.substringBefore('?').substringBefore('#').endsWith(".torrent", ignoreCase = true)
+    return probeBinaryCandidate(
       candidate = candidate,
-      minBytes = MIN_DOCUMENT_SIZE_BYTES,
+      minBytes = if (isTorrent) MIN_TORRENT_SIZE_BYTES else MIN_DOCUMENT_SIZE_BYTES,
       rejectMime = ::isHtmlOrNonDocumentMime,
-      allowedDispositionExts = setOf("pdf", "epub", "fb2", "cbz"),
-      label = "Document",
+      allowedDispositionExts = setOf("pdf", "epub", "fb2", "cbz", "torrent"),
+      label = if (isTorrent) "Torrent" else "Document",
     )
+  }
 
   private fun probeAudio(candidate: DetectedMedia): ProbeOutcome {
     if (candidate.durationSeconds != null && candidate.durationSeconds in 1..2) {
@@ -602,6 +606,7 @@ class HttpMediaProbeClient(
     const val MIN_GIF_SIZE_BYTES = 4 * 1024L
     const val MIN_AUDIO_SIZE_BYTES = 64 * 1024L
     const val MIN_DOCUMENT_SIZE_BYTES = 2 * 1024L
+    const val MIN_TORRENT_SIZE_BYTES = 64L
     const val MIN_HLS_DURATION_SECONDS = 3
     private const val MAX_REDIRECTS = 5
     private const val CONNECT_TIMEOUT_MS = 10_000

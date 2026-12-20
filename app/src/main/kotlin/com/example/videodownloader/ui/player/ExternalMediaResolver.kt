@@ -44,6 +44,18 @@ object ExternalMediaHelper {
       "wma" to "audio/x-ms-wma",
     )
 
+  private val imageExtensions =
+    mapOf(
+      "gif" to "image/gif",
+      "png" to "image/png",
+      "jpg" to "image/jpeg",
+      "jpeg" to "image/jpeg",
+      "webp" to "image/webp",
+      "bmp" to "image/bmp",
+      "heic" to "image/heic",
+      "heif" to "image/heif",
+    )
+
   fun buildExternalId(uriString: String): String = "$EXTERNAL_ID_PREFIX$uriString"
 
   fun isExternalItemId(id: String): Boolean = id.startsWith(EXTERNAL_ID_PREFIX)
@@ -59,7 +71,7 @@ object ExternalMediaHelper {
   fun inferMimeType(fileName: String?, rawMimeType: String?): String {
     val cleanRaw = rawMimeType?.trim()?.lowercase(Locale.US)?.substringBefore(';')
     if (cleanRaw != null &&
-      (cleanRaw.startsWith("video/") || cleanRaw.startsWith("audio/")) &&
+      (cleanRaw.startsWith("video/") || cleanRaw.startsWith("audio/") || cleanRaw.startsWith("image/")) &&
       !cleanRaw.endsWith("/*")
     ) {
       return cleanRaw
@@ -68,8 +80,9 @@ object ExternalMediaHelper {
     if (ext != null) {
       videoExtensions[ext]?.let { return it }
       audioExtensions[ext]?.let { return it }
+      imageExtensions[ext]?.let { return it }
     }
-    if (cleanRaw != null && (cleanRaw.startsWith("video/") || cleanRaw.startsWith("audio/"))) {
+    if (cleanRaw != null && (cleanRaw.startsWith("video/") || cleanRaw.startsWith("audio/") || cleanRaw.startsWith("image/"))) {
       return cleanRaw
     }
     return "video/*"
@@ -77,11 +90,11 @@ object ExternalMediaHelper {
 
   fun isSupportedExternalMedia(mimeType: String?, uriString: String?): Boolean {
     val cleanMime = mimeType?.trim()?.lowercase(Locale.US)?.substringBefore(';')
-    if (cleanMime != null && (cleanMime.startsWith("video/") || cleanMime.startsWith("audio/"))) {
+    if (cleanMime != null && (cleanMime.startsWith("video/") || cleanMime.startsWith("audio/") || cleanMime.startsWith("image/"))) {
       return true
     }
     val ext = extractExtension(uriString)
-    return ext != null && (ext in videoExtensions || ext in audioExtensions)
+    return ext != null && (ext in videoExtensions || ext in audioExtensions || ext in imageExtensions)
   }
 
   fun buildDisplayName(queriedName: String?, lastPathSegment: String?, fallbackName: String): String {

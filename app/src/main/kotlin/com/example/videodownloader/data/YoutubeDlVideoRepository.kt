@@ -690,11 +690,18 @@ class YoutubeDlVideoRepository(
           } ?: throw IllegalStateException("Could not open source file")
         }
 
+        val sourceDurationSec =
+          if (request is MediaPostProcessRequest.ConvertToGif && request.timeRange == null) {
+            probeLocalDurationSeconds(inputFile)
+          } else {
+            null
+          }
         val spec =
           LocalMediaPostProcessor.buildSpec(
             inputFile = inputFile,
             outputFileBase = item.fileName.substringBeforeLast('.'),
             request = request,
+            sourceDurationSeconds = sourceDurationSec,
           )
         val outputFile = File(workDir, spec.outputFileName)
         val cmd = buildList {
@@ -2073,16 +2080,24 @@ class YoutubeDlVideoRepository(
         }
         ppa?.let { addOption("--ppa", it) }
       } else if (options.quality.isGif) {
-        val heightLimit = options.quality.maxHeight ?: 480
+        val heightLimit = options.quality.maxHeight ?: LocalMediaPostProcessor.DEFAULT_GIF_MAX_SIDE
+        val rangeDurationSec =
+          options.timeRange?.let { r ->
+            val end = r.endSeconds ?: return@let null
+            val start = r.startSeconds ?: 0L
+            (end - start).takeIf { it > 0L }
+          }
+        val gifProfile = LocalMediaPostProcessor.resolveGifProfile(heightLimit, rangeDurationSec)
+        val gifFilter = LocalMediaPostProcessor.buildGifFilterGraph(gifProfile)
         addOption(
           "-f",
-          "bestvideo[height<=$heightLimit][ext=mp4]/best[height<=$heightLimit]/" +
+          "bestvideo[height<=480][ext=mp4]/best[height<=480]/" +
             "bestvideo[height<=720]/best[height<=720]/best",
         )
         addOption("--recode-video", "gif")
         addOption(
           "--ppa",
-          "VideoConvertor:-an -vf fps=15,scale='min($heightLimit,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse -loop 0",
+          "VideoConvertor:-an -vf $gifFilter -gifflags +transdiff -loop 0",
         )
       } else {
         addOption(
@@ -2101,6 +2116,19 @@ class YoutubeDlVideoRepository(
         }
       }
     }
+
+  private fun probeLocalDurationSeconds(file: File): Long? {
+    val retriever = android.media.MediaMetadataRetriever()
+    return try {
+      retriever.setDataSource(file.absolutePath)
+      val ms = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+      ms?.let { (it / 1000L).takeIf { sec -> sec > 0L } }
+    } catch (_: Throwable) {
+      null
+    } finally {
+      runCatching { retriever.release() }
+    }
+  }
 
   private fun findOutputFile(dir: File, preferGif: Boolean = false): File? {
     val ignoredExts =
@@ -2143,19 +2171,19 @@ class YoutubeDlVideoRepository(
 
     onProgress(DownloadProgress(-1f, -1L, "Converting video to GIF..."))
 
-    val clampedHeight = maxHeight.coerceIn(240, 720)
+    val probedDurationSec = probeLocalDurationSeconds(inputFile)
+    val gifProfile = LocalMediaPostProcessor.resolveGifProfile(maxHeight, probedDurationSec)
     val pb =
       ProcessBuilder(
-        ffmpegBin.absolutePath,
-        "-y",
-        "-i",
-        inputFile.absolutePath,
-        "-an",
-        "-vf",
-        "fps=15,scale='min($clampedHeight,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
-        "-loop",
-        "0",
-        gifFile.absolutePath,
+        listOf(
+          ffmpegBin.absolutePath,
+          "-y",
+          "-i",
+          inputFile.absolutePath,
+          "-an",
+          "-vf",
+          LocalMediaPostProcessor.buildGifFilterGraph(gifProfile),
+        ) + LocalMediaPostProcessor.buildGifMuxerArgs() + gifFile.absolutePath,
       ).apply {
         redirectErrorStream(true)
         redirectOutput(logFile)
@@ -2452,6 +2480,7 @@ class YoutubeDlVideoRepository(
       "epub" -> "application/epub+zip"
       "cbz" -> "application/vnd.comicbook+zip"
       "fb2" -> "application/x-fictionbook+xml"
+      "torrent" -> "application/x-bittorrent"
       "txt" -> "text/plain"
       "gif" -> "image/gif"
       "webm" -> "video/webm"

@@ -608,7 +608,7 @@ fun BrowserScreen(
                     "Skipped ${outcome.type.badge} (capture filter: ${outcome.activeFilter.label})",
                   )
                 DownloadTriggerOutcome.Unsupported ->
-                  onShowMessage("Unsupported download link (supported: video, GIF, audio/MP3/M4B, EPUB, PDF, FB2, CBZ)")
+                  onShowMessage("Unsupported download link (supported: video, GIF, audio/MP3/M4B, EPUB, PDF, FB2, CBZ, TORRENT)")
                 is DownloadTriggerOutcome.Captured -> {
                   val captured = outcome.media
                   if (captured.type == DetectedMediaType.DOCUMENT ||

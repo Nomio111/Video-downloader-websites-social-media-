@@ -69,7 +69,7 @@ object MediaSniffer {
   private val audioExtensions = setOf("mp3", "m4b", "m4a", "ogg", "oga", "opus", "flac", "aac", "wav")
   private val hlsExtensions = setOf("m3u8", "m3u")
   private val dashExtensions = setOf("mpd")
-  private val documentExtensions = setOf("pdf", "epub", "fb2", "cbz")
+  private val documentExtensions = setOf("pdf", "epub", "fb2", "cbz", "torrent")
 
   private val ignoredExtensions =
     setOf(
@@ -447,7 +447,7 @@ object MediaSniffer {
     val dotIdx = lastSegment.lastIndexOf('.')
     if (dotIdx < 0 || dotIdx == lastSegment.lastIndex) return null
     val ext = lastSegment.substring(dotIdx + 1).lowercase()
-    return ext.takeIf { it.length in 2..6 && it.all { ch -> ch.isLetterOrDigit() } }
+    return ext.takeIf { it.length in 2..8 && it.all { ch -> ch.isLetterOrDigit() } }
   }
 
   private fun isSegmentOrRangeUrl(path: String, query: String): Boolean {
@@ -480,7 +480,8 @@ object MediaSniffer {
           value.contains("pdf") ||
           value.contains("epub") ||
           value.contains("fb2") ||
-          value.contains("cbz") -> return DetectedMediaType.DOCUMENT
+          value.contains("cbz") ||
+          value.contains("torrent") -> return DetectedMediaType.DOCUMENT
       }
     }
     return null
@@ -519,7 +520,8 @@ object MediaSniffer {
       mime.contains("epub") ||
       mime.contains("fictionbook") ||
       mime.contains("comicbook") ||
-      mime.contains("application/x-cbz")
+      mime.contains("application/x-cbz") ||
+      mime.contains("bittorrent")
 
   private fun extensionFromMime(mime: String): String? =
     when {
@@ -527,6 +529,7 @@ object MediaSniffer {
       mime.contains("pdf") -> "pdf"
       mime.contains("fictionbook") -> "fb2"
       mime.contains("comicbook") || mime.contains("cbz") -> "cbz"
+      mime.contains("bittorrent") -> "torrent"
       mime.contains("gif") -> "gif"
       mime.contains("mpeg") -> "mp3"
       mime.contains("m4b") -> "m4b"

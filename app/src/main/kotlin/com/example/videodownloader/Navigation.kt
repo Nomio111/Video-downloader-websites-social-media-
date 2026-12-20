@@ -72,7 +72,10 @@ import com.example.videodownloader.ui.main.MainScreenViewModel
 import com.example.videodownloader.ui.main.MainUiState
 import com.example.videodownloader.ui.main.openMediaItem
 import com.example.videodownloader.ui.music.MusicScreen
+import com.example.videodownloader.data.DownloadedItem
+import com.example.videodownloader.ui.player.InAppImageViewerHelper
 import com.example.videodownloader.ui.player.IncomingExternalMedia
+import com.example.videodownloader.ui.player.PlayerFormatHelper
 import com.example.videodownloader.ui.music.MusicViewModel
 import kotlinx.coroutines.launch
 
@@ -198,6 +201,8 @@ private fun VideoDownloaderShell(
     }
   }
 
+  var pendingInAppOpenItem by remember { mutableStateOf<DownloadedItem?>(null) }
+
   LaunchedEffect(mainViewModel) {
     mainViewModel.completedEvents.collect { item ->
       val result =
@@ -208,7 +213,15 @@ private fun VideoDownloaderShell(
           duration = SnackbarDuration.Long,
         )
       if (result == SnackbarResult.ActionPerformed) {
-        openMediaItem(context, item)
+        if (
+          PlayerFormatHelper.supportsInAppPlayback(item.mimeType) ||
+            InAppImageViewerHelper.supportsInAppImageView(item.mimeType, item.fileName)
+        ) {
+          pendingInAppOpenItem = item
+          selectedTab = AppTab.DOWNLOADER
+        } else {
+          openMediaItem(context, item)
+        }
       }
     }
   }
@@ -425,6 +438,8 @@ private fun VideoDownloaderShell(
               onSharedTextConsumed = onSharedTextConsumed,
               externalMedia = externalMedia,
               onExternalMediaConsumed = onExternalMediaConsumed,
+              pendingOpenItem = pendingInAppOpenItem,
+              onPendingOpenItemConsumed = { pendingInAppOpenItem = null },
               providedViewModel = mainViewModel,
               snackbarHostState = snackbarHostState,
               useExternalPermissionHandler = true,

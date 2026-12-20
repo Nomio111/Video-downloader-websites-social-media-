@@ -344,6 +344,16 @@ internal fun createConfiguredWebView(
             }
             return false
           }
+          if (scheme == "magnet") {
+            runCatching {
+              val intent =
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+              view?.context?.startActivity(intent)
+            }
+            return true
+          }
           if (url.startsWith("intent://", ignoreCase = true)) {
             val fallback =
               Regex("""S\.browser_fallback_url=([^;]+)""")

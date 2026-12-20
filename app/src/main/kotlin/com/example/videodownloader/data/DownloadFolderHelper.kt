@@ -100,12 +100,13 @@ object DownloadFolderHelper {
       "application/vnd.comicbook+zip",
       "application/x-cbz",
       "application/x-fictionbook+xml",
+      "application/x-bittorrent",
     )
 
   private val SUPPORTED_MEDIA_EXTENSIONS =
     setOf(
       "mp4", "m4v", "webm", "mkv", "mov", "3gp", "flv", "gif",
       "m4a", "m4b", "mp3", "aac", "opus", "ogg", "oga", "wav", "flac",
-      "pdf", "epub", "cbz", "fb2",
+      "pdf", "epub", "cbz", "fb2", "torrent",
     )
 }

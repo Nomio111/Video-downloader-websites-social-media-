@@ -641,7 +641,11 @@ object BookJsonParser {
     if (extractMangaBundleChapterIds(rawUrl).isNotEmpty()) return true
     if (extractDirectBookDocUrl(rawUrl) != null) return true
     val cleanPath = rawUrl?.substringBefore('?')?.substringBefore('#')?.lowercase(Locale.US).orEmpty()
-    return cleanPath.endsWith(".epub") || cleanPath.endsWith(".pdf") || cleanPath.endsWith(".cbz") || cleanPath.endsWith(".fb2")
+    return cleanPath.endsWith(".epub") ||
+      cleanPath.endsWith(".pdf") ||
+      cleanPath.endsWith(".cbz") ||
+      cleanPath.endsWith(".fb2") ||
+      cleanPath.endsWith(".torrent")
   }
 
   private fun pickLocalizedMangaTitle(

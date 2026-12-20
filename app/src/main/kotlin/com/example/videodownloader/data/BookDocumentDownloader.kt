@@ -134,7 +134,11 @@ object BookDocumentDownloader {
       )
     }
 
-    val archiveBookId = BookJsonParser.extractArchiveBookId(options.url)
+    val isDirectTorrentUrl =
+      options.documentExtension.equals("torrent", ignoreCase = true) ||
+        options.url.substringBefore('?').substringBefore('#').endsWith(".torrent", ignoreCase = true)
+
+    val archiveBookId = if (isDirectTorrentUrl) null else BookJsonParser.extractArchiveBookId(options.url)
     if (archiveBookId != null) {
       onProgress(DownloadProgress(-1f, -1L, "Resolving book format on Archive.org..."))
       val fileChoice =
@@ -162,13 +166,16 @@ object BookDocumentDownloader {
       directUrl.substringBefore('?').substringBefore('#')
         .substringAfterLast('.', "")
         .lowercase(Locale.US)
-        .takeIf { it in setOf("epub", "pdf", "cbz", "txt", "fb2") }
+        .takeIf { it in setOf("epub", "pdf", "cbz", "txt", "fb2", "torrent") }
         ?: options.documentExtension?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
         ?: options.preferredBookFormat.extension
+    val derivedName =
+      MediaSniffer.deriveDisplayNameFromUrl(directUrl)
+        ?: if (urlPathExt == "torrent") "download.torrent" else "book.$urlPathExt"
     return downloadDirectDocument(
       downloadUrl = directUrl,
       baseTitle = options.customTitle,
-      fallbackName = "book.$urlPathExt",
+      fallbackName = derivedName,
       fallbackExt = urlPathExt,
       headers = options.headers,
       outputDir = outputDir,

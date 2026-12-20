@@ -76,7 +76,7 @@
     <string name="capture_desc_video">HLS, DASH и видео</string>
     <string name="capture_desc_gifs">GIF-анимации</string>
     <string name="capture_desc_audio">MP3, M4B, OGG, FLAC...</string>
-    <string name="capture_desc_books">PDF, EPUB, FB2, CBZ</string>
+    <string name="capture_desc_books">PDF, EPUB, FB2, CBZ, TORRENT</string>
 
     <!-- Navigation & Queue Snackbars -->
     <string name="snackbar_download_complete">Готово: %1$s</string>
@@ -559,4 +559,30 @@
     <string name="player_recent_external_title">Недавние с устройства</string>
     <string name="player_recent_clear">Очистить</string>
     <string name="player_plays_count">%1$d×</string>
+    <string name="viewer_image_error">Не удалось открыть это изображение или GIF внутри приложения.</string>
+    <string name="viewer_reset_zoom">Сбросить масштаб</string>
+    <string name="player_hub_tab_video">Видео</string>
+    <string name="player_hub_tab_music">Музыка</string>
+    <string name="player_hub_tab_playlists">Плейлисты</string>
+    <string name="player_hub_all_videos">Все видео</string>
+    <string name="player_hub_all_music">Вся музыка</string>
+    <string name="player_hub_downloader_chip">Загрузчик</string>
+    <string name="player_hub_recent">Недавние</string>
+    <string name="player_hub_added_videos">%1$d Добавлено видео</string>
+    <string name="player_hub_added_audio">%1$d Добавлено треков</string>
+    <string name="player_hub_folders_count">%1$d ПАПКИ</string>
+    <string name="player_hub_new_badge">НОВОЕ</string>
+    <string name="player_hub_search_hint">Поиск видео и папок…</string>
+    <string name="player_hub_refresh">Обновить список</string>
+    <string name="player_hub_play_folder">Воспроизвести папку</string>
+    <string name="player_hub_new_playlist">Новый плейлист</string>
+    <string name="player_hub_playlist_name_hint">Название плейлиста</string>
+    <string name="player_hub_add_to_playlist">Добавить в плейлист</string>
+    <string name="player_hub_create_and_add">Создать и добавить</string>
+    <string name="player_hub_permission_hint">Разрешите доступ к медиа, чтобы видеть все папки телефона (Download, Telegram, Camera…)</string>
+    <string name="player_hub_grant_permission">Разрешить</string>
+    <string name="player_hub_search">Поиск</string>
+    <string name="player_hub_sort">Сортировка</string>
+    <string name="player_hub_rename">Переименовать</string>
+    <string name="player_hub_downloaded">Скачанное</string>
 </resources>

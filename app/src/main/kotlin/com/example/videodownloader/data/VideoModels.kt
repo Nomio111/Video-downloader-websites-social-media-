@@ -16,7 +16,7 @@ enum class VideoQuality(
   P480("480p", maxHeight = 480),
   P360("360p", maxHeight = 360),
   AUDIO("Audio only", isAudioOnly = true),
-  GIF("GIF", maxHeight = 480, isGif = true),
+  GIF("GIF", maxHeight = 360, isGif = true),
 }
 
 enum class AudioFormat(val label: String, val ytDlpValue: String) {
@@ -165,7 +165,7 @@ sealed interface MediaPostProcessRequest {
 
   data class ConvertToGif(
     val timeRange: DownloadTimeRange? = null,
-    val maxHeight: Int = 480,
+    val maxHeight: Int = 360,
   ) : MediaPostProcessRequest
 }
 
@@ -174,7 +174,7 @@ enum class BrowserCaptureFilter(val label: String, val description: String) {
   VIDEO("Video", "HLS, DASH & video files"),
   GIFS("GIFs", "Animated GIF files"),
   AUDIO("Audio", "MP3, M4B, OGG, FLAC..."),
-  BOOKS("Books", "PDF, EPUB, FB2, CBZ"),
+  BOOKS("Books", "PDF, EPUB, FB2, CBZ, TORRENT"),
 }
 
 enum class EngineUpdateChannel(val label: String) {

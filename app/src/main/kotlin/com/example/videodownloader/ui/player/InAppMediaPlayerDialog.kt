@@ -453,6 +453,7 @@ fun InAppMediaPlayerDialog(
     markAMs = null
     markBMs = null
     countedPlayForKey = null
+    prefsStore.saveLastWatchedUri(item.contentUri)
     if (ExternalMediaHelper.isExternalItemId(item.id)) {
       prefsStore.recordRecentExternal(item)
       recentExternals = prefsStore.loadRecentExternals()

@@ -30,8 +30,10 @@ class ExternalMediaHelperTest {
     assertTrue(ExternalMediaHelper.isSupportedExternalMedia("audio/ogg", "content://media/2"))
     assertTrue(ExternalMediaHelper.isSupportedExternalMedia(null, "file:///storage/emulated/0/Download/ep01.mkv"))
     assertTrue(ExternalMediaHelper.isSupportedExternalMedia("application/octet-stream", "content://docs/song.mp3"))
-    assertFalse(ExternalMediaHelper.isSupportedExternalMedia("image/png", "content://media/pic.png"))
+    assertTrue(ExternalMediaHelper.isSupportedExternalMedia("image/png", "content://media/pic.png"))
+    assertTrue(ExternalMediaHelper.isSupportedExternalMedia("image/gif", "content://media/anim.gif"))
     assertFalse(ExternalMediaHelper.isSupportedExternalMedia("application/pdf", "content://docs/book.pdf"))
+    assertFalse(ExternalMediaHelper.isSupportedExternalMedia("text/plain", "content://docs/notes.txt"))
   }
 
   @Test

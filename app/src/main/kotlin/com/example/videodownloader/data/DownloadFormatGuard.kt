@@ -14,7 +14,7 @@ data class FormatCheckResult(
  * and provides proper Referer/Origin headers for embedded iframe player downloads.
  */
 object DownloadFormatGuard {
-  private val documentExtensions = setOf("pdf", "epub", "fb2", "cbz")
+  private val documentExtensions = setOf("pdf", "epub", "fb2", "cbz", "torrent")
   private val audioExtensions = setOf("mp3", "m4a", "m4b", "ogg", "oga", "opus", "flac", "aac", "wav")
   private val gifExtensions = setOf("gif")
   private val directVideoExtensions = setOf("mp4", "m4v", "webm", "mov", "mkv", "flv", "3gp")
@@ -25,7 +25,7 @@ object DownloadFormatGuard {
     val lastSegment = clean.substringAfterLast('/', "")
     if ('.' !in lastSegment) return null
     val ext = lastSegment.substringAfterLast('.', "").lowercase(Locale.US)
-    return ext.takeIf { it.isNotEmpty() && it.length <= 5 && it.all(Char::isLetterOrDigit) }
+    return ext.takeIf { it.isNotEmpty() && it.length <= 8 && it.all(Char::isLetterOrDigit) }
   }
 
   fun extractOriginFromUrl(rawUrl: String?): String? {

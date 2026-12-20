@@ -8,12 +8,74 @@ data class PostProcessCommandSpec(
   val outputQuality: VideoQuality,
 )
 
+data class GifEncodingProfile(
+  val fps: Int,
+  val maxSide: Int,
+  val maxColors: Int,
+  val bayerScale: Int,
+)
+
 /** Builds pure FFmpeg command arguments for post-processing an already-downloaded local video. */
 object LocalMediaPostProcessor {
+  const val DEFAULT_GIF_MAX_SIDE = 360
+
+  fun resolveGifProfile(
+    requestedMaxSide: Int = DEFAULT_GIF_MAX_SIDE,
+    durationSeconds: Long? = null,
+  ): GifEncodingProfile {
+    val clampedReq = requestedMaxSide.coerceIn(200, 480)
+    return when {
+      durationSeconds == null || durationSeconds <= 0L ->
+        GifEncodingProfile(
+          fps = 10,
+          maxSide = clampedReq.coerceAtMost(360),
+          maxColors = 112,
+          bayerScale = 3,
+        )
+      durationSeconds <= 8L ->
+        GifEncodingProfile(
+          fps = 12,
+          maxSide = clampedReq.coerceAtMost(384),
+          maxColors = 128,
+          bayerScale = 3,
+        )
+      durationSeconds <= 20L ->
+        GifEncodingProfile(
+          fps = 10,
+          maxSide = clampedReq.coerceAtMost(320),
+          maxColors = 96,
+          bayerScale = 3,
+        )
+      else ->
+        GifEncodingProfile(
+          fps = 8,
+          maxSide = clampedReq.coerceAtMost(280),
+          maxColors = 64,
+          bayerScale = 2,
+        )
+    }
+  }
+
+  /**
+   * Builds a size-optimized FFmpeg GIF filtergraph:
+   * - bounding-box scaling prevents vertical videos (9:16) from blowing up in height,
+   * - reduced palette with `stats_mode=diff` prioritizes motion over static backgrounds,
+   * - ordered Bayer dithering + `diff_mode=rectangle` preserves LZW compression (4x-8x smaller).
+   */
+  fun buildGifFilterGraph(profile: GifEncodingProfile): String =
+    "fps=${profile.fps}," +
+      "scale='min(${profile.maxSide},iw)':'min(${profile.maxSide},ih)':force_original_aspect_ratio=decrease:flags=lanczos," +
+      "split[s0][s1];" +
+      "[s0]palettegen=max_colors=${profile.maxColors}:stats_mode=diff[p];" +
+      "[s1][p]paletteuse=dither=bayer:bayer_scale=${profile.bayerScale}:diff_mode=rectangle"
+
+  fun buildGifMuxerArgs(): List<String> = listOf("-gifflags", "+transdiff", "-loop", "0")
+
   fun buildSpec(
     inputFile: File,
     outputFileBase: String,
     request: MediaPostProcessRequest,
+    sourceDurationSeconds: Long? = null,
   ): PostProcessCommandSpec {
     val safeBase = DownloadPathHelper.sanitizeFileNameBase(outputFileBase) ?: "processed"
     return when (request) {
@@ -103,9 +165,11 @@ object LocalMediaPostProcessor {
       }
       is MediaPostProcessRequest.ConvertToGif -> {
         val range = request.timeRange
-        val height = request.maxHeight.coerceIn(240, 720)
         val tag = range?.let { "_${it.toFileNameTag()}" }.orEmpty()
         val outName = "${safeBase}${tag}.gif"
+        val durationSec = range?.let(::computeDurationSeconds)
+        val effectiveDurationSec = durationSec ?: sourceDurationSeconds
+        val profile = resolveGifProfile(request.maxHeight, effectiveDurationSec)
         val args =
           buildList {
             add("-y")
@@ -115,16 +179,14 @@ object LocalMediaPostProcessor {
             }
             add("-i")
             add(inputFile.absolutePath)
-            val durationSec = range?.let(::computeDurationSeconds)
             if (durationSec != null && durationSec > 0L) {
               add("-t")
               add(durationSec.toString())
             }
             add("-an")
             add("-vf")
-            add("fps=15,scale='min($height,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse")
-            add("-loop")
-            add("0")
+            add(buildGifFilterGraph(profile))
+            addAll(buildGifMuxerArgs())
           }
         PostProcessCommandSpec(
           args = args,

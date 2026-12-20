@@ -260,6 +260,66 @@ class PlaybackPreferencesStore(context: Context) {
     return if (saved >= PlayerResumePolicy.MIN_RESUME_POSITION_MS) saved else 0L
   }
 
+  fun loadPositionMap(): Map<String, Long> =
+    loadAllPositions().mapValues { it.value.positionMs }
+
+  fun loadLastWatchedUri(): String? =
+    prefs.getString(KEY_LAST_WATCHED_URI, null)?.takeIf { it.isNotBlank() }
+
+  fun saveLastWatchedUri(uri: String) {
+    if (uri.isBlank()) return
+    prefs.edit().putString(KEY_LAST_WATCHED_URI, uri).apply()
+  }
+
+  fun loadPlaylists(): List<UserMediaPlaylist> {
+    val raw = prefs.getString(KEY_USER_PLAYLISTS_JSON, null) ?: return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildList {
+        for (i in 0 until arr.length()) {
+          val obj = arr.optJSONObject(i) ?: continue
+          val id = obj.optString("id", "").trim()
+          val name = obj.optString("name", "").trim()
+          if (id.isEmpty() || name.isEmpty()) continue
+          val urisArr = obj.optJSONArray("uris")
+          val uris =
+            buildList {
+              if (urisArr != null) {
+                for (j in 0 until urisArr.length()) {
+                  val u = urisArr.optString(j, "").trim()
+                  if (u.isNotEmpty()) add(u)
+                }
+              }
+            }
+          add(
+            UserMediaPlaylist(
+              id = id,
+              name = name,
+              itemUris = uris,
+              createdAtMs = obj.optLong("ts", 0L),
+            ),
+          )
+        }
+      }
+    }.getOrDefault(emptyList())
+  }
+
+  fun savePlaylists(playlists: List<UserMediaPlaylist>) {
+    val arr = JSONArray()
+    playlists.forEach { pl ->
+      val urisArr = JSONArray()
+      pl.itemUris.forEach { urisArr.put(it) }
+      arr.put(
+        JSONObject()
+          .put("id", pl.id)
+          .put("name", pl.name)
+          .put("uris", urisArr)
+          .put("ts", pl.createdAtMs),
+      )
+    }
+    prefs.edit().putString(KEY_USER_PLAYLISTS_JSON, arr.toString()).apply()
+  }
+
   fun savePosition(key: String, positionMs: Long, durationMs: Long, nowMs: Long = System.currentTimeMillis()) {
     if (key.isBlank()) return
     val current = loadAllPositions().toMutableMap()
@@ -323,6 +383,8 @@ class PlaybackPreferencesStore(context: Context) {
     private const val KEY_PLAY_COUNTS_JSON = "play_counts_json"
     private const val KEY_RECENT_EXTERNALS_JSON = "recent_externals_json"
     private const val KEY_POSITIONS_JSON = "resume_positions_json"
+    private const val KEY_LAST_WATCHED_URI = "last_watched_uri"
+    private const val KEY_USER_PLAYLISTS_JSON = "user_media_playlists_json"
 
     @OptIn(UnstableApi::class)
     fun resizeCodeToFrameMode(code: Int): Int =

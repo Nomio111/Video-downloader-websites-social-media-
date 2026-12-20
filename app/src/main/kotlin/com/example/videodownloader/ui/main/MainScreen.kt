@@ -107,6 +107,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -179,10 +180,13 @@ import com.example.videodownloader.ui.common.ScrollableChipRow
 import com.example.videodownloader.ui.common.localizedLabel
 import com.example.videodownloader.ui.player.ExternalMediaHelper
 import com.example.videodownloader.ui.player.ExternalMediaResolver
+import com.example.videodownloader.ui.player.InAppImageViewerDialog
+import com.example.videodownloader.ui.player.InAppImageViewerHelper
 import com.example.videodownloader.ui.player.InAppMediaPlayerDialog
 import com.example.videodownloader.ui.player.IncomingExternalMedia
 import com.example.videodownloader.ui.player.PlaybackPreferencesStore
 import com.example.videodownloader.ui.player.PlayerFormatHelper
+import com.example.videodownloader.ui.player.PlayerLibraryHubDialog
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
 import java.io.File
 import kotlinx.coroutines.launch
@@ -194,6 +198,8 @@ fun MainScreen(
   modifier: Modifier = Modifier,
   externalMedia: IncomingExternalMedia? = null,
   onExternalMediaConsumed: () -> Unit = {},
+  pendingOpenItem: DownloadedItem? = null,
+  onPendingOpenItemConsumed: () -> Unit = {},
   providedViewModel: MainScreenViewModel? = null,
   snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
   onRequestDownloadWithPermissions: (fromClipboardSuggestion: Boolean) -> Unit = {},
@@ -243,8 +249,34 @@ fun MainScreen(
     }
   }
 
+  var showPlayerHub by remember { mutableStateOf(false) }
+  var playerHubRefreshTick by remember { mutableIntStateOf(0) }
   var activePlayerItem by remember { mutableStateOf<DownloadedItem?>(null) }
+  var activePlayerCustomPlaylist by remember { mutableStateOf<List<DownloadedItem>?>(null) }
+  var activeImageItem by remember { mutableStateOf<DownloadedItem?>(null) }
   var lastPlayedItemId by rememberSaveable { mutableStateOf<String?>(null) }
+
+  fun openInAppOrExternal(item: DownloadedItem) {
+    when {
+      PlayerFormatHelper.supportsInAppPlayback(item.mimeType) -> {
+        activePlayerCustomPlaylist = null
+        activePlayerItem = item
+        if (!ExternalMediaHelper.isExternalItemId(item.id)) {
+          lastPlayedItemId = item.id
+        }
+      }
+      InAppImageViewerHelper.supportsInAppImageView(item.mimeType, item.fileName) -> {
+        activeImageItem = item
+      }
+      else -> openMediaItem(context, item)
+    }
+  }
+
+  LaunchedEffect(pendingOpenItem) {
+    val item = pendingOpenItem ?: return@LaunchedEffect
+    openInAppOrExternal(item)
+    onPendingOpenItemConsumed()
+  }
 
   if (!useExternalPermissionHandler) {
     LaunchedEffect(viewModel) {
@@ -257,12 +289,7 @@ fun MainScreen(
             duration = SnackbarDuration.Long,
           )
         if (result == SnackbarResult.ActionPerformed) {
-          if (PlayerFormatHelper.supportsInAppPlayback(item.mimeType)) {
-            activePlayerItem = item
-            lastPlayedItemId = item.id
-          } else {
-            openMediaItem(context, item)
-          }
+          openInAppOrExternal(item)
         }
       }
     }
@@ -284,7 +311,7 @@ fun MainScreen(
                 fallbackName = externalFallbackName,
               )
             }
-          activePlayerItem = resolved
+          openInAppOrExternal(resolved)
         }
       }
     }
@@ -300,7 +327,7 @@ fun MainScreen(
           fallbackName = externalFallbackName,
         )
       }
-    activePlayerItem = resolved
+    openInAppOrExternal(resolved)
     onExternalMediaConsumed()
   }
   var pendingClipboardStart by remember { mutableStateOf(false) }
@@ -548,32 +575,8 @@ fun MainScreen(
     onResetDownloadFolderClicked = viewModel::onResetDownloadFolder,
     onUpdateEngineClicked = viewModel::updateEngine,
     onClearCacheClicked = viewModel::clearEngineCache,
-    onOpenItem = { item ->
-      if (PlayerFormatHelper.supportsInAppPlayback(item.mimeType)) {
-        activePlayerItem = item
-        lastPlayedItemId = item.id
-      } else {
-        openMediaItem(context, item)
-      }
-    },
-    onOpenPlayerFromTopBar = {
-      val playable = uiState.filteredDownloadedItems.filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) }
-        .ifEmpty { uiState.downloadedItems.filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) } }
-      val target =
-        playable.firstOrNull { it.id == lastPlayedItemId }
-          ?: playable.firstOrNull()
-      if (target != null) {
-        activePlayerItem = target
-        lastPlayedItemId = target.id
-      } else {
-        val recentExternal = PlaybackPreferencesStore(context).loadRecentExternals().firstOrNull()
-        if (recentExternal != null) {
-          activePlayerItem = recentExternal
-        } else {
-          openDeviceMediaLauncher.launch(arrayOf("video/*", "audio/*"))
-        }
-      }
-    },
+    onOpenItem = { item -> openInAppOrExternal(item) },
+    onOpenPlayerFromTopBar = { showPlayerHub = true },
     onOpenItemExternal = { item -> openMediaItem(context, item) },
     onShareItem = { item -> shareMediaItem(context, item) },
     onRemoveFromHistory = { item ->
@@ -705,16 +708,35 @@ fun MainScreen(
     modifier = modifier,
   )
 
+  if (showPlayerHub) {
+    PlayerLibraryHubDialog(
+      appDownloadedItems = uiState.downloadedItems,
+      refreshTrigger = playerHubRefreshTick,
+      onPlayItem = { chosen, playlist ->
+        activePlayerCustomPlaylist = playlist.ifEmpty { listOf(chosen) }
+        activePlayerItem = chosen
+        if (!ExternalMediaHelper.isExternalItemId(chosen.id)) {
+          lastPlayedItemId = chosen.id
+        }
+      },
+      onOpenDeviceFile = { openDeviceMediaLauncher.launch(arrayOf("video/*", "audio/*", "image/*")) },
+      onShareItem = { shareMediaItem(context, it) },
+      onOpenExternalItem = { openMediaItem(context, it) },
+      onDismiss = { showPlayerHub = false },
+    )
+  }
+
   activePlayerItem?.let { item ->
     val playablePlaylist =
-      if (ExternalMediaHelper.isExternalItemId(item.id)) {
-        listOf(item)
-      } else {
-        uiState.filteredDownloadedItems
-          .filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) }
-          .ifEmpty { uiState.downloadedItems.filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) } }
-          .ifEmpty { listOf(item) }
-      }
+      activePlayerCustomPlaylist
+        ?: if (ExternalMediaHelper.isExternalItemId(item.id)) {
+          listOf(item)
+        } else {
+          uiState.filteredDownloadedItems
+            .filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) }
+            .ifEmpty { uiState.downloadedItems.filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) } }
+            .ifEmpty { listOf(item) }
+        }
     InAppMediaPlayerDialog(
       item = item,
       playlist = playablePlaylist,
@@ -724,7 +746,7 @@ fun MainScreen(
           lastPlayedItemId = next.id
         }
       },
-      onOpenDeviceFile = { openDeviceMediaLauncher.launch(arrayOf("video/*", "audio/*")) },
+      onOpenDeviceFile = { openDeviceMediaLauncher.launch(arrayOf("video/*", "audio/*", "image/*")) },
       onCutRange = { targetItem, range, asGif ->
         val req =
           if (asGif) {
@@ -736,7 +758,32 @@ fun MainScreen(
       },
       onOpenExternal = { openMediaItem(context, item) },
       onShare = { shareMediaItem(context, item) },
-      onDismiss = { activePlayerItem = null },
+      onDismiss = {
+        activePlayerItem = null
+        activePlayerCustomPlaylist = null
+        playerHubRefreshTick++
+      },
+    )
+  }
+
+  activeImageItem?.let { item ->
+    val imageGallery =
+      if (ExternalMediaHelper.isExternalItemId(item.id)) {
+        listOf(item)
+      } else {
+        uiState.filteredDownloadedItems
+          .filter { InAppImageViewerHelper.supportsInAppImageView(it.mimeType, it.fileName) }
+          .ifEmpty { uiState.downloadedItems.filter { InAppImageViewerHelper.supportsInAppImageView(it.mimeType, it.fileName) } }
+          .ifEmpty { listOf(item) }
+      }
+    InAppImageViewerDialog(
+      item = item,
+      gallery = imageGallery,
+      onSelectItem = { next -> activeImageItem = next },
+      onOpenDeviceImage = { openDeviceMediaLauncher.launch(arrayOf("image/*")) },
+      onOpenExternal = { openMediaItem(context, item) },
+      onShare = { shareMediaItem(context, item) },
+      onDismiss = { activeImageItem = null },
     )
   }
 

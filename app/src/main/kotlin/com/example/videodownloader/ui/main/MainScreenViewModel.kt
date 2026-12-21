@@ -33,6 +33,9 @@ import com.example.videodownloader.data.StorageBreakdown
 import com.example.videodownloader.data.StorageCleanupHelper
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.data.MediaPostProcessRequest
+import com.example.videodownloader.data.CustomSearchSource
+import com.example.videodownloader.data.CustomSearchSourceCodec
+import com.example.videodownloader.data.CustomSourceType
 import com.example.videodownloader.data.OpdsCatalogCodec
 import com.example.videodownloader.data.OpdsCatalogEntry
 import com.example.videodownloader.data.MediaSniffer
@@ -197,6 +200,7 @@ data class MainUiState(
   val downloadSpeedLimit: String = "",
   val opdsCatalogUrl: String = "",
   val opdsCatalogs: List<OpdsCatalogEntry> = emptyList(),
+  val customSearchSources: List<CustomSearchSource> = emptyList(),
   val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
   val dynamicColorEnabled: Boolean = false,
   val appLanguage: AppLanguage = AppLanguage.SYSTEM,
@@ -304,6 +308,7 @@ private data class LocalScreenState(
   val downloadSpeedLimit: String = "",
   val opdsCatalogUrl: String = "",
   val opdsCatalogs: List<OpdsCatalogEntry> = emptyList(),
+  val customSearchSources: List<CustomSearchSource> = emptyList(),
   val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
   val dynamicColorEnabled: Boolean = false,
   val appLanguage: AppLanguage = AppLanguage.SYSTEM,
@@ -358,6 +363,7 @@ class MainScreenViewModel(
         archiveCount = settings.getDownloadedUrlArchive().size,
         opdsCatalogUrl = settings.getOpdsCatalogUrl().orEmpty(),
         opdsCatalogs = settings.getOpdsCatalogs(),
+        customSearchSources = settings.getCustomSearchSources(),
         themeMode = settings.getThemeMode(),
         dynamicColorEnabled = settings.isDynamicColorEnabled(),
         appLanguage = settings.getAppLanguage(),
@@ -512,6 +518,7 @@ class MainScreenViewModel(
       downloadSpeedLimit = local.downloadSpeedLimit,
       opdsCatalogUrl = local.opdsCatalogUrl,
       opdsCatalogs = local.opdsCatalogs,
+      customSearchSources = local.customSearchSources,
       themeMode = local.themeMode,
       dynamicColorEnabled = local.dynamicColorEnabled,
       appLanguage = local.appLanguage,
@@ -1232,6 +1239,7 @@ class MainScreenViewModel(
         archiveCount = settings.getDownloadedUrlArchive().size,
         opdsCatalogUrl = settings.getOpdsCatalogUrl().orEmpty(),
         opdsCatalogs = settings.getOpdsCatalogs(),
+        customSearchSources = settings.getCustomSearchSources(),
         themeMode = settings.getThemeMode(),
         dynamicColorEnabled = settings.isDynamicColorEnabled(),
         appLanguage = settings.getAppLanguage(),
@@ -1504,6 +1512,94 @@ class MainScreenViewModel(
         opdsCatalogUrl = next.firstOrNull { c -> c.enabled }?.url.orEmpty(),
       )
     }
+  }
+
+  fun updateOpdsCatalog(id: String, rawName: String, rawUrl: String): Boolean {
+    val normalizedUrl = OpdsCatalogCodec.normalizeUrl(rawUrl) ?: return false
+    val current = localState.value.opdsCatalogs
+    if (current.none { it.id == id }) return false
+    if (current.any { it.id != id && it.url.equals(normalizedUrl, ignoreCase = true) }) return false
+    val next =
+      current.map { entry ->
+        if (entry.id == id) {
+          entry.copy(
+            name = OpdsCatalogCodec.deriveName(rawName, normalizedUrl),
+            url = normalizedUrl,
+          )
+        } else {
+          entry
+        }
+      }
+    settings.setOpdsCatalogs(next)
+    localState.update {
+      it.copy(
+        opdsCatalogs = next,
+        opdsCatalogUrl = next.firstOrNull { c -> c.enabled }?.url.orEmpty(),
+      )
+    }
+    return true
+  }
+
+  fun addCustomSearchSource(rawName: String, rawUrl: String, explicitType: CustomSourceType? = null): Boolean {
+    val normalizedUrl = CustomSearchSourceCodec.normalizeTemplateUrl(rawUrl) ?: return false
+    val current = localState.value.customSearchSources
+    if (current.any { it.urlTemplate.equals(normalizedUrl, ignoreCase = true) }) return true
+    val resolvedType = explicitType ?: CustomSearchSourceCodec.inferType(normalizedUrl)
+    val entry =
+      CustomSearchSource(
+        name = CustomSearchSourceCodec.deriveName(rawName, normalizedUrl),
+        urlTemplate = normalizedUrl,
+        type = resolvedType,
+        enabled = true,
+      )
+    val next = current + entry
+    settings.setCustomSearchSources(next)
+    localState.update {
+      it.copy(
+        customSearchSources = next,
+        localStatusMessage = "Added source: ${entry.name}",
+      )
+    }
+    return true
+  }
+
+  fun updateCustomSearchSource(
+    id: String,
+    rawName: String,
+    rawUrl: String,
+    explicitType: CustomSourceType,
+  ): Boolean {
+    val normalizedUrl = CustomSearchSourceCodec.normalizeTemplateUrl(rawUrl) ?: return false
+    val current = localState.value.customSearchSources
+    if (current.none { it.id == id }) return false
+    if (current.any { it.id != id && it.urlTemplate.equals(normalizedUrl, ignoreCase = true) }) return false
+    val next =
+      current.map { entry ->
+        if (entry.id == id) {
+          entry.copy(
+            name = CustomSearchSourceCodec.deriveName(rawName, normalizedUrl),
+            urlTemplate = normalizedUrl,
+            type = explicitType,
+          )
+        } else {
+          entry
+        }
+      }
+    settings.setCustomSearchSources(next)
+    localState.update { it.copy(customSearchSources = next) }
+    return true
+  }
+
+  fun toggleCustomSearchSource(id: String) {
+    val next = localState.value.customSearchSources.map { if (it.id == id) it.copy(enabled = !it.enabled) else it }
+    settings.setCustomSearchSources(next)
+    localState.update { it.copy(customSearchSources = next) }
+  }
+
+  fun removeCustomSearchSource(id: String) {
+    val next = localState.value.customSearchSources.filterNot { it.id == id }
+    settings.setCustomSearchSources(next)
+    localState.update { it.copy(customSearchSources = next) }
   }
 
   fun onThemeModeSelected(mode: AppThemeMode) {

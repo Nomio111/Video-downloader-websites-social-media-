@@ -585,4 +585,18 @@
     <string name="player_hub_sort">Сортировка</string>
     <string name="player_hub_rename">Переименовать</string>
     <string name="player_hub_downloaded">Скачанное</string>
+    <string name="cinema_source_custom">Свои</string>
+    <string name="settings_sec_custom_sources">Свои источники (RSS / Поиск)</string>
+    <string name="settings_custom_sources_count">активно: %1$d</string>
+    <string name="settings_custom_sources_empty">Пользовательские RSS-ленты и поисковые сайты не добавлены. Добавьте свои ниже.</string>
+    <string name="settings_custom_source_type_rss">RSS / Atom</string>
+    <string name="settings_custom_source_type_web">Веб-поиск</string>
+    <string name="settings_custom_source_url_label">Ссылка ленты или поиска</string>
+    <string name="settings_custom_source_url_hint">https://example.org/rss?q={query}</string>
+    <string name="settings_custom_source_placeholder_tip">Укажите {query} в месте поискового запроса (или вставьте обычную RSS-ссылку).</string>
+    <string name="action_edit">Редактировать</string>
+    <string name="settings_edit_opds_title">Редактировать OPDS-каталог</string>
+    <string name="settings_edit_custom_source_title">Редактировать источник</string>
+    <string name="browser_edit_quick_site_title">Редактировать сайт</string>
+    <string name="browser_site_updated">Сайт обновлён</string>
 </resources>

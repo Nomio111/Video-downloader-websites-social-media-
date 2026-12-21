@@ -612,6 +612,40 @@ class BrowserViewModelTest {
     assertEquals(1, vm.uiState.value.openTabs.size)
     assertTrue(vm.uiState.value.isOnStartPage)
   }
+
+  @Test
+  fun updateQuickSiteEditsCustomAndBuiltInSitesWithoutDuplicates() = runTest {
+    val store = FakeBrowserSettingsStore()
+    val vm = BrowserViewModel(settingsStore = store)
+
+    assertTrue(vm.addCustomSite("My Media", "https://custom.example.org"))
+    assertTrue(vm.addCustomSite("Second Site", "https://second.example.org"))
+
+    // Reject blank or invalid URL input.
+    assertFalse(vm.updateQuickSite("https://custom.example.org", "Bad", "   "))
+    assertFalse(vm.updateQuickSite("https://custom.example.org", "Bad", "not a valid url"))
+
+    // Edit custom site in-place (name + URL).
+    assertTrue(vm.updateQuickSite("https://custom.example.org", "Updated Media", "updated.example.org/watch"))
+    assertFalse(vm.uiState.value.quickSites.any { it.url == "https://custom.example.org" })
+    val editedCustom = vm.uiState.value.quickSites.firstOrNull { it.url == "https://updated.example.org/watch" }
+    assertEquals("Updated Media", editedCustom?.name)
+
+    // Edit built-in site: hides original built-in shortcut and adds edited custom shortcut without duplicates.
+    assertTrue(vm.uiState.value.quickSites.any { it.url == "https://vimeo.com" })
+    assertTrue(vm.updateQuickSite("https://vimeo.com", "Vimeo Staff", "https://vimeo.com/channels/staffpicks"))
+    assertFalse(vm.uiState.value.quickSites.any { it.url == "https://vimeo.com" })
+    assertEquals(
+      1,
+      vm.uiState.value.quickSites.count { it.url == "https://vimeo.com/channels/staffpicks" && it.name == "Vimeo Staff" },
+    )
+
+    // Reloading ViewModel preserves both edits.
+    val reloaded = BrowserViewModel(settingsStore = store)
+    assertTrue(reloaded.uiState.value.quickSites.any { it.url == "https://updated.example.org/watch" && it.name == "Updated Media" })
+    assertTrue(reloaded.uiState.value.quickSites.any { it.url == "https://vimeo.com/channels/staffpicks" && it.name == "Vimeo Staff" })
+    assertFalse(reloaded.uiState.value.quickSites.any { it.url == "https://vimeo.com" })
+  }
 }
 
 private class FakeBrowserSettingsStore : SettingsStore {

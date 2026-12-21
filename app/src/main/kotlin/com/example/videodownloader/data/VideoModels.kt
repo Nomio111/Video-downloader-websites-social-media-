@@ -62,6 +62,7 @@ enum class CinemaSource(val label: String) {
   DAILYMOTION("Dailymotion"),
   ARCHIVE("Archive.org"),
   YOUTUBE("YouTube"),
+  CUSTOM("Custom"),
 }
 
 enum class BookCategory(val label: String) {

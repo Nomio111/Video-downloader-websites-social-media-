@@ -119,6 +119,9 @@ interface SettingsStore {
     setOpdsCatalogUrl(catalogs.firstOrNull { it.enabled }?.url)
   }
 
+  fun getCustomSearchSources(): List<CustomSearchSource> = emptyList()
+  fun setCustomSearchSources(sources: List<CustomSearchSource>) = Unit
+
   fun hasPromptedNotificationPermission(): Boolean = false
   fun setPromptedNotificationPermission(prompted: Boolean) = Unit
 
@@ -609,6 +612,17 @@ class AppPreferences(context: Context) : SettingsStore {
     }
   }
 
+  override fun getCustomSearchSources(): List<CustomSearchSource> =
+    CustomSearchSourceCodec.decode(prefs.getString(KEY_CUSTOM_SEARCH_SOURCES, null))
+
+  override fun setCustomSearchSources(sources: List<CustomSearchSource>) {
+    val encoded = CustomSearchSourceCodec.encode(sources)
+    prefs.edit().apply {
+      if (encoded.isBlank()) remove(KEY_CUSTOM_SEARCH_SOURCES) else putString(KEY_CUSTOM_SEARCH_SOURCES, encoded)
+      apply()
+    }
+  }
+
   override fun hasPromptedNotificationPermission(): Boolean =
     prefs.getBoolean(KEY_PROMPTED_NOTIF_PERM, false)
 
@@ -867,6 +881,7 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_APP_LANGUAGE = "app_language"
     const val KEY_OPDS_CATALOG_URL = "opds_catalog_url"
     const val KEY_OPDS_CATALOGS = "opds_catalogs_multi"
+    const val KEY_CUSTOM_SEARCH_SOURCES = "custom_search_sources"
     const val KEY_PROMPTED_NOTIF_PERM = "prompted_notif_perm"
     const val KEY_BROWSER_DARK_MODE = "browser_dark_mode"
     const val KEY_PREFERRED_AUDIO_LANG = "preferred_audio_lang"

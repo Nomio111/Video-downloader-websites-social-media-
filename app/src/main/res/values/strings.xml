@@ -585,4 +585,18 @@
     <string name="player_hub_sort">Sort</string>
     <string name="player_hub_rename">Rename</string>
     <string name="player_hub_downloaded">Downloaded</string>
+    <string name="cinema_source_custom">Custom</string>
+    <string name="settings_sec_custom_sources">Custom Sources (RSS / Search)</string>
+    <string name="settings_custom_sources_count">%1$d active</string>
+    <string name="settings_custom_sources_empty">No custom RSS or search sources yet. Add your own feeds or site search URLs below.</string>
+    <string name="settings_custom_source_type_rss">RSS / Atom</string>
+    <string name="settings_custom_source_type_web">Web search</string>
+    <string name="settings_custom_source_url_label">Feed or search URL</string>
+    <string name="settings_custom_source_url_hint">https://example.org/rss?q={query}</string>
+    <string name="settings_custom_source_placeholder_tip">Use {query} where the search phrase goes (or leave as a static RSS URL).</string>
+    <string name="action_edit">Edit</string>
+    <string name="settings_edit_opds_title">Edit OPDS catalog</string>
+    <string name="settings_edit_custom_source_title">Edit custom source</string>
+    <string name="browser_edit_quick_site_title">Edit website</string>
+    <string name="browser_site_updated">Website updated</string>
 </resources>

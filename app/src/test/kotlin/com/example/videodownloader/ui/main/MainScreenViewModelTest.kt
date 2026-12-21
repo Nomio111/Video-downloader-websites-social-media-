@@ -6,6 +6,8 @@ import com.example.videodownloader.data.AppUpdateDownloadEvent
 import com.example.videodownloader.data.AppUpdateRepository
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
+import com.example.videodownloader.data.CustomSearchSource
+import com.example.videodownloader.data.CustomSourceType
 import com.example.videodownloader.data.DownloadEvent
 import com.example.videodownloader.data.DownloadHttpHeaders
 import com.example.videodownloader.data.DownloadOrigin
@@ -19,6 +21,7 @@ import com.example.videodownloader.data.FileDownloadQueueStore
 import com.example.videodownloader.data.MediaLanguagePreference
 import com.example.videodownloader.data.NetworkConnectivityMonitor
 import com.example.videodownloader.data.NetworkTransportStatus
+import com.example.videodownloader.data.OpdsCatalogEntry
 import com.example.videodownloader.data.PausedDownloadTask
 import com.example.videodownloader.data.PlaylistEntry
 import com.example.videodownloader.data.PlaylistInfo
@@ -1596,6 +1599,71 @@ class MainScreenViewModelTest {
     job.cancel()
     scope.cancel()
   }
+
+  @Test
+  fun updateOpdsCatalogAndCustomSearchSourcePersistAndRejectDuplicates() = runTest {
+    val settings = FakeSettingsStore()
+    val (vm, scope) = createHarness(settings = settings)
+    val job = launch { vm.uiState.collect {} }
+
+    // OPDS catalogs: add two, edit first in-place, reject duplicate & invalid.
+    assertTrue(vm.addOpdsCatalog("Standard Ebooks", "https://standardebooks.org/feeds/opds"))
+    assertTrue(vm.addOpdsCatalog("Flibusta", "https://flibusta.example/opds"))
+    advanceUntilIdle()
+    val initialOpds = vm.uiState.value.opdsCatalogs
+    assertEquals(2, initialOpds.size)
+    val firstOpdsId = initialOpds.first().id
+
+    assertFalse(vm.updateOpdsCatalog(firstOpdsId, "Invalid", "not a url"))
+    assertFalse(vm.updateOpdsCatalog(firstOpdsId, "Duplicate", "https://flibusta.example/opds"))
+    assertTrue(vm.updateOpdsCatalog(firstOpdsId, "Standard Ebooks Updated", "standardebooks.org/feeds/opds/all"))
+    advanceUntilIdle()
+
+    val updatedOpds = vm.uiState.value.opdsCatalogs
+    assertEquals(2, updatedOpds.size)
+    assertEquals(firstOpdsId, updatedOpds.first().id)
+    assertEquals("Standard Ebooks Updated", updatedOpds.first().name)
+    assertEquals("https://standardebooks.org/feeds/opds/all", updatedOpds.first().url)
+    assertEquals(updatedOpds, settings.getOpdsCatalogs())
+
+    // Custom Search Sources: add two, edit first (name, url, RSS -> WEB_SEARCH), reject duplicate & invalid.
+    assertTrue(vm.addCustomSearchSource("Anime RSS", "https://feeds.example.org/?q={query}", CustomSourceType.RSS_FEED))
+    assertTrue(vm.addCustomSearchSource("Web Catalog", "https://catalog.example.org/search?q={query}", CustomSourceType.WEB_SEARCH))
+    advanceUntilIdle()
+    val initialCustom = vm.uiState.value.customSearchSources
+    assertEquals(2, initialCustom.size)
+    val firstCustomId = initialCustom.first().id
+
+    assertFalse(vm.updateCustomSearchSource(firstCustomId, "Invalid", "   ", CustomSourceType.RSS_FEED))
+    assertFalse(
+      vm.updateCustomSearchSource(
+        firstCustomId,
+        "Duplicate",
+        "https://catalog.example.org/search?q={query}",
+        CustomSourceType.WEB_SEARCH,
+      )
+    )
+    assertTrue(
+      vm.updateCustomSearchSource(
+        firstCustomId,
+        "Anime Web",
+        "anime.example.org/find?s={query}",
+        CustomSourceType.WEB_SEARCH,
+      )
+    )
+    advanceUntilIdle()
+
+    val updatedCustom = vm.uiState.value.customSearchSources
+    assertEquals(2, updatedCustom.size)
+    assertEquals(firstCustomId, updatedCustom.first().id)
+    assertEquals("Anime Web", updatedCustom.first().name)
+    assertEquals("https://anime.example.org/find?s={query}", updatedCustom.first().urlTemplate)
+    assertEquals(CustomSourceType.WEB_SEARCH, updatedCustom.first().type)
+    assertEquals(updatedCustom, settings.getCustomSearchSources())
+
+    job.cancel()
+    scope.cancel()
+  }
 }
 
 private class FakeNetworkConnectivityMonitor(
@@ -1631,6 +1699,8 @@ private class FakeSettingsStore : SettingsStore {
   private var preferredAudioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO
   private var preferredSubtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO
   private var downloadSpeedLimit: String? = null
+  private var opdsCatalogs: List<OpdsCatalogEntry> = emptyList()
+  private var customSearchSources: List<CustomSearchSource> = emptyList()
 
   override fun getSelectedQuality(): VideoQuality = selectedQuality
   override fun setSelectedQuality(quality: VideoQuality) { selectedQuality = quality }
@@ -1681,6 +1751,10 @@ private class FakeSettingsStore : SettingsStore {
   }
   override fun getDownloadSpeedLimit(): String? = downloadSpeedLimit
   override fun setDownloadSpeedLimit(limit: String?) { downloadSpeedLimit = limit }
+  override fun getOpdsCatalogs(): List<OpdsCatalogEntry> = opdsCatalogs
+  override fun setOpdsCatalogs(catalogs: List<OpdsCatalogEntry>) { opdsCatalogs = catalogs }
+  override fun getCustomSearchSources(): List<CustomSearchSource> = customSearchSources
+  override fun setCustomSearchSources(sources: List<CustomSearchSource>) { customSearchSources = sources }
 }
 
 private class FakeAppUpdateRepository(

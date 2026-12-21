@@ -33,6 +33,7 @@ data class AppBackupSnapshot(
   val stripTrackingEnabled: Boolean = true,
   val opdsCatalogUrl: String? = null,
   val opdsCatalogs: List<OpdsCatalogEntry> = emptyList(),
+  val customSearchSources: List<CustomSearchSource> = emptyList(),
   val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
   val dynamicColorEnabled: Boolean = false,
   val appLanguage: AppLanguage = AppLanguage.SYSTEM,
@@ -75,6 +76,7 @@ data class AppBackupSnapshot(
         stripTrackingEnabled = store.isStripTrackingEnabled(),
         opdsCatalogUrl = store.getOpdsCatalogUrl(),
         opdsCatalogs = store.getOpdsCatalogs(),
+        customSearchSources = store.getCustomSearchSources(),
         themeMode = store.getThemeMode(),
         dynamicColorEnabled = store.isDynamicColorEnabled(),
         appLanguage = store.getAppLanguage(),
@@ -116,6 +118,9 @@ data class AppBackupSnapshot(
       val migratedOpds = OpdsCatalogCodec.migrateIfNeeded(snapshot.opdsCatalogs, snapshot.opdsCatalogUrl)
       if (migratedOpds.isNotEmpty()) {
         store.setOpdsCatalogs(migratedOpds)
+      }
+      if (snapshot.customSearchSources.isNotEmpty()) {
+        store.setCustomSearchSources(snapshot.customSearchSources)
       }
       store.setThemeMode(snapshot.themeMode)
       store.setDynamicColorEnabled(snapshot.dynamicColorEnabled)
@@ -171,6 +176,19 @@ object AppBackupCodec {
         appendStr("id", entry.id, first = true)
         appendStr("name", entry.name)
         appendStr("url", entry.url)
+        appendBool("enabled", entry.enabled)
+        append('}')
+      }
+      append(']')
+      appendKey("customSearchSources")
+      append('[')
+      snapshot.customSearchSources.forEachIndexed { idx, entry ->
+        if (idx > 0) append(',')
+        append('{')
+        appendStr("id", entry.id, first = true)
+        appendStr("name", entry.name)
+        appendStr("urlTemplate", entry.urlTemplate)
+        appendStr("type", entry.type.code)
         appendBool("enabled", entry.enabled)
         append('}')
       }
@@ -304,6 +322,18 @@ object AppBackupCodec {
           OpdsCatalogEntry(id = id, name = name, url = url, enabled = enabled)
         }.orEmpty()
 
+    val customSearchSources =
+      (root["customSearchSources"] as? List<*>)
+        ?.mapNotNull { entry ->
+          val m = entry as? Map<*, *> ?: return@mapNotNull null
+          val url = CustomSearchSourceCodec.normalizeTemplateUrl(m["urlTemplate"] as? String) ?: return@mapNotNull null
+          val name = CustomSearchSourceCodec.deriveName(m["name"] as? String, url)
+          val id = (m["id"] as? String)?.takeIf { it.isNotBlank() } ?: url
+          val type = CustomSourceType.fromCode(m["type"] as? String)
+          val enabled = (m["enabled"] as? Boolean) ?: true
+          CustomSearchSource(id = id, name = name, urlTemplate = url, type = type, enabled = enabled)
+        }.orEmpty()
+
     return AppBackupSnapshot(
       schemaVersion = version,
       selectedQuality = enumOrDefault(root["selectedQuality"], VideoQuality.P720),
@@ -336,6 +366,7 @@ object AppBackupCodec {
       stripTrackingEnabled = (root["stripTrackingEnabled"] as? Boolean) ?: true,
       opdsCatalogUrl = (root["opdsCatalogUrl"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
       opdsCatalogs = opdsCatalogs,
+      customSearchSources = customSearchSources,
       themeMode = enumOrDefault(root["themeMode"], AppThemeMode.SYSTEM),
       dynamicColorEnabled = (root["dynamicColorEnabled"] as? Boolean) ?: false,
       appLanguage = enumOrDefault(root["appLanguage"], AppLanguage.SYSTEM),

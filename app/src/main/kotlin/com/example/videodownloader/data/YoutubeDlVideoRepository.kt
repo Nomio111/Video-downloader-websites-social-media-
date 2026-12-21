@@ -1066,6 +1066,7 @@ class YoutubeDlVideoRepository(
           CinemaSource.DAILYMOTION -> NewSearchClients.searchDailymotion(trimmed, category)
           CinemaSource.ARCHIVE -> CinemaMetadataClient.searchArchiveOrg(trimmed)
           CinemaSource.YOUTUBE -> searchCinemaOnYouTube(trimmed, category)
+          CinemaSource.CUSTOM -> searchCustomCinemaSources(trimmed)
           CinemaSource.AUTO -> {
             val plan = AutoSearchPriority.planCinemaAuto(trimmed, category)
             val fetchOne: suspend (CinemaSource) -> List<CinemaSearchResult> = { src ->
@@ -1076,6 +1077,7 @@ class YoutubeDlVideoRepository(
                 CinemaSource.DAILYMOTION -> NewSearchClients.searchDailymotion(trimmed, category)
                 CinemaSource.ARCHIVE -> CinemaMetadataClient.searchArchiveOrg(trimmed)
                 CinemaSource.YOUTUBE -> searchCinemaOnYouTube(trimmed, category)
+                CinemaSource.CUSTOM -> searchCustomCinemaSources(trimmed)
                 CinemaSource.AUTO -> emptyList()
               }
             }
@@ -1107,9 +1109,27 @@ class YoutubeDlVideoRepository(
         }
 
       CinemaSearchCollection(
-        results = CinemaJsonParser.filterAndRankResults(rawResults, category, fullLengthOnly),
+        results =
+          if (source == CinemaSource.CUSTOM) {
+            rawResults
+          } else {
+            CinemaJsonParser.filterAndRankResults(rawResults, category, fullLengthOnly)
+          },
       )
     }
+
+  private suspend fun searchCustomCinemaSources(query: String): List<CinemaSearchResult> {
+    val sources = settingsStore?.getCustomSearchSources().orEmpty().filter { it.enabled }
+    if (sources.isEmpty()) return emptyList()
+    val multi =
+      MultiSourceSearchHelper.searchInParallel(
+        sources = sources,
+        labelOf = { it.name },
+        dedupeKey = { "${it.title} ${it.downloadUrl}" },
+        fetch = { src -> CustomRssSearchClient.search(src, query) },
+      )
+    return multi.items
+  }
 
   private fun searchCinemaOnYouTube(
     query: String,

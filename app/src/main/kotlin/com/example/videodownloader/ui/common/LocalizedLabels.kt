@@ -65,6 +65,7 @@ fun CinemaCategory.localizedLabel(): String =
 fun CinemaSource.localizedLabel(): String =
   when (this) {
     CinemaSource.AUTO -> stringResource(R.string.label_auto)
+    CinemaSource.CUSTOM -> stringResource(R.string.cinema_source_custom)
     else -> label
   }
 

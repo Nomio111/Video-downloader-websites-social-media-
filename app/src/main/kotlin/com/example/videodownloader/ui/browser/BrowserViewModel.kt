@@ -184,6 +184,59 @@ class BrowserViewModel(
     return true
   }
 
+  fun updateQuickSite(
+    originalUrl: String,
+    nameInput: String,
+    urlInput: String,
+  ): Boolean {
+    val normalizedUrl = UrlParser.normalizeUserUrl(urlInput) ?: return false
+    val host =
+      runCatching { URI(normalizedUrl).host?.removePrefix("www.") }.getOrNull().orEmpty()
+    val resolvedName = nameInput.trim().ifEmpty { host.ifEmpty { normalizedUrl } }
+    val subtitle = host.ifEmpty { normalizedUrl }
+    val updated =
+      QuickSiteShortcut(
+        name = resolvedName,
+        url = normalizedUrl,
+        subtitle = subtitle,
+        isCustom = true,
+      )
+
+    val existingCustomIdx = customSites.indexOfFirst { it.url.equals(originalUrl, ignoreCase = true) }
+    if (existingCustomIdx >= 0) {
+      // Remove any other custom entry with the same target URL so there are no duplicates.
+      val duplicateOtherIdx =
+        customSites.indexOfFirst { idxEntry ->
+          !idxEntry.url.equals(originalUrl, ignoreCase = true) &&
+            idxEntry.url.equals(normalizedUrl, ignoreCase = true)
+        }
+      customSites[existingCustomIdx] = updated
+      if (duplicateOtherIdx >= 0) {
+        customSites.removeAt(duplicateOtherIdx)
+      }
+      if (builtInQuickSites.any { it.url.equals(normalizedUrl, ignoreCase = true) }) {
+        hiddenQuickSiteUrls.add(normalizedUrl.lowercase())
+        settingsStore?.setHiddenQuickSiteUrls(hiddenQuickSiteUrls.toSet())
+      }
+    } else {
+      // Editing a built-in site: hide original built-in entry and save edited custom shortcut.
+      if (builtInQuickSites.any { it.url.equals(originalUrl, ignoreCase = true) }) {
+        hiddenQuickSiteUrls.add(originalUrl.lowercase())
+        settingsStore?.setHiddenQuickSiteUrls(hiddenQuickSiteUrls.toSet())
+      }
+      if (builtInQuickSites.any { it.url.equals(normalizedUrl, ignoreCase = true) }) {
+        hiddenQuickSiteUrls.add(normalizedUrl.lowercase())
+        settingsStore?.setHiddenQuickSiteUrls(hiddenQuickSiteUrls.toSet())
+      }
+      customSites.removeAll { it.url.equals(normalizedUrl, ignoreCase = true) }
+      customSites.add(0, updated)
+    }
+
+    settingsStore?.setCustomSites(customSites.toList())
+    _uiState.update { it.copy(quickSites = buildQuickSitesList()) }
+    return true
+  }
+
   fun removeCustomSite(url: String) {
     val removedCustom = customSites.removeAll { it.url.equals(url, ignoreCase = true) }
     val matchesBuiltIn = builtInQuickSites.any { it.url.equals(url, ignoreCase = true) }

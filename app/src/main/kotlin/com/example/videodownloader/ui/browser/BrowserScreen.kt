@@ -294,6 +294,7 @@ fun BrowserScreen(
 
   var showDetectedSheet by remember { mutableStateOf(false) }
   var showAddSiteDialog by remember { mutableStateOf(false) }
+  var editingQuickSite by remember { mutableStateOf<QuickSiteShortcut?>(null) }
   var showHistorySheet by remember { mutableStateOf(false) }
   var showTabsSheet by remember { mutableStateOf(false) }
   var showBlockedDomainsDialog by remember { mutableStateOf(false) }
@@ -550,6 +551,7 @@ fun BrowserScreen(
               addSiteInitialUrl = ""
               showAddSiteDialog = true
             },
+            onEditQuickSite = { site -> editingQuickSite = site },
             onRemoveCustomSite = { site ->
               viewModel.removeCustomSite(site.url)
               onShowMessage(context.getString(R.string.browser_site_removed, site.name))
@@ -1044,6 +1046,24 @@ fun BrowserScreen(
     )
   }
 
+  editingQuickSite?.let { site ->
+    val siteUpdatedMsg = stringResource(R.string.browser_site_updated)
+    AddQuickSiteDialog(
+      initialName = site.name,
+      initialUrl = site.url,
+      isEditing = true,
+      onConfirm = { name, url ->
+        val updated = viewModel.updateQuickSite(site.url, name, url)
+        if (updated) {
+          editingQuickSite = null
+          onShowMessage(siteUpdatedMsg)
+        }
+        updated
+      },
+      onDismiss = { editingQuickSite = null },
+    )
+  }
+
   if (showHistorySheet) {
     BrowserHistorySheet(
       historyItems = state.historyItems,
@@ -1424,6 +1444,7 @@ private fun BrowserStartPage(
   historyItems: List<BrowserHistoryItem>,
   onSiteClick: (QuickSiteShortcut) -> Unit,
   onAddSiteClick: () -> Unit,
+  onEditQuickSite: (QuickSiteShortcut) -> Unit = {},
   onRemoveCustomSite: (QuickSiteShortcut) -> Unit,
   onRestoreDefaultSites: () -> Unit = {},
   onHistoryItemClick: (BrowserHistoryItem) -> Unit,
@@ -1535,6 +1556,13 @@ private fun BrowserStartPage(
                       onClick = {
                         showSiteMenu = false
                         onSiteClick(site)
+                      },
+                    )
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.action_edit)) },
+                      onClick = {
+                        showSiteMenu = false
+                        onEditQuickSite(site)
                       },
                     )
                     DropdownMenuItem(

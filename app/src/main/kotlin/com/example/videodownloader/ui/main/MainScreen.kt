@@ -159,6 +159,7 @@ import com.example.videodownloader.data.HistorySortOrder
 import com.example.videodownloader.data.MediaLanguagePreference
 import com.example.videodownloader.data.StorageCleanupHelper
 import com.example.videodownloader.data.MediaPostProcessRequest
+import com.example.videodownloader.data.CustomSourceType
 import com.example.videodownloader.data.OpdsCatalogCodec
 import com.example.videodownloader.data.PlaylistEntry
 import com.example.videodownloader.data.PlaylistInfo
@@ -700,8 +701,13 @@ fun MainScreen(
     onDownloadSpeedLimitSaved = viewModel::onDownloadSpeedLimitSaved,
     onOpdsCatalogUrlSaved = viewModel::onOpdsCatalogUrlSaved,
     onAddOpdsCatalog = viewModel::addOpdsCatalog,
+    onUpdateOpdsCatalog = viewModel::updateOpdsCatalog,
     onToggleOpdsCatalog = viewModel::toggleOpdsCatalog,
     onRemoveOpdsCatalog = viewModel::removeOpdsCatalog,
+    onAddCustomSearchSource = viewModel::addCustomSearchSource,
+    onUpdateCustomSearchSource = viewModel::updateCustomSearchSource,
+    onToggleCustomSearchSource = viewModel::toggleCustomSearchSource,
+    onRemoveCustomSearchSource = viewModel::removeCustomSearchSource,
     onThemeModeSelected = viewModel::onThemeModeSelected,
     onDynamicColorChanged = viewModel::onDynamicColorChanged,
     onAppLanguageSelected = viewModel::onAppLanguageSelected,
@@ -917,8 +923,13 @@ internal fun MainScreenContent(
   onDownloadSpeedLimitSaved: (String) -> Boolean = { true },
   onOpdsCatalogUrlSaved: (String) -> Unit = {},
   onAddOpdsCatalog: (String, String) -> Boolean = { _, _ -> false },
+  onUpdateOpdsCatalog: (String, String, String) -> Boolean = { _, _, _ -> false },
   onToggleOpdsCatalog: (String) -> Unit = {},
   onRemoveOpdsCatalog: (String) -> Unit = {},
+  onAddCustomSearchSource: (String, String, CustomSourceType?) -> Boolean = { _, _, _ -> false },
+  onUpdateCustomSearchSource: (String, String, String, CustomSourceType) -> Boolean = { _, _, _, _ -> false },
+  onToggleCustomSearchSource: (String) -> Unit = {},
+  onRemoveCustomSearchSource: (String) -> Unit = {},
   onThemeModeSelected: (AppThemeMode) -> Unit = {},
   onDynamicColorChanged: (Boolean) -> Unit = {},
   onAppLanguageSelected: (AppLanguage) -> Unit = {},
@@ -2303,8 +2314,13 @@ internal fun MainScreenContent(
       onDownloadSpeedLimitSaved = onDownloadSpeedLimitSaved,
       onOpdsCatalogUrlSaved = onOpdsCatalogUrlSaved,
       onAddOpdsCatalog = onAddOpdsCatalog,
+      onUpdateOpdsCatalog = onUpdateOpdsCatalog,
       onToggleOpdsCatalog = onToggleOpdsCatalog,
       onRemoveOpdsCatalog = onRemoveOpdsCatalog,
+      onAddCustomSearchSource = onAddCustomSearchSource,
+      onUpdateCustomSearchSource = onUpdateCustomSearchSource,
+      onToggleCustomSearchSource = onToggleCustomSearchSource,
+      onRemoveCustomSearchSource = onRemoveCustomSearchSource,
       onThemeModeSelected = onThemeModeSelected,
       onDynamicColorChanged = onDynamicColorChanged,
       onAppLanguageSelected = onAppLanguageSelected,

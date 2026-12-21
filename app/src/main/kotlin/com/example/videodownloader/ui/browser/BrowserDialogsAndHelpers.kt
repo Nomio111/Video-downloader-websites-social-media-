@@ -187,6 +187,7 @@ import kotlinx.coroutines.delay
 internal fun AddQuickSiteDialog(
   initialName: String,
   initialUrl: String,
+  isEditing: Boolean = false,
   onConfirm: (name: String, url: String) -> Boolean,
   onDismiss: () -> Unit,
 ) {
@@ -196,7 +197,13 @@ internal fun AddQuickSiteDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text(stringResource(R.string.browser_add_quick_site_title)) },
+    title = {
+      Text(
+        stringResource(
+          if (isEditing) R.string.browser_edit_quick_site_title else R.string.browser_add_quick_site_title,
+        ),
+      )
+    },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
@@ -235,7 +242,7 @@ internal fun AddQuickSiteDialog(
           }
         },
       ) {
-        Text(stringResource(R.string.action_add))
+        Text(stringResource(if (isEditing) R.string.action_save else R.string.action_add))
       }
     },
     dismissButton = {

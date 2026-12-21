@@ -542,7 +542,13 @@ fun CinemaScreen(
             item = item,
             isBookmarked = isSaved,
             onToggleBookmark = { viewModel.toggleBookmark(item) },
-            onOpenSeriesEpisodes = { viewModel.openSeriesEpisodes(item) },
+            onOpenSeriesEpisodes = {
+              if (item.categoryLabel == "Web") {
+                onOpenInBrowser(item.downloadUrl)
+              } else {
+                viewModel.openSeriesEpisodes(item)
+              }
+            },
             onOpenInBrowser = { onOpenInBrowser(item.downloadUrl) },
           )
         }

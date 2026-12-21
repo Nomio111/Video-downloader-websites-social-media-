@@ -158,7 +158,11 @@ import com.example.videodownloader.data.HistorySortOrder
 import com.example.videodownloader.data.MediaLanguagePreference
 import com.example.videodownloader.data.StorageCleanupHelper
 import com.example.videodownloader.data.MediaPostProcessRequest
+import com.example.videodownloader.data.CustomSearchSource
+import com.example.videodownloader.data.CustomSearchSourceCodec
+import com.example.videodownloader.data.CustomSourceType
 import com.example.videodownloader.data.OpdsCatalogCodec
+import com.example.videodownloader.data.OpdsCatalogEntry
 import com.example.videodownloader.data.PlaylistEntry
 import com.example.videodownloader.data.PlaylistInfo
 import com.example.videodownloader.data.ProxyCheckResult
@@ -280,8 +284,13 @@ internal fun GlobalEngineSettingsSheetHost(
       onDownloadSpeedLimitSaved = viewModel::onDownloadSpeedLimitSaved,
       onOpdsCatalogUrlSaved = viewModel::onOpdsCatalogUrlSaved,
       onAddOpdsCatalog = viewModel::addOpdsCatalog,
+      onUpdateOpdsCatalog = viewModel::updateOpdsCatalog,
       onToggleOpdsCatalog = viewModel::toggleOpdsCatalog,
       onRemoveOpdsCatalog = viewModel::removeOpdsCatalog,
+      onAddCustomSearchSource = viewModel::addCustomSearchSource,
+      onUpdateCustomSearchSource = viewModel::updateCustomSearchSource,
+      onToggleCustomSearchSource = viewModel::toggleCustomSearchSource,
+      onRemoveCustomSearchSource = viewModel::removeCustomSearchSource,
       onThemeModeSelected = viewModel::onThemeModeSelected,
       onDynamicColorChanged = viewModel::onDynamicColorChanged,
       onAppLanguageSelected = viewModel::onAppLanguageSelected,
@@ -337,8 +346,13 @@ internal fun EngineSettingsSheet(
   onDownloadSpeedLimitSaved: (String) -> Boolean = { true },
   onOpdsCatalogUrlSaved: (String) -> Unit = {},
   onAddOpdsCatalog: (String, String) -> Boolean = { _, _ -> false },
+  onUpdateOpdsCatalog: (String, String, String) -> Boolean = { _, _, _ -> false },
   onToggleOpdsCatalog: (String) -> Unit = {},
   onRemoveOpdsCatalog: (String) -> Unit = {},
+  onAddCustomSearchSource: (String, String, CustomSourceType?) -> Boolean = { _, _, _ -> false },
+  onUpdateCustomSearchSource: (String, String, String, CustomSourceType) -> Boolean = { _, _, _, _ -> false },
+  onToggleCustomSearchSource: (String) -> Unit = {},
+  onRemoveCustomSearchSource: (String) -> Unit = {},
   onThemeModeSelected: (AppThemeMode) -> Unit = {},
   onDynamicColorChanged: (Boolean) -> Unit = {},
   onAppLanguageSelected: (AppLanguage) -> Unit = {},
@@ -358,6 +372,8 @@ internal fun EngineSettingsSheet(
   onDeleteItemsBulk: (List<DownloadedItem>) -> Unit = {},
 ) {
   var showStorageCleanupDialog by remember { mutableStateOf(false) }
+  var editingOpdsCatalog by remember { mutableStateOf<OpdsCatalogEntry?>(null) }
+  var editingCustomSource by remember { mutableStateOf<CustomSearchSource?>(null) }
   var proxyInput by rememberSaveable(state.proxyUrl) { mutableStateOf(state.proxyUrl) }
   var proxyInvalid by remember { mutableStateOf(false) }
   var speedLimitInput by rememberSaveable(state.downloadSpeedLimit) { mutableStateOf(state.downloadSpeedLimit) }
@@ -365,6 +381,10 @@ internal fun EngineSettingsSheet(
   var opdsInput by rememberSaveable(state.opdsCatalogUrl) { mutableStateOf(state.opdsCatalogUrl) }
   var opdsNameInput by rememberSaveable { mutableStateOf("") }
   var opdsInvalid by remember { mutableStateOf(false) }
+  var customSourceNameInput by rememberSaveable { mutableStateOf("") }
+  var customSourceUrlInput by rememberSaveable { mutableStateOf("") }
+  var customSourceType by remember { mutableStateOf(CustomSourceType.RSS_FEED) }
+  var customSourceInvalid by remember { mutableStateOf(false) }
   var customUaInput by rememberSaveable(state.browserCustomUserAgent) { mutableStateOf(state.browserCustomUserAgent) }
 
   var appearanceExpanded by rememberSaveable { mutableStateOf(true) }
@@ -372,6 +392,7 @@ internal fun EngineSettingsSheet(
   var networkExpanded by rememberSaveable { mutableStateOf(false) }
   var browserExpanded by rememberSaveable { mutableStateOf(false) }
   var booksExpanded by rememberSaveable { mutableStateOf(false) }
+  var customSourcesExpanded by rememberSaveable { mutableStateOf(false) }
   var dataExpanded by rememberSaveable { mutableStateOf(false) }
   var updatesExpanded by rememberSaveable { mutableStateOf(false) }
   var engineExpanded by rememberSaveable { mutableStateOf(false) }
@@ -1090,6 +1111,12 @@ internal fun EngineSettingsSheet(
                   )
                 }
                 IconButton(
+                  onClick = { editingOpdsCatalog = entry },
+                  modifier = Modifier.size(32.dp),
+                ) {
+                  Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.action_edit), modifier = Modifier.size(18.dp))
+                }
+                IconButton(
                   onClick = { onRemoveOpdsCatalog(entry.id) },
                   modifier = Modifier.size(32.dp),
                 ) {
@@ -1169,6 +1196,153 @@ internal fun EngineSettingsSheet(
                 onClick = {
                   if (!alreadyAdded) {
                     onAddOpdsCatalog(preset.name, preset.url)
+                  }
+                },
+                label = { Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              )
+            }
+          }
+        }
+      }
+
+      val customSourcesSummary =
+        state.customSearchSources.count { it.enabled }.let { count ->
+          if (count == 0) defaultSummary else stringResource(R.string.settings_custom_sources_count, count)
+        }
+      SettingsAccordionSection(
+        title = stringResource(R.string.settings_sec_custom_sources),
+        summary = customSourcesSummary,
+        expanded = customSourcesExpanded,
+        onToggle = { customSourcesExpanded = !customSourcesExpanded },
+      ) {
+        if (state.customSearchSources.isEmpty()) {
+          Text(
+            text = stringResource(R.string.settings_custom_sources_empty),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        } else {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            state.customSearchSources.forEach { entry ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Checkbox(
+                  checked = entry.enabled,
+                  onCheckedChange = { onToggleCustomSearchSource(entry.id) },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "${entry.name} (${if (entry.type == CustomSourceType.RSS_FEED) "RSS" else "Web"})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = entry.urlTemplate,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+                IconButton(
+                  onClick = { editingCustomSource = entry },
+                  modifier = Modifier.size(32.dp),
+                ) {
+                  Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.action_edit), modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                  onClick = { onRemoveCustomSearchSource(entry.id) },
+                  modifier = Modifier.size(32.dp),
+                ) {
+                  Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_remove))
+                }
+              }
+            }
+          }
+        }
+        HorizontalDivider()
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FilterChip(
+            selected = customSourceType == CustomSourceType.RSS_FEED,
+            onClick = { customSourceType = CustomSourceType.RSS_FEED },
+            label = { Text(stringResource(R.string.settings_custom_source_type_rss)) },
+          )
+          FilterChip(
+            selected = customSourceType == CustomSourceType.WEB_SEARCH,
+            onClick = { customSourceType = CustomSourceType.WEB_SEARCH },
+            label = { Text(stringResource(R.string.settings_custom_source_type_web)) },
+          )
+        }
+        OutlinedTextField(
+          value = customSourceNameInput,
+          onValueChange = { customSourceNameInput = it },
+          label = { Text(stringResource(R.string.settings_opds_name_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+          value = customSourceUrlInput,
+          onValueChange = {
+            customSourceUrlInput = it
+            customSourceInvalid = false
+          },
+          label = { Text(stringResource(R.string.settings_custom_source_url_label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+          placeholder = {
+            Text(
+              text = stringResource(R.string.settings_custom_source_url_hint),
+              style = MaterialTheme.typography.bodySmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+          isError = customSourceInvalid,
+          supportingText = {
+            Text(
+              text =
+                if (customSourceInvalid) {
+                  stringResource(R.string.settings_opds_invalid)
+                } else {
+                  stringResource(R.string.settings_custom_source_placeholder_tip)
+                },
+            )
+          },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        FilledTonalButton(
+          onClick = {
+            if (onAddCustomSearchSource(customSourceNameInput, customSourceUrlInput, customSourceType)) {
+              customSourceNameInput = ""
+              customSourceUrlInput = ""
+              customSourceInvalid = false
+            } else {
+              customSourceInvalid = true
+            }
+          },
+          enabled = customSourceUrlInput.isNotBlank(),
+        ) {
+          Text(stringResource(R.string.action_add))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = stringResource(R.string.settings_opds_presets_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            CustomSearchSourceCodec.PRESET_SOURCES.forEach { preset ->
+              val alreadyAdded = state.customSearchSources.any { it.urlTemplate.equals(preset.urlTemplate, ignoreCase = true) }
+              FilterChip(
+                selected = alreadyAdded,
+                onClick = {
+                  if (!alreadyAdded) {
+                    onAddCustomSearchSource(preset.name, preset.urlTemplate, preset.type)
                   }
                 },
                 label = { Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -1440,6 +1614,131 @@ internal fun EngineSettingsSheet(
 
       Spacer(modifier = Modifier.height(16.dp))
     }
+  }
+
+  editingOpdsCatalog?.let { target ->
+    var editName by remember(target.id) { mutableStateOf(target.name) }
+    var editUrl by remember(target.id) { mutableStateOf(target.url) }
+    var editInvalid by remember(target.id) { mutableStateOf(false) }
+    AlertDialog(
+      onDismissRequest = { editingOpdsCatalog = null },
+      title = { Text(stringResource(R.string.settings_edit_opds_title)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(
+            value = editName,
+            onValueChange = { editName = it },
+            label = { Text(stringResource(R.string.settings_opds_name_hint)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          OutlinedTextField(
+            value = editUrl,
+            onValueChange = {
+              editUrl = it
+              editInvalid = false
+            },
+            label = { Text(stringResource(R.string.settings_opds_label)) },
+            isError = editInvalid,
+            supportingText = if (editInvalid) { { Text(stringResource(R.string.settings_opds_invalid)) } } else null,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (onUpdateOpdsCatalog(target.id, editName, editUrl)) {
+              editingOpdsCatalog = null
+            } else {
+              editInvalid = true
+            }
+          },
+          enabled = editUrl.isNotBlank(),
+        ) {
+          Text(stringResource(R.string.action_save))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { editingOpdsCatalog = null }) {
+          Text(stringResource(R.string.action_cancel))
+        }
+      },
+    )
+  }
+
+  editingCustomSource?.let { target ->
+    var editName by remember(target.id) { mutableStateOf(target.name) }
+    var editUrl by remember(target.id) { mutableStateOf(target.urlTemplate) }
+    var editType by remember(target.id) { mutableStateOf(target.type) }
+    var editInvalid by remember(target.id) { mutableStateOf(false) }
+    AlertDialog(
+      onDismissRequest = { editingCustomSource = null },
+      title = { Text(stringResource(R.string.settings_edit_custom_source_title)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+              selected = editType == CustomSourceType.RSS_FEED,
+              onClick = { editType = CustomSourceType.RSS_FEED },
+              label = { Text(stringResource(R.string.settings_custom_source_type_rss)) },
+            )
+            FilterChip(
+              selected = editType == CustomSourceType.WEB_SEARCH,
+              onClick = { editType = CustomSourceType.WEB_SEARCH },
+              label = { Text(stringResource(R.string.settings_custom_source_type_web)) },
+            )
+          }
+          OutlinedTextField(
+            value = editName,
+            onValueChange = { editName = it },
+            label = { Text(stringResource(R.string.settings_opds_name_hint)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          OutlinedTextField(
+            value = editUrl,
+            onValueChange = {
+              editUrl = it
+              editInvalid = false
+            },
+            label = { Text(stringResource(R.string.settings_custom_source_url_label)) },
+            isError = editInvalid,
+            supportingText = {
+              Text(
+                if (editInvalid) {
+                  stringResource(R.string.settings_opds_invalid)
+                } else {
+                  stringResource(R.string.settings_custom_source_placeholder_tip)
+                },
+              )
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (onUpdateCustomSearchSource(target.id, editName, editUrl, editType)) {
+              editingCustomSource = null
+            } else {
+              editInvalid = true
+            }
+          },
+          enabled = editUrl.isNotBlank(),
+        ) {
+          Text(stringResource(R.string.action_save))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { editingCustomSource = null }) {
+          Text(stringResource(R.string.action_cancel))
+        }
+      },
+    )
   }
 }
 

@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -186,7 +188,9 @@ import com.example.videodownloader.ui.player.ExternalMediaResolver
 import com.example.videodownloader.ui.player.InAppMediaPlayerDialog
 import com.example.videodownloader.ui.player.IncomingExternalMedia
 import com.example.videodownloader.ui.player.PlaybackPreferencesStore
+import com.example.videodownloader.ui.player.PinPlayerShortcutResult
 import com.example.videodownloader.ui.player.PlayerFormatHelper
+import com.example.videodownloader.ui.player.PlayerShortcutHelper
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
 import java.io.File
 import kotlinx.coroutines.launch
@@ -371,6 +375,10 @@ internal fun EngineSettingsSheet(
   onImportBackupClicked: () -> Unit = {},
   onDeleteItemsBulk: (List<DownloadedItem>) -> Unit = {},
 ) {
+  val context = LocalContext.current
+  var playerLauncherIconEnabled by remember(context) {
+    mutableStateOf(PlayerShortcutHelper.isPlayerLauncherAliasEnabled(context))
+  }
   var showStorageCleanupDialog by remember { mutableStateOf(false) }
   var editingOpdsCatalog by remember { mutableStateOf<OpdsCatalogEntry?>(null) }
   var editingCustomSource by remember { mutableStateOf<CustomSearchSource?>(null) }
@@ -526,6 +534,66 @@ internal fun EngineSettingsSheet(
               label = { Text(language.localizedLabel()) },
             )
           }
+        }
+      }
+      HorizontalDivider()
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = stringResource(R.string.settings_player_shortcut_section),
+          style = MaterialTheme.typography.titleSmall,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = stringResource(R.string.settings_player_launcher_icon_title),
+              style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+              text = stringResource(R.string.settings_player_launcher_icon_desc),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = playerLauncherIconEnabled,
+            onCheckedChange = { enabled ->
+              if (PlayerShortcutHelper.setPlayerLauncherAliasEnabled(context, enabled)) {
+                playerLauncherIconEnabled = enabled
+                val msgRes =
+                  if (enabled) {
+                    R.string.player_launcher_icon_enabled
+                  } else {
+                    R.string.player_launcher_icon_disabled
+                  }
+                Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+              }
+            },
+          )
+        }
+        FilledTonalButton(
+          onClick = {
+            val result = PlayerShortcutHelper.requestPinPlayerShortcut(context)
+            val msgRes =
+              when (result) {
+                PinPlayerShortcutResult.REQUESTED -> R.string.player_shortcut_pin_requested
+                PinPlayerShortcutResult.UNSUPPORTED,
+                PinPlayerShortcutResult.FAILED,
+                -> R.string.player_shortcut_pin_unsupported
+              }
+            Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_LONG).show()
+          },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(
+            Icons.Default.AddToHomeScreen,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(stringResource(R.string.settings_player_pin_shortcut_button))
         }
       }
 

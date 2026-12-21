@@ -101,6 +101,11 @@ fun MainNavigation(
   onSharedTextConsumed: () -> Unit,
   externalMedia: IncomingExternalMedia? = null,
   onExternalMediaConsumed: () -> Unit = {},
+  standalonePlayerMode: Boolean = false,
+  playerShortcutTrigger: Int = 0,
+  closeStandalonePlayerTrigger: Int = 0,
+  onExitStandalonePlayer: () -> Unit = {},
+  onSwitchFromStandaloneToDownloader: () -> Unit = {},
 ) {
   val backStack = rememberNavBackStack(Main)
 
@@ -115,6 +120,11 @@ fun MainNavigation(
             onSharedTextConsumed = onSharedTextConsumed,
             externalMedia = externalMedia,
             onExternalMediaConsumed = onExternalMediaConsumed,
+            standalonePlayerMode = standalonePlayerMode,
+            playerShortcutTrigger = playerShortcutTrigger,
+            closeStandalonePlayerTrigger = closeStandalonePlayerTrigger,
+            onExitStandalonePlayer = onExitStandalonePlayer,
+            onSwitchFromStandaloneToDownloader = onSwitchFromStandaloneToDownloader,
           )
         }
       },
@@ -127,6 +137,11 @@ private fun VideoDownloaderShell(
   onSharedTextConsumed: () -> Unit,
   externalMedia: IncomingExternalMedia? = null,
   onExternalMediaConsumed: () -> Unit = {},
+  standalonePlayerMode: Boolean = false,
+  playerShortcutTrigger: Int = 0,
+  closeStandalonePlayerTrigger: Int = 0,
+  onExitStandalonePlayer: () -> Unit = {},
+  onSwitchFromStandaloneToDownloader: () -> Unit = {},
 ) {
   val context by rememberUpdatedState(LocalContext.current)
   val app = context.applicationContext as VideoDownloaderApp
@@ -197,6 +212,12 @@ private fun VideoDownloaderShell(
 
   LaunchedEffect(externalMedia) {
     if (externalMedia != null) {
+      selectedTab = AppTab.DOWNLOADER
+    }
+  }
+
+  LaunchedEffect(playerShortcutTrigger) {
+    if (playerShortcutTrigger > 0) {
       selectedTab = AppTab.DOWNLOADER
     }
   }
@@ -421,7 +442,7 @@ private fun VideoDownloaderShell(
     modifier = Modifier.fillMaxSize(),
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-    bottomBar = bottomBar,
+    bottomBar = if (standalonePlayerMode) ({}) else bottomBar,
   ) { outerPadding ->
     Box(
       modifier =
@@ -440,6 +461,11 @@ private fun VideoDownloaderShell(
               onExternalMediaConsumed = onExternalMediaConsumed,
               pendingOpenItem = pendingInAppOpenItem,
               onPendingOpenItemConsumed = { pendingInAppOpenItem = null },
+              standalonePlayerMode = standalonePlayerMode,
+              playerShortcutTrigger = playerShortcutTrigger,
+              closeStandalonePlayerTrigger = closeStandalonePlayerTrigger,
+              onExitStandalonePlayer = onExitStandalonePlayer,
+              onSwitchFromStandaloneToDownloader = onSwitchFromStandaloneToDownloader,
               providedViewModel = mainViewModel,
               snackbarHostState = snackbarHostState,
               useExternalPermissionHandler = true,

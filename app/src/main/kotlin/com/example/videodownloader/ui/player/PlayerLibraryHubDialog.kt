@@ -1,6 +1,7 @@
 package com.example.videodownloader.ui.player
 
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
@@ -125,6 +127,7 @@ fun PlayerLibraryHubDialog(
   onShareItem: (DownloadedItem) -> Unit,
   onOpenExternalItem: (DownloadedItem) -> Unit,
   onDismiss: () -> Unit,
+  onOpenDownloader: () -> Unit = onDismiss,
 ) {
   val context = LocalContext.current
   val prefsStore = remember(context) { PlaybackPreferencesStore(context) }
@@ -327,11 +330,27 @@ fun PlayerLibraryHubDialog(
                 },
               )
               DropdownMenuItem(
+                text = { Text(stringResource(R.string.player_hub_add_shortcut)) },
+                leadingIcon = { Icon(Icons.Default.AddToHomeScreen, contentDescription = null) },
+                onClick = {
+                  showTopMenu = false
+                  val result = PlayerShortcutHelper.requestPinPlayerShortcut(context)
+                  val msgRes =
+                    when (result) {
+                      PinPlayerShortcutResult.REQUESTED -> R.string.player_shortcut_pin_requested
+                      PinPlayerShortcutResult.UNSUPPORTED,
+                      PinPlayerShortcutResult.FAILED,
+                      -> R.string.player_shortcut_pin_unsupported
+                    }
+                  Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_LONG).show()
+                },
+              )
+              DropdownMenuItem(
                 text = { Text(stringResource(R.string.player_hub_downloader_chip)) },
                 leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
                 onClick = {
                   showTopMenu = false
-                  onDismiss()
+                  onOpenDownloader()
                 },
               )
             }
@@ -379,7 +398,7 @@ fun PlayerLibraryHubDialog(
                       HubPillChip(
                         icon = Icons.Default.Download,
                         label = stringResource(R.string.player_hub_downloader_chip),
-                        onClick = onDismiss,
+                        onClick = onOpenDownloader,
                       )
                       HubPillChip(
                         icon = Icons.Default.FolderOpen,

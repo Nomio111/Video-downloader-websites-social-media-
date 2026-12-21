@@ -201,6 +201,11 @@ fun MainScreen(
   onExternalMediaConsumed: () -> Unit = {},
   pendingOpenItem: DownloadedItem? = null,
   onPendingOpenItemConsumed: () -> Unit = {},
+  standalonePlayerMode: Boolean = false,
+  playerShortcutTrigger: Int = 0,
+  closeStandalonePlayerTrigger: Int = 0,
+  onExitStandalonePlayer: () -> Unit = {},
+  onSwitchFromStandaloneToDownloader: () -> Unit = {},
   providedViewModel: MainScreenViewModel? = null,
   snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
   onRequestDownloadWithPermissions: (fromClipboardSuggestion: Boolean) -> Unit = {},
@@ -250,8 +255,21 @@ fun MainScreen(
     }
   }
 
-  var showPlayerHub by remember { mutableStateOf(false) }
+  var showPlayerHub by remember { mutableStateOf(standalonePlayerMode) }
   var playerHubRefreshTick by remember { mutableIntStateOf(0) }
+
+  LaunchedEffect(playerShortcutTrigger) {
+    if (playerShortcutTrigger > 0) {
+      showPlayerHub = true
+      playerHubRefreshTick++
+    }
+  }
+
+  LaunchedEffect(closeStandalonePlayerTrigger) {
+    if (closeStandalonePlayerTrigger > 0) {
+      showPlayerHub = false
+    }
+  }
   var activePlayerItem by remember { mutableStateOf<DownloadedItem?>(null) }
   var activePlayerCustomPlaylist by remember { mutableStateOf<List<DownloadedItem>?>(null) }
   var activeImageItem by remember { mutableStateOf<DownloadedItem?>(null) }
@@ -714,6 +732,15 @@ fun MainScreen(
     modifier = modifier,
   )
 
+  if (standalonePlayerMode && showPlayerHub) {
+    Box(
+      modifier =
+        Modifier
+          .fillMaxSize()
+          .background(androidx.compose.ui.graphics.Color(0xFF141414)),
+    )
+  }
+
   if (showPlayerHub) {
     PlayerLibraryHubDialog(
       appDownloadedItems = uiState.downloadedItems,
@@ -728,7 +755,17 @@ fun MainScreen(
       onOpenDeviceFile = { openDeviceMediaLauncher.launch(arrayOf("video/*", "audio/*", "image/*")) },
       onShareItem = { shareMediaItem(context, it) },
       onOpenExternalItem = { openMediaItem(context, it) },
-      onDismiss = { showPlayerHub = false },
+      onOpenDownloader = {
+        onSwitchFromStandaloneToDownloader()
+        showPlayerHub = false
+      },
+      onDismiss = {
+        if (standalonePlayerMode) {
+          onExitStandalonePlayer()
+        } else {
+          showPlayerHub = false
+        }
+      },
     )
   }
 

@@ -599,4 +599,15 @@
     <string name="settings_edit_custom_source_title">Редактировать источник</string>
     <string name="browser_edit_quick_site_title">Редактировать сайт</string>
     <string name="browser_site_updated">Сайт обновлён</string>
+    <string name="player_shortcut_label">Видеоплеер</string>
+    <string name="player_shortcut_long_label">Открыть видеоплеер</string>
+    <string name="settings_player_shortcut_section">Ярлык видеоплеера</string>
+    <string name="settings_player_launcher_icon_title">Отдельная иконка в меню приложений</string>
+    <string name="settings_player_launcher_icon_desc">Показывать «Видеоплеер» отдельной иконкой в списке приложений (кнопка «Назад» сразу выходит на рабочий стол)</string>
+    <string name="settings_player_pin_shortcut_button">Ярлык плеера на рабочий стол</string>
+    <string name="player_shortcut_pin_requested">Подтвердите добавление ярлыка в окне системы</string>
+    <string name="player_shortcut_pin_unsupported">Ваш лаунчер не поддерживает закрепление ярлыков. Включите отдельную иконку в меню приложений выше.</string>
+    <string name="player_launcher_icon_enabled">Иконка «Видеоплеер» добавлена в меню приложений</string>
+    <string name="player_launcher_icon_disabled">Иконка «Видеоплеер» скрыта из меню приложений</string>
+    <string name="player_hub_add_shortcut">Ярлык на рабочий стол</string>
 </resources>

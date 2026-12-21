@@ -599,4 +599,15 @@
     <string name="settings_edit_custom_source_title">Edit custom source</string>
     <string name="browser_edit_quick_site_title">Edit website</string>
     <string name="browser_site_updated">Website updated</string>
+    <string name="player_shortcut_label">Video Player</string>
+    <string name="player_shortcut_long_label">Open Video Player</string>
+    <string name="settings_player_shortcut_section">Video Player shortcut</string>
+    <string name="settings_player_launcher_icon_title">Separate icon in app drawer</string>
+    <string name="settings_player_launcher_icon_desc">Show Video Player as a separate app icon in the launcher (Back exits to home screen)</string>
+    <string name="settings_player_pin_shortcut_button">Add shortcut to home screen</string>
+    <string name="player_shortcut_pin_requested">Confirm adding the shortcut in the system dialog</string>
+    <string name="player_shortcut_pin_unsupported">Your launcher does not support pinned shortcuts. Enable the separate app drawer icon above instead.</string>
+    <string name="player_launcher_icon_enabled">Video Player icon enabled in app drawer</string>
+    <string name="player_launcher_icon_disabled">Video Player icon hidden from app drawer</string>
+    <string name="player_hub_add_shortcut">Add shortcut to home screen</string>
 </resources>

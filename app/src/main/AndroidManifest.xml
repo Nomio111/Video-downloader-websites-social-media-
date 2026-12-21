@@ -56,6 +56,20 @@
             </intent-filter>
         </activity>
 
+        <activity-alias
+            android:name=".VideoPlayerLauncherAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_player_shortcut"
+            android:label="@string/player_shortcut_label"
+            android:roundIcon="@drawable/ic_player_shortcut"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <service
             android:name=".service.DownloadService"
             android:exported="false"

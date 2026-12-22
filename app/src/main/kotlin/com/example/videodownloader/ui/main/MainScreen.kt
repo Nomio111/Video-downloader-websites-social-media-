@@ -401,6 +401,23 @@ fun MainScreen(
     }
   }
 
+  LaunchedEffect(viewModel) {
+    viewModel.formatAutoSwitchEvents.collect { newQuality ->
+      val qualityLabel =
+        when (newQuality) {
+          VideoQuality.BEST -> context.getString(R.string.quality_best_mp4)
+          VideoQuality.AUDIO -> context.getString(R.string.quality_audio_only)
+          else -> newQuality.label
+        }
+      snackbarHostState.currentSnackbarData?.dismiss()
+      snackbarHostState.showSnackbar(
+        message = context.getString(R.string.snackbar_auto_switched_from_gif, qualityLabel),
+        withDismissAction = true,
+        duration = SnackbarDuration.Short,
+      )
+    }
+  }
+
   val storagePermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       if (granted) {

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.example.videodownloader.data.DownloadedItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -95,6 +96,7 @@ class PlayerLibraryHubDialogTest {
 
   @Test
   fun playerLibraryHubDialog_switchesTabsAndShowsAddShortcutMenu() {
+    PlaybackPreferencesStore(composeTestRule.activity).markPlayerShortcutPrompted()
     val item =
       DownloadedItem(
         id = "d1",
@@ -119,5 +121,32 @@ class PlayerLibraryHubDialogTest {
     composeTestRule.onNodeWithText("Music").performClick()
     composeTestRule.onNodeWithText("Playlists").performClick()
     composeTestRule.onNodeWithText("Video").performClick()
+  }
+
+  @Test
+  fun playerLibraryHubDialog_showsShortcutPromptOnceOnFirstVisit() {
+    val prefs =
+      composeTestRule.activity.getSharedPreferences(
+        "in_app_player_prefs",
+        android.content.Context.MODE_PRIVATE,
+      )
+    prefs.edit().remove("player_shortcut_prompted").commit()
+
+    composeTestRule.setContent {
+      PlayerLibraryHubDialog(
+        appDownloadedItems = emptyList(),
+        onPlayItem = { _, _ -> },
+        onOpenDeviceFile = {},
+        onShareItem = {},
+        onOpenExternalItem = {},
+        onDismiss = {},
+      )
+    }
+
+    composeTestRule.onNodeWithText("Add Video Player shortcut?").assertExists()
+    composeTestRule.onNodeWithText("Add shortcut").assertExists()
+    composeTestRule.onNodeWithText("Later").performClick()
+    assertTrue(PlaybackPreferencesStore(composeTestRule.activity).hasPromptedPlayerShortcut())
+    composeTestRule.onNodeWithText("Add Video Player shortcut?").assertDoesNotExist()
   }
 }

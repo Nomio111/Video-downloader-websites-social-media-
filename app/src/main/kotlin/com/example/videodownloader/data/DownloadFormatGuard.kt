@@ -58,29 +58,65 @@ object DownloadFormatGuard {
     )
   }
 
-  fun normalizeAndVerify(options: DownloadRequestOptions): FormatCheckResult {
+  val defaultNonGifVideoQuality: VideoQuality = VideoQuality.P720
+
+  fun shouldAutoSwitchFromGif(
+    url: String,
+    quality: VideoQuality,
+    hasTimeRange: Boolean = false,
+  ): Boolean {
+    if (quality != VideoQuality.GIF || hasTimeRange) return false
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return false
+    val urlExt = extractPathExtension(trimmed)
+    if (urlExt in documentExtensions || urlExt in audioExtensions || urlExt in gifExtensions) {
+      return false
+    }
+    if (MediaSniffer.isDirectGifUrl(trimmed)) {
+      return false
+    }
+    return true
+  }
+
+  fun normalizeAndVerify(
+    options: DownloadRequestOptions,
+    fallbackVideoQuality: VideoQuality = defaultNonGifVideoQuality,
+  ): FormatCheckResult {
+    val safeFallbackVideoQuality =
+      fallbackVideoQuality.takeUnless { it.isAudioOnly || it.isGif } ?: defaultNonGifVideoQuality
     val urlExt = extractPathExtension(options.url)
     val isDirectVideo = urlExt in directVideoExtensions
     val isManifest = urlExt in manifestExtensions
 
-    // 0. Direct video files / manifests: keep user's chosen quality (video/audio/GIF), clear stale doc/direct-audio flags.
+    // 0. Direct video files / manifests: keep user's chosen quality (video/audio, or GIF when cutting a fragment),
+    // clear stale doc/direct-audio flags, and auto-switch GIF -> fallback video quality for full-length videos.
     if (isDirectVideo || isManifest) {
+      val switchFromGif = shouldAutoSwitchFromGif(options.url, options.quality, options.timeRange != null)
+      val targetQuality = if (switchFromGif) safeFallbackVideoQuality else options.quality
       val needsFix =
-        options.isDirectAudioFile ||
+        switchFromGif ||
+          options.isDirectAudioFile ||
           options.isDirectGifFile ||
           options.documentExtension != null ||
           (isDirectVideo && !options.allowDirectFallback)
       val fixed =
         options.copy(
+          quality = targetQuality,
           isDirectAudioFile = false,
           isDirectGifFile = false,
           documentExtension = null,
           allowDirectFallback = options.allowDirectFallback || isDirectVideo,
         )
+      val reason =
+        when {
+          switchFromGif -> "Auto-switched from GIF to ${targetQuality.label}"
+          needsFix -> "Adjusted video download flags"
+          else -> null
+        }
       return FormatCheckResult(
         options = fixed,
         autoCorrected = needsFix,
-        correctionReason = if (needsFix) "Adjusted video download flags" else null,
+        correctionReason = reason,
       )
     }
 
@@ -180,6 +216,16 @@ object DownloadFormatGuard {
         options = fixed,
         autoCorrected = needsFix,
         correctionReason = if (needsFix) "Audio file detected — switched to ${targetAudioFormat.label}" else null,
+      )
+    }
+
+    // 4. Regular video pages / unknown URLs: avoid converting full videos to GIF unless cutting a fragment.
+    if (shouldAutoSwitchFromGif(options.url, options.quality, options.timeRange != null)) {
+      val targetQuality = safeFallbackVideoQuality
+      return FormatCheckResult(
+        options = options.copy(quality = targetQuality, isDirectGifFile = false),
+        autoCorrected = true,
+        correctionReason = "Auto-switched from GIF to ${targetQuality.label}",
       )
     }
 

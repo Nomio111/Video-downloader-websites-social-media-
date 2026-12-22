@@ -96,6 +96,7 @@ class MainScreenViewModel(
     MutableStateFlow(
       LocalScreenState(
         selectedQuality = settings.getSelectedQuality(),
+        lastVideoQuality = settings.getLastVideoQuality(),
         selectedAudioFormat = settings.getAudioFormat(),
         selectedAudioBitrate = settings.getAudioBitrate(),
         includeSubtitles = settings.getIncludeSubtitles(),
@@ -147,6 +148,8 @@ class MainScreenViewModel(
   private var appUpdateDownloadJob: Job? = null
   private val _apkInstallEvents = Channel<File>(Channel.BUFFERED)
   val apkInstallEvents = _apkInstallEvents.receiveAsFlow()
+  private val _formatAutoSwitchEvents = Channel<VideoQuality>(Channel.BUFFERED)
+  val formatAutoSwitchEvents = _formatAutoSwitchEvents.receiveAsFlow()
   private val previewCache =
     object : LinkedHashMap<String, VideoPreviewInfo>(16, 0.75f, true) {
       override fun removeEldestEntry(
@@ -204,6 +207,7 @@ class MainScreenViewModel(
       urlInput = local.urlInput,
       clipboardSuggestionUrl = local.clipboardSuggestionUrl,
       selectedQuality = local.selectedQuality,
+      lastVideoQuality = local.lastVideoQuality,
       selectedAudioFormat = local.selectedAudioFormat,
       selectedAudioBitrate = local.selectedAudioBitrate,
       includeSubtitles = local.includeSubtitles,
@@ -383,6 +387,7 @@ class MainScreenViewModel(
   }
 
   fun downloadWatchLaterItem(item: WatchLaterItem): Boolean {
+    autoSwitchFromGifIfNeeded(item.url, ignoreCutSection = true)
     val local = localState.value
     val isGif = MediaSniffer.isDirectGifUrl(item.url)
     val options =
@@ -410,6 +415,7 @@ class MainScreenViewModel(
   fun downloadAllWatchLater(): Int {
     val items = settings.getWatchLaterItems()
     if (items.isEmpty()) return 0
+    autoSwitchFromGifIfNeeded(items.map { it.url }, ignoreCutSection = true)
     val local = localState.value
     val optionsList =
       items.map { item ->
@@ -516,6 +522,7 @@ class MainScreenViewModel(
     newValue: String,
     immediatePreview: Boolean = false,
   ) {
+    val previousUrl = localState.value.urlInput
     localState.update {
       it.copy(
         urlInput = newValue,
@@ -526,6 +533,11 @@ class MainScreenViewModel(
       )
     }
     queueManager.clearError()
+    val looksLikePaste =
+      immediatePreview || (newValue.length - previousUrl.length > 4 && UrlParser.normalizeUserUrl(newValue) != null)
+    if (looksLikePaste) {
+      autoSwitchFromGifIfNeeded(newValue)
+    }
     schedulePreviewFetch(newValue, immediate = immediatePreview)
   }
 
@@ -547,6 +559,7 @@ class MainScreenViewModel(
     localState.update {
       it.copy(urlInput = suggested, clipboardSuggestionUrl = null, localErrorMessage = null)
     }
+    autoSwitchFromGifIfNeeded(suggested)
     if (startImmediately) {
       startDownload()
     } else {
@@ -569,6 +582,7 @@ class MainScreenViewModel(
         localStatusMessage = "Link pasted from Share menu",
       )
     }
+    autoSwitchFromGifIfNeeded(extracted)
     if (localState.value.autoDownloadShared) {
       startDownload()
     } else {
@@ -682,7 +696,12 @@ class MainScreenViewModel(
 
   fun onQualitySelected(quality: VideoQuality) {
     settings.setSelectedQuality(quality)
-    localState.update { it.copy(selectedQuality = quality) }
+    if (!quality.isAudioOnly && !quality.isGif) {
+      settings.setLastVideoQuality(quality)
+      localState.update { it.copy(selectedQuality = quality, lastVideoQuality = quality) }
+    } else {
+      localState.update { it.copy(selectedQuality = quality) }
+    }
   }
 
   fun onAudioFormatSelected(format: AudioFormat) {
@@ -704,6 +723,7 @@ class MainScreenViewModel(
     localState.update {
       it.copy(
         selectedQuality = settings.getSelectedQuality(),
+        lastVideoQuality = settings.getLastVideoQuality(),
         selectedAudioFormat = settings.getAudioFormat(),
         selectedAudioBitrate = settings.getAudioBitrate(),
         includeSubtitles = settings.getIncludeSubtitles(),
@@ -1033,12 +1053,14 @@ class MainScreenViewModel(
     val local = localState.value
     val urls = UrlParser.extractBatchUrls(rawText, stripTracking = local.stripTrackingParams)
     if (urls.isEmpty()) return 0
+    autoSwitchFromGifIfNeeded(urls, ignoreCutSection = true)
+    val effectiveQuality = localState.value.selectedQuality
     val subfolder = DownloadPathHelper.sanitizeSubfolderName(local.customDownloadSubfolderInput)
     val optionsList =
       urls.map { url ->
         DownloadRequestOptions(
           url = url,
-          quality = local.selectedQuality,
+          quality = effectiveQuality,
           audioFormat = local.selectedAudioFormat,
           includeSubtitles = local.includeSubtitles,
           removeSponsors = local.removeSponsors,
@@ -1588,6 +1610,11 @@ class MainScreenViewModel(
         null
       }
 
+    if (!isDirectGif && timeRange == null) {
+      autoSwitchFromGifIfNeeded(url, ignoreCutSection = true)
+    }
+    val effectiveQuality = localState.value.selectedQuality
+
     cancelPreviewFetchJob()
     val resolvedTitle =
       DownloadPathHelper.sanitizeFileNameBase(local.customDownloadTitleInput)
@@ -1600,7 +1627,7 @@ class MainScreenViewModel(
     enqueueDownloadRequest(
       DownloadRequestOptions(
         url = url,
-        quality = if (isDirectGif) VideoQuality.GIF else local.selectedQuality,
+        quality = if (isDirectGif) VideoQuality.GIF else effectiveQuality,
         audioFormat = local.selectedAudioFormat,
         includeSubtitles = if (isDirectGif) false else local.includeSubtitles,
         isDirectGifFile = isDirectGif,
@@ -1759,11 +1786,14 @@ class MainScreenViewModel(
     val chosenEntries = playlist.entries.filter { it.url in selectedUrls }
     if (chosenEntries.isEmpty()) return
 
+    autoSwitchFromGifIfNeeded(chosenEntries.map { it.url }, ignoreCutSection = true)
+    val effectiveQuality = localState.value.selectedQuality
+
     val optionsList =
       chosenEntries.map { entry ->
         DownloadRequestOptions(
           url = entry.url,
-          quality = current.selectedQuality,
+          quality = effectiveQuality,
           audioFormat = current.selectedAudioFormat,
           includeSubtitles = current.includeSubtitles,
           customTitle = entry.title,
@@ -1825,13 +1855,63 @@ class MainScreenViewModel(
     return handleBatchDuplicateCheck(optionsList)
   }
 
+  private fun autoSwitchFromGifIfNeeded(
+    rawUrl: String,
+    ignoreCutSection: Boolean = false,
+  ): Boolean {
+    val normalized = UrlParser.normalizeUserUrl(rawUrl) ?: return false
+    return autoSwitchFromGifIfNeeded(listOf(normalized), ignoreCutSection = ignoreCutSection)
+  }
+
+  private fun autoSwitchFromGifIfNeeded(
+    urls: List<String>,
+    ignoreCutSection: Boolean = false,
+  ): Boolean {
+    val local = localState.value
+    val hasTimeRange = !ignoreCutSection && local.isCutSectionEnabled
+    val shouldSwitch =
+      urls.any { url ->
+        DownloadFormatGuard.shouldAutoSwitchFromGif(
+          url = url,
+          quality = local.selectedQuality,
+          hasTimeRange = hasTimeRange,
+        )
+      }
+    if (!shouldSwitch) return false
+    val fallbackQuality =
+      local.lastVideoQuality.takeUnless { it.isAudioOnly || it.isGif }
+        ?: DownloadFormatGuard.defaultNonGifVideoQuality
+    settings.setSelectedQuality(fallbackQuality)
+    settings.setLastVideoQuality(fallbackQuality)
+    localState.update { it.copy(selectedQuality = fallbackQuality, lastVideoQuality = fallbackQuality) }
+    _formatAutoSwitchEvents.trySend(fallbackQuality)
+    return true
+  }
+
   private fun enqueueDownloadRequest(
     options: DownloadRequestOptions,
     clearInputIfIdle: Boolean,
     normalizedInputUrl: String?,
     bypassDuplicateCheck: Boolean = false,
   ) {
-    val normalizedOptions = DownloadFormatGuard.normalizeAndVerify(options).options
+    val fallbackQuality =
+      localState.value.lastVideoQuality.takeUnless { it.isAudioOnly || it.isGif }
+        ?: DownloadFormatGuard.defaultNonGifVideoQuality
+    val checkResult = DownloadFormatGuard.normalizeAndVerify(options, fallbackVideoQuality = fallbackQuality)
+    val normalizedOptions = checkResult.options
+    if (
+      options.quality == VideoQuality.GIF &&
+        normalizedOptions.quality == fallbackQuality
+    ) {
+      if (localState.value.selectedQuality == VideoQuality.GIF) {
+        settings.setSelectedQuality(normalizedOptions.quality)
+        settings.setLastVideoQuality(normalizedOptions.quality)
+        localState.update {
+          it.copy(selectedQuality = normalizedOptions.quality, lastVideoQuality = normalizedOptions.quality)
+        }
+      }
+      _formatAutoSwitchEvents.trySend(normalizedOptions.quality)
+    }
     if (!bypassDuplicateCheck && localState.value.skipDuplicatesEnabled) {
       val keyPrimary = DownloadArchiveHelper.normalizeArchiveUrl(normalizedOptions.pageUrl ?: normalizedOptions.url)
       val keyDirect = DownloadArchiveHelper.normalizeArchiveUrl(normalizedOptions.url)

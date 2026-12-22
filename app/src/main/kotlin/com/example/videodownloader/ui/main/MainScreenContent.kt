@@ -15,6 +15,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -123,7 +124,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -360,9 +364,31 @@ internal fun MainScreenContent(
     topBar = {
       TopAppBar(
         title = {
-          Text(
-            text = stringResource(R.string.app_name),
-            modifier = Modifier.padding(start = 8.dp),
+          val context = LocalContext.current
+          val currentIconStyle =
+            remember(context, showSettingsSheet) {
+              AppLauncherIconHelper.getCurrentStyle(context)
+            }
+          val logoRes =
+            if (currentIconStyle == AppLauncherIconStyle.CLASSIC) {
+              R.drawable.ic_topbar_classic_logo
+            } else {
+              R.drawable.ic_topbar_chibi_logo
+            }
+          Image(
+            painter = painterResource(id = logoRes),
+            contentDescription = stringResource(R.string.app_name),
+            contentScale = ContentScale.Crop,
+            modifier =
+              Modifier
+                .padding(start = 6.dp)
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .border(
+                  width = 1.5.dp,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.22f),
+                  shape = RoundedCornerShape(12.dp),
+                ),
           )
         },
         colors =
@@ -479,6 +505,7 @@ internal fun MainScreenContent(
           value = state.urlInput,
           onValueChange = onUrlChanged,
           modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(20.dp),
           label = {
             Text(
               text = stringResource(R.string.label_video_link),
@@ -536,7 +563,12 @@ internal fun MainScreenContent(
                 modifier = Modifier.size(18.dp),
               )
               Spacer(modifier = Modifier.width(6.dp))
-              Text(stringResource(R.string.btn_open_in_browser))
+              Text(
+                text = stringResource(R.string.btn_open_in_browser),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
             if (UrlParser.hasPlaylistHint(normalizedInputUrl)) {
               FilledTonalButton(
@@ -736,12 +768,17 @@ internal fun MainScreenContent(
             base
           }
         }
-        val moreLabel =
+        val rememberedVideoQuality =
+          state.lastVideoQuality.takeUnless { it.isAudioOnly || it.isGif } ?: VideoQuality.P720
+        val displayedMoreQuality =
           if (state.selectedQuality.isAudioOnly || state.selectedQuality.isGif) {
-            stringResource(R.string.action_more)
+            rememberedVideoQuality
           } else {
-            stringResource(R.string.action_more_selected, state.selectedQuality.localizedLabel())
+            state.selectedQuality
           }
+        val moreLabel =
+          stringResource(R.string.action_more_selected, displayedMoreQuality.localizedLabel())
+        val selectedApproxBytes = activePreview?.estimatedSizesByQuality?.get(state.selectedQuality)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           ScrollableChipRow {
             FilterChip(
@@ -776,12 +813,28 @@ internal fun MainScreenContent(
             )
           }
 
+          if (selectedApproxBytes != null && selectedApproxBytes > 0L) {
+            Text(
+              text =
+                stringResource(
+                  R.string.estimated_download_size,
+                  state.selectedQuality.localizedLabel(),
+                  formatFileSize(selectedApproxBytes),
+                ),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(start = 4.dp),
+            )
+          }
+
           ExpandableOptionsFlowRow(visible = moreQualitiesExpanded) {
             VideoQuality.entries
               .filterNot { it.isAudioOnly || it.isGif }
               .forEach { quality ->
                 FilterChip(
-                  selected = state.selectedQuality == quality,
+                  selected = quality == displayedMoreQuality,
                   onClick = {
                     onQualitySelected(quality)
                     moreQualitiesExpanded = false
@@ -1221,7 +1274,12 @@ internal fun MainScreenContent(
                     modifier = Modifier.size(18.dp),
                   )
                   Spacer(modifier = Modifier.width(6.dp))
-                  Text(stringResource(R.string.btn_open_in_browser_detect_video))
+                  Text(
+                    text = stringResource(R.string.btn_open_in_browser_detect_video),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                  )
                 }
               }
             }

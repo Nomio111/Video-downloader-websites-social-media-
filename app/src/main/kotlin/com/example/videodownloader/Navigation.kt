@@ -28,8 +28,10 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -390,10 +392,20 @@ private fun VideoDownloaderShell(
     val booksLabel = stringResource(AppTab.BOOKS.labelRes)
     val browserLabel = stringResource(AppTab.BROWSER.labelRes)
 
-    NavigationBar {
+    val navItemColors =
+      NavigationBarItemDefaults.colors(
+        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+        indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
       NavigationBarItem(
         selected = selectedTab == AppTab.DOWNLOADER,
         onClick = { selectedTab = AppTab.DOWNLOADER },
+        colors = navItemColors,
         icon = {
           BadgedBox(
             badge = {
@@ -410,6 +422,7 @@ private fun VideoDownloaderShell(
       NavigationBarItem(
         selected = selectedTab == AppTab.MUSIC,
         onClick = { selectedTab = AppTab.MUSIC },
+        colors = navItemColors,
         icon = {
           Icon(Icons.Default.MusicNote, contentDescription = musicLabel)
         },
@@ -418,6 +431,7 @@ private fun VideoDownloaderShell(
       NavigationBarItem(
         selected = selectedTab == AppTab.MOVIES,
         onClick = { selectedTab = AppTab.MOVIES },
+        colors = navItemColors,
         icon = {
           Icon(Icons.Default.Movie, contentDescription = moviesLabel)
         },
@@ -426,6 +440,7 @@ private fun VideoDownloaderShell(
       NavigationBarItem(
         selected = selectedTab == AppTab.BOOKS,
         onClick = { selectedTab = AppTab.BOOKS },
+        colors = navItemColors,
         icon = {
           Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = booksLabel)
         },
@@ -434,6 +449,7 @@ private fun VideoDownloaderShell(
       NavigationBarItem(
         selected = selectedTab == AppTab.BROWSER,
         onClick = { selectedTab = AppTab.BROWSER },
+        colors = navItemColors,
         icon = {
           BadgedBox(
             badge = {

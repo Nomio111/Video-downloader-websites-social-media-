@@ -208,6 +208,50 @@ class DownloadFormatGuardTest {
   }
 
   @Test
+  fun gifQualityOnFullVideoUrls_autoSwitchesTo720p() {
+    val urls =
+      listOf(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://cdn.example.com/video/movie.mp4?expires=999",
+        "https://cdn.example.com/stream/master.m3u8?auth=xyz",
+      )
+
+    for (url in urls) {
+      val input = DownloadRequestOptions(url = url, quality = VideoQuality.GIF)
+      val result = DownloadFormatGuard.normalizeAndVerify(input)
+      assertTrue("Expected auto-correction for $url", result.autoCorrected)
+      assertEquals("Expected 720p for $url", VideoQuality.P720, result.options.quality)
+      assertFalse(result.options.isDirectGifFile)
+      assertNotNull(result.correctionReason)
+      assertTrue(DownloadFormatGuard.shouldAutoSwitchFromGif(url, VideoQuality.GIF, hasTimeRange = false))
+    }
+  }
+
+  @Test
+  fun gifQualityWithTimeRangeOnVideo_isPreservedForClipCreation() {
+    val input =
+      DownloadRequestOptions(
+        url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        quality = VideoQuality.GIF,
+        timeRange = DownloadTimeRange(startSeconds = 5L, endSeconds = 12L),
+      )
+
+    val result = DownloadFormatGuard.normalizeAndVerify(input)
+    assertFalse(result.autoCorrected)
+    assertEquals(VideoQuality.GIF, result.options.quality)
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif(input.url, VideoQuality.GIF, hasTimeRange = true))
+  }
+
+  @Test
+  fun shouldAutoSwitchFromGif_ignoresDirectGifAudioAndDocuments() {
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://media.example.com/cat.gif", VideoQuality.GIF))
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://cdn.example.com/media?format=gif", VideoQuality.GIF))
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://cdn.example.com/song.mp3", VideoQuality.GIF))
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://example.com/book.pdf", VideoQuality.GIF))
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://www.youtube.com/watch?v=abc", VideoQuality.P720))
+  }
+
+  @Test
   fun extractOriginFromUrl_handlesPortsAndInvalidUrls() {
     assertEquals("https://example.com", DownloadFormatGuard.extractOriginFromUrl("https://example.com/watch/123?a=b"))
     assertEquals("http://localhost:8080", DownloadFormatGuard.extractOriginFromUrl("http://localhost:8080/embed"))

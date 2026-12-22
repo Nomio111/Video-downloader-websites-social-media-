@@ -1664,6 +1664,76 @@ class MainScreenViewModelTest {
     job.cancel()
     scope.cancel()
   }
+
+  @Test
+  fun gifQualityAutoSwitchesTo720pWithEventOnVideoUrlAndPreservesForGifOrCut() = runTest {
+    val repo = FakeVideoRepository()
+    val settings = FakeSettingsStore()
+    val (vm, scope) = createHarness(repo = repo, settings = settings)
+    val emitted = mutableListOf<VideoQuality>()
+    val stateJob = launch { vm.uiState.collect {} }
+    val eventJob = launch { vm.formatAutoSwitchEvents.collect { emitted += it } }
+    advanceUntilIdle()
+
+    // 1. Choosing 1080p in More, then switching to GIF keeps lastVideoQuality = 1080p.
+    // Pasting a regular video URL auto-switches back to 1080p (not default 720p) and emits one event.
+    vm.onQualitySelected(VideoQuality.P1080)
+    vm.onQualitySelected(VideoQuality.GIF)
+    advanceUntilIdle()
+    assertEquals(VideoQuality.GIF, vm.uiState.value.selectedQuality)
+    assertEquals(VideoQuality.P1080, vm.uiState.value.lastVideoQuality)
+    assertEquals(VideoQuality.P1080, settings.getLastVideoQuality())
+
+    vm.onUrlChanged("https://www.youtube.com/watch?v=abc123", immediatePreview = true)
+    advanceUntilIdle()
+    assertEquals(VideoQuality.P1080, vm.uiState.value.selectedQuality)
+    assertEquals(VideoQuality.P1080, settings.getSelectedQuality())
+    assertEquals(VideoQuality.P1080, vm.uiState.value.lastVideoQuality)
+    assertEquals(listOf(VideoQuality.P1080), emitted)
+
+    // 2. Starting download with GIF selected on a direct GIF URL preserves GIF with no event.
+    vm.onQualitySelected(VideoQuality.GIF)
+    vm.onUrlChanged("https://media.example.com/funny.gif", immediatePreview = true)
+    vm.startDownload()
+    advanceUntilIdle()
+    assertEquals(VideoQuality.GIF, vm.uiState.value.selectedQuality)
+    assertEquals(VideoQuality.P1080, vm.uiState.value.lastVideoQuality)
+    assertEquals(VideoQuality.GIF, repo.recordedRequests.last().quality)
+    assertEquals(1, emitted.size)
+
+    // 3. Starting download on a video URL with Cut fragment enabled preserves GIF with no event.
+    vm.onCutSectionEnabledChanged(true)
+    vm.onCutStartChanged("00:05")
+    vm.onCutEndChanged("00:10")
+    vm.onUrlChanged("https://www.youtube.com/watch?v=clip999", immediatePreview = true)
+    vm.startDownload()
+    advanceUntilIdle()
+    assertEquals(VideoQuality.GIF, vm.uiState.value.selectedQuality)
+    assertEquals(VideoQuality.P1080, vm.uiState.value.lastVideoQuality)
+    assertEquals(VideoQuality.GIF, repo.recordedRequests.last().quality)
+    assertEquals(1, emitted.size)
+
+    // 4. Sharing a video URL with auto-download disabled switches back to remembered 1080p and emits once.
+    vm.onCutSectionEnabledChanged(false)
+    vm.onAutoDownloadSharedChanged(false)
+    vm.onQualitySelected(VideoQuality.GIF)
+    vm.onSharedTextReceived("Watch this https://www.youtube.com/watch?v=shared1")
+    advanceUntilIdle()
+    assertEquals(VideoQuality.P1080, vm.uiState.value.selectedQuality)
+    assertEquals(2, emitted.size)
+
+    // 5. Switching to AUDIO also preserves lastVideoQuality.
+    vm.onQualitySelected(VideoQuality.BEST)
+    vm.onQualitySelected(VideoQuality.AUDIO)
+    advanceUntilIdle()
+    assertEquals(VideoQuality.AUDIO, vm.uiState.value.selectedQuality)
+    assertEquals(VideoQuality.BEST, vm.uiState.value.lastVideoQuality)
+    assertEquals(VideoQuality.BEST, settings.getLastVideoQuality())
+
+    eventJob.cancel()
+    stateJob.cancel()
+    scope.cancel()
+  }
 }
 
 private class FakeNetworkConnectivityMonitor(
@@ -1679,6 +1749,7 @@ private class FakeNetworkConnectivityMonitor(
 
 private class FakeSettingsStore : SettingsStore {
   private var selectedQuality = VideoQuality.P720
+  private var lastVideoQuality = VideoQuality.P720
   private var audioFormat = AudioFormat.M4A
   private var audioBitrate = AudioBitrate.AUTO
   private var subtitles = false
@@ -1703,7 +1774,18 @@ private class FakeSettingsStore : SettingsStore {
   private var customSearchSources: List<CustomSearchSource> = emptyList()
 
   override fun getSelectedQuality(): VideoQuality = selectedQuality
-  override fun setSelectedQuality(quality: VideoQuality) { selectedQuality = quality }
+  override fun setSelectedQuality(quality: VideoQuality) {
+    selectedQuality = quality
+    if (!quality.isAudioOnly && !quality.isGif) {
+      lastVideoQuality = quality
+    }
+  }
+  override fun getLastVideoQuality(): VideoQuality = lastVideoQuality
+  override fun setLastVideoQuality(quality: VideoQuality) {
+    if (!quality.isAudioOnly && !quality.isGif) {
+      lastVideoQuality = quality
+    }
+  }
 
   override fun getAudioFormat(): AudioFormat = audioFormat
   override fun setAudioFormat(format: AudioFormat) { audioFormat = format }

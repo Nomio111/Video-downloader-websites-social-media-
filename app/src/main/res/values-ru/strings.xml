@@ -87,6 +87,7 @@
     <string name="snackbar_queued_items">В очереди: %1$d</string>
     <string name="snackbar_removed_history">Убрано (файл сохранён)</string>
     <string name="snackbar_cleared_history">История очищена</string>
+    <string name="snackbar_auto_switched_from_gif">Ссылка не является GIF — формат автоматически переключён на %1$s</string>
     <string name="queue_summary_paused">Пауза • %1$d%%</string>
     <string name="queue_summary_downloading">Загрузка • %1$d%%</string>
     <string name="queue_view_btn">Очередь</string>
@@ -95,13 +96,14 @@
     <!-- Main Screen -->
     <string name="label_video_link">Ссылка на видео/сайт</string>
     <string name="placeholder_video_link">https://... или mp4/m3u8</string>
-    <string name="btn_open_in_browser">Открыть в браузере (поток)</string>
+    <string name="btn_open_in_browser">Открыть в браузере</string>
     <string name="btn_open_in_browser_detect_video">Открыть в браузере (видео)</string>
     <string name="btn_load_playlist">Плейлист</string>
     <string name="btn_loading_playlist">Загрузка списка...</string>
     <string name="initializing_engine">Запуск yt-dlp и FFmpeg...</string>
     <string name="engine_init_failed">Ошибка движка</string>
     <string name="loading_preview">Загрузка превью...</string>
+    <string name="estimated_download_size">Примерный размер (%1$s): ~%2$s</string>
     <string name="preview_unavailable">Превью недоступно</string>
     <string name="btn_retry_preview">Повторить</string>
     <string name="label_cut_fragment">Вырезать</string>
@@ -614,6 +616,9 @@
     <string name="player_launcher_icon_disabled">Иконка «Видеоплеер» скрыта из меню приложений</string>
     <string name="player_launcher_icon_failed">Не удалось изменить состояние иконки «Видеоплеер»</string>
     <string name="player_hub_add_shortcut">Ярлык на рабочий стол</string>
+    <string name="player_shortcut_prompt_title">Добавить ярлык видеоплеера?</string>
+    <string name="player_shortcut_prompt_body">Вынесите отдельную иконку «Видеоплеер» на рабочий стол, чтобы открывать видео и музыку в одно касание. Это также можно сделать позже через меню или Настройки.</string>
+    <string name="player_shortcut_prompt_add">Добавить</string>
     <string name="player_hub_remove_from_recent">Убрать из недавних</string>
     <string name="player_hub_reset_progress">Сбросить прогресс</string>
     <string name="player_background_audio">Фоновый звук</string>

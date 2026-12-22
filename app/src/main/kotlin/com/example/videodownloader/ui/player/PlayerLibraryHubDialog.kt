@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -159,6 +160,12 @@ fun PlayerLibraryHubDialog(
   var showCreatePlaylistDialog by remember { mutableStateOf(false) }
   var pendingAddUrisToPlaylist by remember { mutableStateOf<List<String>?>(null) }
   var pendingRenamePlaylist by remember { mutableStateOf<UserMediaPlaylist?>(null) }
+  var showShortcutPromptDialog by remember {
+    mutableStateOf(
+      !prefsStore.hasPromptedPlayerShortcut() &&
+        !PlayerShortcutHelper.isPlayerLauncherAliasEnabled(context),
+    )
+  }
 
   val mediaPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -752,6 +759,59 @@ fun PlayerLibraryHubDialog(
           },
         )
       }
+    }
+
+    if (showShortcutPromptDialog) {
+      AlertDialog(
+        onDismissRequest = {
+          prefsStore.markPlayerShortcutPrompted()
+          showShortcutPromptDialog = false
+        },
+        containerColor = HubBarBg,
+        titleContentColor = Color.White,
+        textContentColor = Color(0xFFD1D5DB),
+        icon = {
+          Box(
+            modifier =
+              Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF0A332C)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Image(
+              painter = painterResource(R.drawable.ic_player_shortcut_chibi_foreground),
+              contentDescription = stringResource(R.string.player_shortcut_label),
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+        },
+        title = { Text(stringResource(R.string.player_shortcut_prompt_title)) },
+        text = { Text(stringResource(R.string.player_shortcut_prompt_body)) },
+        confirmButton = {
+          Button(
+            onClick = {
+              prefsStore.markPlayerShortcutPrompted()
+              showShortcutPromptDialog = false
+              PlayerShortcutHelper.requestPinPlayerShortcutWithToast(context)
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = HubGreen, contentColor = Color.Black),
+          ) {
+            Text(stringResource(R.string.player_shortcut_prompt_add))
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = {
+              prefsStore.markPlayerShortcutPrompted()
+              showShortcutPromptDialog = false
+            },
+          ) {
+            Text(stringResource(R.string.action_later), color = HubMuted)
+          }
+        },
+      )
     }
 
     if (showCreatePlaylistDialog) {

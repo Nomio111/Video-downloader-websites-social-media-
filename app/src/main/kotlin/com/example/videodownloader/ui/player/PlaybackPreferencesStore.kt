@@ -150,6 +150,13 @@ class PlaybackPreferencesStore(context: Context) {
     prefs.edit().putBoolean(KEY_BACKGROUND_VIDEO_AUDIO, enabled).apply()
   }
 
+  fun hasPromptedPlayerShortcut(): Boolean =
+    prefs.getBoolean(KEY_PLAYER_SHORTCUT_PROMPTED, false)
+
+  fun markPlayerShortcutPrompted() {
+    prefs.edit().putBoolean(KEY_PLAYER_SHORTCUT_PROMPTED, true).apply()
+  }
+
   fun savePreferSoftwareDecoder(prefer: Boolean) {
     prefs.edit().putBoolean(KEY_SOFTWARE_DECODER, prefer).apply()
   }
@@ -457,6 +464,7 @@ class PlaybackPreferencesStore(context: Context) {
     private const val KEY_SOFTWARE_DECODER = "prefer_software_decoder"
     private const val KEY_SUBTITLE_SIZE = "subtitle_font_size_code"
     private const val KEY_BACKGROUND_VIDEO_AUDIO = "background_video_audio_enabled"
+    private const val KEY_PLAYER_SHORTCUT_PROMPTED = "player_shortcut_prompted"
     private const val KEY_PLAY_COUNTS_JSON = "play_counts_json"
     private const val KEY_RECENT_EXTERNALS_JSON = "recent_externals_json"
     private const val KEY_POSITIONS_JSON = "resume_positions_json"

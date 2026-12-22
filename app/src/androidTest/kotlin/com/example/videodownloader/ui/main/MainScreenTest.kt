@@ -113,7 +113,7 @@ class MainScreenTest {
       ),
     )
     composeTestRule.onNodeWithText("Open in Browser to detect video").assertExists()
-    composeTestRule.onNodeWithText("Open in Browser & detect streams").assertExists()
+    composeTestRule.onNodeWithText("Open in Browser").assertExists()
   }
 
   @Test

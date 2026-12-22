@@ -87,6 +87,7 @@
     <string name="snackbar_queued_items">Queued %1$d items</string>
     <string name="snackbar_removed_history">Removed from history (file kept)</string>
     <string name="snackbar_cleared_history">Cleared history (files kept)</string>
+    <string name="snackbar_auto_switched_from_gif">Not a GIF link — automatically switched to %1$s</string>
     <string name="queue_summary_paused">Paused • %1$d%%</string>
     <string name="queue_summary_downloading">Downloading • %1$d%%</string>
     <string name="queue_view_btn">View queue</string>
@@ -95,13 +96,14 @@
     <!-- Main Screen -->
     <string name="label_video_link">Video or website link</string>
     <string name="placeholder_video_link">https://... or .mp4 / .m3u8</string>
-    <string name="btn_open_in_browser">Open in Browser &amp; detect streams</string>
+    <string name="btn_open_in_browser">Open in Browser</string>
     <string name="btn_open_in_browser_detect_video">Open in Browser to detect video</string>
     <string name="btn_load_playlist">Load playlist</string>
     <string name="btn_loading_playlist">Loading playlist...</string>
     <string name="initializing_engine">Initializing yt-dlp and FFmpeg...</string>
     <string name="engine_init_failed">Failed to initialize engine</string>
     <string name="loading_preview">Loading preview &amp; quality sizes...</string>
+    <string name="estimated_download_size">Estimated size (%1$s): ~%2$s</string>
     <string name="preview_unavailable">Preview unavailable for this link</string>
     <string name="btn_retry_preview">Retry preview</string>
     <string name="label_cut_fragment">Cut fragment</string>
@@ -614,6 +616,9 @@
     <string name="player_launcher_icon_disabled">Video Player icon hidden from app drawer</string>
     <string name="player_launcher_icon_failed">Could not update the Video Player launcher icon</string>
     <string name="player_hub_add_shortcut">Add shortcut to home screen</string>
+    <string name="player_shortcut_prompt_title">Add Video Player shortcut?</string>
+    <string name="player_shortcut_prompt_body">Place a separate Video Player icon on your home screen for one-tap access to your videos and music. You can also do this later from the menu or Settings.</string>
+    <string name="player_shortcut_prompt_add">Add shortcut</string>
     <string name="player_hub_remove_from_recent">Remove from recent</string>
     <string name="player_hub_reset_progress">Reset progress</string>
     <string name="player_background_audio">Background audio</string>

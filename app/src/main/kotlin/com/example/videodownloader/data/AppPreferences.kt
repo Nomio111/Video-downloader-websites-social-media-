@@ -9,6 +9,9 @@ interface SettingsStore {
   fun getSelectedQuality(): VideoQuality
   fun setSelectedQuality(quality: VideoQuality)
 
+  fun getLastVideoQuality(): VideoQuality = VideoQuality.P720
+  fun setLastVideoQuality(quality: VideoQuality) = Unit
+
   fun getAudioFormat(): AudioFormat
   fun setAudioFormat(format: AudioFormat)
 
@@ -306,7 +309,25 @@ class AppPreferences(context: Context) : SettingsStore {
   }
 
   override fun setSelectedQuality(quality: VideoQuality) {
-    prefs.edit().putString(KEY_SELECTED_QUALITY, quality.name).apply()
+    prefs.edit().apply {
+      putString(KEY_SELECTED_QUALITY, quality.name)
+      if (!quality.isAudioOnly && !quality.isGif) {
+        putString(KEY_LAST_VIDEO_QUALITY, quality.name)
+      }
+    }.apply()
+  }
+
+  override fun getLastVideoQuality(): VideoQuality {
+    val raw = prefs.getString(KEY_LAST_VIDEO_QUALITY, null)
+    val saved = raw?.let { name -> VideoQuality.entries.firstOrNull { it.name == name } }
+    if (saved != null && !saved.isAudioOnly && !saved.isGif) return saved
+    val current = getSelectedQuality()
+    return if (!current.isAudioOnly && !current.isGif) current else VideoQuality.P720
+  }
+
+  override fun setLastVideoQuality(quality: VideoQuality) {
+    if (quality.isAudioOnly || quality.isGif) return
+    prefs.edit().putString(KEY_LAST_VIDEO_QUALITY, quality.name).apply()
   }
 
   override fun getAudioFormat(): AudioFormat {
@@ -877,6 +898,7 @@ class AppPreferences(context: Context) : SettingsStore {
 
   private companion object {
     const val KEY_SELECTED_QUALITY = "selected_quality"
+    const val KEY_LAST_VIDEO_QUALITY = "last_video_quality"
     const val KEY_AUDIO_FORMAT = "audio_format"
     const val KEY_SUBTITLES = "include_subtitles"
     const val KEY_AUTO_DOWNLOAD_SHARED = "auto_download_shared"

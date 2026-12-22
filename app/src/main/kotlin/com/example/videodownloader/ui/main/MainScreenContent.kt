@@ -362,75 +362,28 @@ internal fun MainScreenContent(
     snackbarHost = { if (showSnackbarHost) SnackbarHost(hostState = snackbarHostState) },
     bottomBar = bottomBar,
     topBar = {
-      TopAppBar(
-        title = {
-          val context = LocalContext.current
-          val currentIconStyle =
-            remember(context, showSettingsSheet) {
-              AppLauncherIconHelper.getCurrentStyle(context)
-            }
-          val logoRes =
-            if (currentIconStyle == AppLauncherIconStyle.CLASSIC) {
-              R.drawable.ic_topbar_classic_logo
-            } else {
-              R.drawable.ic_topbar_chibi_logo
-            }
-          Image(
-            painter = painterResource(id = logoRes),
-            contentDescription = stringResource(R.string.app_name),
-            contentScale = ContentScale.Crop,
-            modifier =
-              Modifier
-                .padding(start = 6.dp)
-                .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .border(
-                  width = 1.5.dp,
-                  color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.22f),
-                  shape = RoundedCornerShape(12.dp),
-                ),
-          )
+      val context = LocalContext.current
+      val currentIconStyle =
+        remember(context, showSettingsSheet) {
+          AppLauncherIconHelper.getCurrentStyle(context)
+        }
+      MainTopHeader(
+        iconStyle = currentIconStyle,
+        engineInitState = state.engineInitState,
+        engineVersion = state.engineVersion,
+        isDownloading = state.isDownloading,
+        isPaused = state.isPaused,
+        progressPercent = state.progressPercent,
+        watchLaterCount = state.watchLaterItems.size,
+        savedCount = state.downloadedItems.size,
+        queuedCount = state.queuedTasks.size,
+        onWatchLaterClicked = {
+          showWatchLaterSheet = true
+          onRefreshWatchLaterMetadata()
         },
-        colors =
-          TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-          ),
-        actions = {
-          IconButton(onClick = {
-            showWatchLaterSheet = true
-            onRefreshWatchLaterMetadata()
-          }) {
-            BadgedBox(
-              badge = {
-                if (state.watchLaterItems.isNotEmpty()) {
-                  Badge { Text(state.watchLaterItems.size.toString()) }
-                }
-              },
-            ) {
-              Icon(
-                Icons.Default.WatchLater,
-                contentDescription = stringResource(R.string.watch_later_title),
-              )
-            }
-          }
-          IconButton(onClick = { showBatchDialog = true }) {
-            Icon(
-              Icons.AutoMirrored.Filled.PlaylistAdd,
-              contentDescription = stringResource(R.string.action_batch_links),
-            )
-          }
-          IconButton(onClick = onOpenPlayerFromTopBar) {
-            Icon(
-              Icons.Default.PlayCircleOutline,
-              contentDescription = stringResource(R.string.action_open_player),
-            )
-          }
-          IconButton(onClick = { showSettingsSheet = true }) {
-            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
-          }
-        },
+        onBatchLinksClicked = { showBatchDialog = true },
+        onOpenPlayerClicked = onOpenPlayerFromTopBar,
+        onSettingsClicked = { showSettingsSheet = true },
       )
     },
   ) { innerPadding ->
@@ -803,11 +756,19 @@ internal fun MainScreenContent(
                 )
               },
             )
+            val isOnVideoQuality = !state.selectedQuality.isAudioOnly && !state.selectedQuality.isGif
             ExpandableToggleChip(
               label = moreLabel,
-              selected = !state.selectedQuality.isAudioOnly && !state.selectedQuality.isGif,
+              selected = isOnVideoQuality,
               expanded = moreQualitiesExpanded,
-              onClick = { moreQualitiesExpanded = !moreQualitiesExpanded },
+              onClick = {
+                if (!isOnVideoQuality) {
+                  onQualitySelected(rememberedVideoQuality)
+                  moreQualitiesExpanded = false
+                } else {
+                  moreQualitiesExpanded = !moreQualitiesExpanded
+                }
+              },
               contentDescription =
                 if (moreQualitiesExpanded) "Hide video qualities" else "Show video qualities",
             )
@@ -1920,13 +1881,63 @@ fun MainScreenPreview() {
       mimeType = "video/mp4",
       sizeBytes = 12_450_000L,
     )
-  VideoDownloaderTheme {
+  VideoDownloaderTheme(darkTheme = false, dynamicColor = false) {
     MainScreenContent(
       state =
         MainUiState(
           urlInput = "https://www.youtube.com/watch?v=example",
           engineVersion = "2026.12.06",
           engineInitState = EngineInitState.Ready,
+          completedBannerItem = sample,
+          downloadedItems = listOf(sample),
+        ),
+      snackbarHostState = remember { SnackbarHostState() },
+      onUrlChanged = {},
+      onPasteClicked = {},
+      onAcceptClipboardPaste = {},
+      onAcceptClipboardDownload = {},
+      onDismissClipboard = {},
+      onQualitySelected = {},
+      onAudioFormatSelected = {},
+      onIncludeSubtitlesChanged = {},
+      onAutoDownloadSharedChanged = {},
+      onUpdateChannelSelected = {},
+      onDownloadClicked = {},
+      onCancelClicked = {},
+      onRemoveFromQueue = {},
+      onDismissCompletedBanner = {},
+      onAttachCookiesClicked = {},
+      onClearCookiesClicked = {},
+      onUpdateEngineClicked = {},
+      onClearCacheClicked = {},
+      onOpenItem = {},
+      onShareItem = {},
+      onDeleteItem = {},
+    )
+  }
+}
+
+@Preview(name = "Main Screen Dark", showBackground = true, showSystemUi = true)
+@Composable
+fun MainScreenDarkPreview() {
+  val sample =
+    DownloadedItem(
+      id = "1",
+      fileName = "Sample_Video.mp4",
+      contentUri = "",
+      mimeType = "video/mp4",
+      sizeBytes = 12_450_000L,
+    )
+  VideoDownloaderTheme(darkTheme = true, dynamicColor = false) {
+    MainScreenContent(
+      state =
+        MainUiState(
+          urlInput = "https://www.youtube.com/watch?v=example",
+          engineVersion = "2026.12.23",
+          engineInitState = EngineInitState.Ready,
+          isDownloading = true,
+          progressPercent = 64f,
+          watchLaterItems = emptyList(),
           completedBannerItem = sample,
           downloadedItems = listOf(sample),
         ),

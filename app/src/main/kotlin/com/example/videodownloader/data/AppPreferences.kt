@@ -125,6 +125,18 @@ interface SettingsStore {
   fun getCustomSearchSources(): List<CustomSearchSource> = emptyList()
   fun setCustomSearchSources(sources: List<CustomSearchSource>) = Unit
 
+  fun getHiddenCinemaSources(): Set<String> = emptySet()
+  fun setHiddenCinemaSources(names: Set<String>) = Unit
+
+  fun getHiddenMusicSources(): Set<String> = emptySet()
+  fun setHiddenMusicSources(names: Set<String>) = Unit
+
+  fun getHiddenBookSources(): Set<String> = emptySet()
+  fun setHiddenBookSources(names: Set<String>) = Unit
+
+  fun getSourceLabelOverrides(): Map<String, String> = emptyMap()
+  fun setSourceLabelOverrides(overrides: Map<String, String>) = Unit
+
   fun hasPromptedNotificationPermission(): Boolean = false
   fun setPromptedNotificationPermission(prompted: Boolean) = Unit
 
@@ -641,6 +653,9 @@ class AppPreferences(context: Context) : SettingsStore {
     }
   }
 
+  private val _sourcesRevisionFlow = MutableStateFlow(0L)
+  val sourcesRevisionFlow: StateFlow<Long> = _sourcesRevisionFlow.asStateFlow()
+
   override fun getCustomSearchSources(): List<CustomSearchSource> =
     CustomSearchSourceCodec.decode(prefs.getString(KEY_CUSTOM_SEARCH_SOURCES, null))
 
@@ -650,6 +665,43 @@ class AppPreferences(context: Context) : SettingsStore {
       if (encoded.isBlank()) remove(KEY_CUSTOM_SEARCH_SOURCES) else putString(KEY_CUSTOM_SEARCH_SOURCES, encoded)
       apply()
     }
+    _sourcesRevisionFlow.value++
+  }
+
+  override fun getHiddenCinemaSources(): Set<String> =
+    prefs.getStringSet(KEY_HIDDEN_CINEMA_SOURCES, emptySet())?.toSet().orEmpty()
+
+  override fun setHiddenCinemaSources(names: Set<String>) {
+    prefs.edit().putStringSet(KEY_HIDDEN_CINEMA_SOURCES, names.toSet()).apply()
+    _sourcesRevisionFlow.value++
+  }
+
+  override fun getHiddenMusicSources(): Set<String> =
+    prefs.getStringSet(KEY_HIDDEN_MUSIC_SOURCES, emptySet())?.toSet().orEmpty()
+
+  override fun setHiddenMusicSources(names: Set<String>) {
+    prefs.edit().putStringSet(KEY_HIDDEN_MUSIC_SOURCES, names.toSet()).apply()
+    _sourcesRevisionFlow.value++
+  }
+
+  override fun getHiddenBookSources(): Set<String> =
+    prefs.getStringSet(KEY_HIDDEN_BOOK_SOURCES, emptySet())?.toSet().orEmpty()
+
+  override fun setHiddenBookSources(names: Set<String>) {
+    prefs.edit().putStringSet(KEY_HIDDEN_BOOK_SOURCES, names.toSet()).apply()
+    _sourcesRevisionFlow.value++
+  }
+
+  override fun getSourceLabelOverrides(): Map<String, String> =
+    SourceVisibilityHelper.decodeLabelOverrides(prefs.getString(KEY_SOURCE_LABEL_OVERRIDES, null))
+
+  override fun setSourceLabelOverrides(overrides: Map<String, String>) {
+    val encoded = SourceVisibilityHelper.encodeLabelOverrides(overrides)
+    prefs.edit().apply {
+      if (encoded.isBlank()) remove(KEY_SOURCE_LABEL_OVERRIDES) else putString(KEY_SOURCE_LABEL_OVERRIDES, encoded)
+      apply()
+    }
+    _sourcesRevisionFlow.value++
   }
 
   override fun hasPromptedNotificationPermission(): Boolean =
@@ -936,6 +988,10 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_OPDS_CATALOG_URL = "opds_catalog_url"
     const val KEY_OPDS_CATALOGS = "opds_catalogs_multi"
     const val KEY_CUSTOM_SEARCH_SOURCES = "custom_search_sources"
+    const val KEY_HIDDEN_CINEMA_SOURCES = "hidden_cinema_sources"
+    const val KEY_HIDDEN_MUSIC_SOURCES = "hidden_music_sources"
+    const val KEY_HIDDEN_BOOK_SOURCES = "hidden_book_sources"
+    const val KEY_SOURCE_LABEL_OVERRIDES = "source_label_overrides"
     const val KEY_PROMPTED_NOTIF_PERM = "prompted_notif_perm"
     const val KEY_BROWSER_DARK_MODE = "browser_dark_mode"
     const val KEY_PREFERRED_AUDIO_LANG = "preferred_audio_lang"

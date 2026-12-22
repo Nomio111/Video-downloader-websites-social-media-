@@ -234,7 +234,7 @@ class CinemaViewModel(
           if (mergedResults.isEmpty()) {
             val hint =
               if (stateSnapshot.fullLengthOnly) {
-                "No 10+ min videos found for \"$query\". Try turning off '10+ min' or opening Yandex search in Browser."
+                "No 10+ min videos found for \"$query\". Try turning off '10+ min' or opening DuckDuckGo search in Browser."
               } else {
                 "No videos found for \"$query\". Try another source or search in Browser."
               }

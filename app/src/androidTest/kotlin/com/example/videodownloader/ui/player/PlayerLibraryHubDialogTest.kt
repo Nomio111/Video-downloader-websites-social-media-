@@ -143,10 +143,10 @@ class PlayerLibraryHubDialogTest {
       )
     }
 
-    composeTestRule.onNodeWithText("Add Video Player shortcut?").assertExists()
-    composeTestRule.onNodeWithText("Add shortcut").assertExists()
+    composeTestRule.onNodeWithText("Add Video Player icon?").assertExists()
+    composeTestRule.onNodeWithText("Enable icon").assertExists()
     composeTestRule.onNodeWithText("Later").performClick()
     assertTrue(PlaybackPreferencesStore(composeTestRule.activity).hasPromptedPlayerShortcut())
-    composeTestRule.onNodeWithText("Add Video Player shortcut?").assertDoesNotExist()
+    composeTestRule.onNodeWithText("Add Video Player icon?").assertDoesNotExist()
   }
 }

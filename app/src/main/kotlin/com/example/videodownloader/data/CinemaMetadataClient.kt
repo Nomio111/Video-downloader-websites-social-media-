@@ -187,25 +187,42 @@ object CinemaJsonParser {
   }
 
   fun parseAniLibriaSearchJson(jsonText: String): List<CinemaSearchResult> {
-    val root = parseObj(jsonText) ?: return emptyList()
-    val list = root.array("list").ifEmpty { root.array("data") }
+    val trimmed = jsonText.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    val parsedValue = PlaylistJsonParser.JsonScanner(trimmed).parseValue()
+    // API v1 returns a top-level JSON array; legacy API v3 wraps items in {"list": [...]} / {"data": [...]}.
+    val list =
+      when (parsedValue) {
+        is PlaylistJsonParser.JsonValue.Arr -> parsedValue.items
+        is PlaylistJsonParser.JsonValue.Obj -> parsedValue.array("list").ifEmpty { parsedValue.array("data") }
+        else -> return emptyList()
+      }
     return list.mapNotNull { node ->
       val obj = node as? PlaylistJsonParser.JsonValue.Obj ?: return@mapNotNull null
       val id = obj.long("id")?.toString() ?: obj.string("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-      val names = obj.obj("names")
-      val ruName = names?.string("ru")?.trim()?.takeIf { it.isNotEmpty() }
-      val enName = names?.string("en")?.trim()?.takeIf { it.isNotEmpty() }
-      val title = ruName ?: enName ?: obj.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-      val year = obj.obj("season")?.int("year")?.takeIf { it > 0 }?.toString()
-        ?: obj.int("year")?.takeIf { it > 0 }?.toString()
+      // v1 uses name.main / name.english; v3 uses names.ru / names.en
+      val nameObj = obj.obj("name")
+      val namesObj = obj.obj("names")
+      val mainName = nameObj?.string("main")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: namesObj?.string("ru")?.trim()?.takeIf { it.isNotEmpty() }
+      val enName = nameObj?.string("english")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: namesObj?.string("en")?.trim()?.takeIf { it.isNotEmpty() }
+      val title = mainName ?: enName ?: obj.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+      val year = obj.int("year")?.takeIf { it > 0 }?.toString()
+        ?: obj.obj("season")?.int("year")?.takeIf { it > 0 }?.toString()
       val posterPath =
-        obj.obj("posters")?.obj("medium")?.string("url")
-          ?: obj.obj("posters")?.obj("small")?.string("url")
+        obj.obj("poster")?.obj("optimized")?.string("preview")
+          ?: obj.obj("poster")?.obj("optimized")?.string("src")
+          ?: obj.obj("poster")?.string("preview")
           ?: obj.obj("poster")?.string("src")
+          ?: obj.obj("posters")?.obj("medium")?.string("url")
+          ?: obj.obj("posters")?.obj("small")?.string("url")
       val thumb = resolveAniLibriaUrl(posterPath)
-      val episodesCount = obj.obj("player")?.obj("episodes")?.int("last")
+      val episodesCount =
+        obj.int("episodes_total")?.takeIf { it > 0 }
+          ?: obj.obj("player")?.obj("episodes")?.int("last")?.takeIf { it > 0 }
       val categoryLabel =
-        if (episodesCount != null && episodesCount > 0) "AniLibria • $episodesCount ep." else "AniLibria"
+        if (episodesCount != null) "AniLibria • $episodesCount ep." else "AniLibria"
 
       CinemaSearchResult(
         id = "al_$id",
@@ -225,17 +242,65 @@ object CinemaJsonParser {
   fun parseAniLibriaEpisodesJson(jsonText: String): List<CinemaSearchResult> {
     val obj = parseObj(jsonText) ?: return emptyList()
     val titleId = obj.long("id")?.toString() ?: obj.string("id")?.trim().orEmpty()
-    val names = obj.obj("names")
+    val nameObj = obj.obj("name")
+    val namesObj = obj.obj("names")
     val seriesName =
-      names?.string("ru")?.trim()?.takeIf { it.isNotEmpty() }
-        ?: names?.string("en")?.trim()?.takeIf { it.isNotEmpty() }
+      nameObj?.string("main")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: namesObj?.string("ru")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: nameObj?.string("english")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: namesObj?.string("en")?.trim()?.takeIf { it.isNotEmpty() }
         ?: "AniLibria"
     val posterPath =
-      obj.obj("posters")?.obj("medium")?.string("url")
+      obj.obj("poster")?.obj("optimized")?.string("preview")
+        ?: obj.obj("poster")?.string("src")
+        ?: obj.obj("posters")?.obj("medium")?.string("url")
         ?: obj.obj("posters")?.obj("small")?.string("url")
     val thumb = resolveAniLibriaUrl(posterPath)
-    val year = obj.obj("season")?.int("year")?.takeIf { it > 0 }?.toString()
+    val year = obj.int("year")?.takeIf { it > 0 }?.toString()
+      ?: obj.obj("season")?.int("year")?.takeIf { it > 0 }?.toString()
 
+    // API v1: top-level `episodes` array with direct `hls_1080` / `hls_720` / `hls_480` URLs.
+    val v1Episodes = obj.array("episodes")
+    if (v1Episodes.isNotEmpty()) {
+      return v1Episodes.mapIndexedNotNull { idx, node ->
+        val epObj = node as? PlaylistJsonParser.JsonValue.Obj ?: return@mapIndexedNotNull null
+        val epNum = epObj.int("ordinal") ?: epObj.int("sort_order") ?: (idx + 1)
+        val epName = epObj.string("name")?.trim()?.takeIf { it.isNotEmpty() }
+        val hlsUrl =
+          epObj.string("hls_1080")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: epObj.string("hls_720")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: epObj.string("hls_480")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return@mapIndexedNotNull null
+        val durationSec = epObj.int("duration")?.takeIf { it > 0 }
+        val epPreviewObj = epObj.obj("preview")
+        val previewUrl =
+          resolveAniLibriaUrl(
+            epPreviewObj?.obj("optimized")?.string("preview")
+              ?: epPreviewObj?.string("preview")
+              ?: epPreviewObj?.string("src"),
+          ) ?: thumb
+        val fullTitle =
+          if (epName != null) {
+            "$seriesName — $epNum серия ($epName)"
+          } else {
+            "$seriesName — $epNum серия"
+          }
+        CinemaSearchResult(
+          id = "al_${titleId}_$epNum",
+          title = fullTitle,
+          author = "AniLibria",
+          authorId = if (titleId.isNotEmpty()) "anilibria:$titleId" else null,
+          categoryLabel = "AniLibria • Аниме",
+          year = year,
+          durationSeconds = durationSec,
+          thumbnailUrl = previewUrl,
+          downloadUrl = hlsUrl,
+          sourceLabel = "AniLibria",
+        )
+      }.sortedBy { CinemaSeriesHelper.extractEpisodeNumber(it.title) ?: Int.MAX_VALUE }
+    }
+
+    // Legacy API v3 fallback shape: `player.list` with relative `hls.fhd/hd/sd` paths.
     val player = obj.obj("player") ?: return emptyList()
     val hostPrefix =
       player.string("host")
@@ -483,21 +548,30 @@ object CinemaMetadataClient {
     return CinemaJsonParser.parseRutubeJson(json)
   }
 
+  private val aniLibriaApiHosts = listOf("https://anilibria.top", "https://aniliberty.top")
+
   fun searchAniLibria(query: String): List<CinemaSearchResult> {
     val clean = query.trim()
     if (clean.isEmpty()) return emptyList()
-    val url =
-      "https://api.anilibria.tv/v3/title/search?search=${URLEncoder.encode(clean, "UTF-8")}&limit=12"
-    val json = fetchJsonText(url) ?: return emptyList()
-    return CinemaJsonParser.parseAniLibriaSearchJson(json)
+    val encoded = URLEncoder.encode(clean, "UTF-8")
+    for (host in aniLibriaApiHosts) {
+      val json = fetchJsonText("$host/api/v1/app/search/releases?query=$encoded") ?: continue
+      val parsed = CinemaJsonParser.parseAniLibriaSearchJson(json)
+      if (parsed.isNotEmpty()) return parsed
+    }
+    return emptyList()
   }
 
   fun fetchAniLibriaEpisodes(titleId: String): List<CinemaSearchResult> {
     val cleanId = titleId.trim()
     if (cleanId.isEmpty()) return emptyList()
-    val url = "https://api.anilibria.tv/v3/title?id=${URLEncoder.encode(cleanId, "UTF-8")}"
-    val json = fetchJsonText(url) ?: return emptyList()
-    return CinemaJsonParser.parseAniLibriaEpisodesJson(json)
+    val encodedId = URLEncoder.encode(cleanId, "UTF-8")
+    for (host in aniLibriaApiHosts) {
+      val json = fetchJsonText("$host/api/v1/anime/releases/$encodedId") ?: continue
+      val parsed = CinemaJsonParser.parseAniLibriaEpisodesJson(json)
+      if (parsed.isNotEmpty()) return parsed
+    }
+    return emptyList()
   }
 
   fun searchArchiveOrg(query: String): List<CinemaSearchResult> {
@@ -514,7 +588,11 @@ object CinemaMetadataClient {
   internal fun escapeLuceneQuery(raw: String): String =
     raw.replace(Regex("""([+\-&|!(){}\[\]^"~*?:\\/])"""), """\\$1""")
 
-  fun buildBrowserSearchUrl(query: String, category: CinemaCategory): String {
+  fun buildBrowserSearchUrl(
+    query: String,
+    category: CinemaCategory,
+    searchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
+  ): String {
     val clean = query.trim()
     val suffix =
       when (category) {
@@ -524,7 +602,7 @@ object CinemaMetadataClient {
       }
     val fullQuery =
       if (clean.isEmpty()) "смотреть фильмы аниме онлайн" else "$clean$suffix"
-    return "https://ya.ru/search/?text=${URLEncoder.encode(fullQuery, "UTF-8")}"
+    return "${searchEngine.queryUrlPrefix}${URLEncoder.encode(fullQuery, "UTF-8")}"
   }
 
   private fun fetchJsonText(urlStr: String): String? =

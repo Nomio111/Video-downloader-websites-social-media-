@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.R
+import com.example.videodownloader.VideoDownloaderApp
 import com.example.videodownloader.data.AudiobookChapter
 import com.example.videodownloader.data.BookCategory
 import com.example.videodownloader.data.BookFormat
@@ -93,6 +94,10 @@ import com.example.videodownloader.data.MangaChapter
 import com.example.videodownloader.data.MangaChapterLanguageFilter
 import com.example.videodownloader.data.MediaBookmarkCodec
 import com.example.videodownloader.data.SavedMediaKind
+import com.example.videodownloader.data.SourceVisibilityHelper
+import com.example.videodownloader.ui.common.EditableBuiltInSource
+import com.example.videodownloader.ui.common.ManageBuiltInSourcesDialog
+import com.example.videodownloader.ui.common.SourcesMenuActionButton
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.BookmarksBottomSheet
@@ -128,8 +133,20 @@ fun BooksScreen(
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   var showBookmarksSheet by remember { mutableStateOf(false) }
+  var showManageSourcesDialog by remember { mutableStateOf(false) }
   var formatExpanded by rememberSaveable { mutableStateOf(false) }
   var sourceExpanded by rememberSaveable { mutableStateOf(false) }
+
+  val appPrefs = remember(context) { (context.applicationContext as? VideoDownloaderApp)?.preferences }
+  val sourcesRevision by (appPrefs?.sourcesRevisionFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsStateWithLifecycle()
+  val hiddenBookNames = remember(appPrefs, sourcesRevision) { appPrefs?.getHiddenBookSources().orEmpty() }
+  val sourceLabelOverrides = remember(appPrefs, sourcesRevision) { appPrefs?.getSourceLabelOverrides().orEmpty() }
+  val editableBookSources =
+    remember {
+      BookSource.entries
+        .filter { it != BookSource.AUTO }
+        .map { EditableBuiltInSource(it.name, it.label) }
+    }
 
   LaunchedEffect(Unit) {
     viewModel.syncBookmarks()
@@ -163,6 +180,20 @@ fun BooksScreen(
               Icon(Icons.Default.Bookmarks, contentDescription = "Read later bookmarks")
             }
           }
+          SourcesMenuActionButton(
+            allSources = editableBookSources,
+            hiddenNames = hiddenBookNames,
+            labelOverrides = sourceLabelOverrides,
+            prefix = SourceVisibilityHelper.PREFIX_BOOK,
+            onOpenManageDialog = { showManageSourcesDialog = true },
+            onRestoreOne = { name -> appPrefs?.setHiddenBookSources(hiddenBookNames - name) },
+            onRestoreAll = {
+              appPrefs?.setHiddenBookSources(emptySet())
+              appPrefs?.setSourceLabelOverrides(
+                sourceLabelOverrides.filterKeys { !it.startsWith(SourceVisibilityHelper.PREFIX_BOOK) },
+              )
+            },
+          )
           IconButton(onClick = onOpenSettings) {
             Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
           }
@@ -293,19 +324,32 @@ fun BooksScreen(
           }
 
           ExpandableOptionsFlowRow(visible = sourceExpanded) {
-            BookSource.entries.forEach { source ->
-              val isSelected = source in state.selectedSources
-              FilterChip(
-                selected = isSelected,
-                onClick = {
-                  viewModel.onSourceSelected(source)
+            BookSource.entries
+              .filter { it == BookSource.AUTO || it.name !in hiddenBookNames }
+              .forEach { source ->
+                val isSelected = source in state.selectedSources
+                val label =
                   if (source == BookSource.AUTO) {
-                    sourceExpanded = false
+                    source.localizedLabel()
+                  } else {
+                    SourceVisibilityHelper.resolveLabel(
+                      SourceVisibilityHelper.PREFIX_BOOK,
+                      source.name,
+                      source.localizedLabel(),
+                      sourceLabelOverrides,
+                    )
                   }
-                },
-                label = { Text(source.localizedLabel()) },
-              )
-            }
+                FilterChip(
+                  selected = isSelected,
+                  onClick = {
+                    viewModel.onSourceSelected(source)
+                    if (source == BookSource.AUTO) {
+                      sourceExpanded = false
+                    }
+                  },
+                  label = { Text(label) },
+                )
+              }
           }
           if (state.failedSourceLabels.isNotEmpty()) {
             Text(
@@ -454,6 +498,30 @@ fun BooksScreen(
 
       item { Spacer(modifier = Modifier.height(16.dp)) }
     }
+  }
+
+  if (showManageSourcesDialog && appPrefs != null) {
+    ManageBuiltInSourcesDialog(
+      allSources = editableBookSources,
+      hiddenNames = hiddenBookNames,
+      labelOverrides = sourceLabelOverrides,
+      prefix = SourceVisibilityHelper.PREFIX_BOOK,
+      onHideSource = { name -> appPrefs.setHiddenBookSources(hiddenBookNames + name) },
+      onRestoreSource = { name -> appPrefs.setHiddenBookSources(hiddenBookNames - name) },
+      onRestoreAll = {
+        appPrefs.setHiddenBookSources(emptySet())
+        appPrefs.setSourceLabelOverrides(
+          sourceLabelOverrides.filterKeys { !it.startsWith(SourceVisibilityHelper.PREFIX_BOOK) },
+        )
+      },
+      onRenameSource = { enumName, newName ->
+        val next = sourceLabelOverrides.toMutableMap()
+        val k = SourceVisibilityHelper.key(SourceVisibilityHelper.PREFIX_BOOK, enumName)
+        if (newName == null) next.remove(k) else next[k] = newName
+        appPrefs.setSourceLabelOverrides(next)
+      },
+      onDismiss = { showManageSourcesDialog = false },
+    )
   }
 
   if (showBookmarksSheet) {

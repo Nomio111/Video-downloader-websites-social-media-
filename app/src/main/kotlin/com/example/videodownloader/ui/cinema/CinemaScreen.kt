@@ -83,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.R
+import com.example.videodownloader.VideoDownloaderApp
 import com.example.videodownloader.data.CinemaCategory
 import com.example.videodownloader.data.CinemaMetadataClient
 import com.example.videodownloader.data.CinemaSearchResult
@@ -91,8 +92,12 @@ import com.example.videodownloader.data.CinemaSource
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.MediaBookmarkCodec
 import com.example.videodownloader.data.MediaLanguagePreference
+import com.example.videodownloader.data.SourceVisibilityHelper
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.formatTimecode
+import com.example.videodownloader.ui.common.EditableBuiltInSource
+import com.example.videodownloader.ui.common.ManageBuiltInSourcesDialog
+import com.example.videodownloader.ui.common.SourcesMenuActionButton
 import com.example.videodownloader.ui.common.BookmarksBottomSheet
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
@@ -128,10 +133,22 @@ fun CinemaScreen(
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   var showBookmarksSheet by remember { mutableStateOf(false) }
+  var showManageSourcesDialog by remember { mutableStateOf(false) }
   var qualityOptionsExpanded by rememberSaveable { mutableStateOf(false) }
   var sourceExpanded by rememberSaveable { mutableStateOf(false) }
   var audioLangExpanded by rememberSaveable { mutableStateOf(false) }
   var subLangExpanded by rememberSaveable { mutableStateOf(false) }
+
+  val appPrefs = remember(context) { (context.applicationContext as? VideoDownloaderApp)?.preferences }
+  val sourcesRevision by (appPrefs?.sourcesRevisionFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsStateWithLifecycle()
+  val hiddenCinemaNames = remember(appPrefs, sourcesRevision) { appPrefs?.getHiddenCinemaSources().orEmpty() }
+  val sourceLabelOverrides = remember(appPrefs, sourcesRevision) { appPrefs?.getSourceLabelOverrides().orEmpty() }
+  val editableCinemaSources =
+    remember {
+      CinemaSource.entries
+        .filter { it != CinemaSource.AUTO }
+        .map { EditableBuiltInSource(it.name, it.label) }
+    }
 
   val bookmarkedIds = remember(state.bookmarks) { state.bookmarks.mapTo(HashSet()) { it.id } }
   val totalBookmarkUpdates = remember(state.bookmarks) { state.bookmarks.sumOf { it.newUpdatesCount } }
@@ -165,6 +182,22 @@ fun CinemaScreen(
               Icon(Icons.Default.Bookmarks, contentDescription = "Watch later bookmarks")
             }
           }
+          SourcesMenuActionButton(
+            allSources = editableCinemaSources,
+            hiddenNames = hiddenCinemaNames,
+            labelOverrides = sourceLabelOverrides,
+            prefix = SourceVisibilityHelper.PREFIX_CINEMA,
+            onOpenManageDialog = { showManageSourcesDialog = true },
+            onRestoreOne = { name ->
+              appPrefs?.setHiddenCinemaSources(hiddenCinemaNames - name)
+            },
+            onRestoreAll = {
+              appPrefs?.setHiddenCinemaSources(emptySet())
+              appPrefs?.setSourceLabelOverrides(
+                sourceLabelOverrides.filterKeys { !it.startsWith(SourceVisibilityHelper.PREFIX_CINEMA) },
+              )
+            },
+          )
           IconButton(onClick = onOpenSettings) {
             Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
           }
@@ -395,19 +428,32 @@ fun CinemaScreen(
           }
 
           ExpandableOptionsFlowRow(visible = sourceExpanded) {
-            CinemaSource.entries.forEach { source ->
-              val isSelected = source in state.selectedSources
-              FilterChip(
-                selected = isSelected,
-                onClick = {
-                  viewModel.onSourceSelected(source)
+            CinemaSource.entries
+              .filter { it == CinemaSource.AUTO || it.name !in hiddenCinemaNames }
+              .forEach { source ->
+                val isSelected = source in state.selectedSources
+                val label =
                   if (source == CinemaSource.AUTO) {
-                    sourceExpanded = false
+                    source.localizedLabel()
+                  } else {
+                    SourceVisibilityHelper.resolveLabel(
+                      SourceVisibilityHelper.PREFIX_CINEMA,
+                      source.name,
+                      source.localizedLabel(),
+                      sourceLabelOverrides,
+                    )
                   }
-                },
-                label = { Text(source.localizedLabel()) },
-              )
-            }
+                FilterChip(
+                  selected = isSelected,
+                  onClick = {
+                    viewModel.onSourceSelected(source)
+                    if (source == CinemaSource.AUTO) {
+                      sourceExpanded = false
+                    }
+                  },
+                  label = { Text(label) },
+                )
+              }
           }
           if (state.failedSourceLabels.isNotEmpty()) {
             Text(
@@ -556,6 +602,30 @@ fun CinemaScreen(
 
       item { Spacer(modifier = Modifier.height(16.dp)) }
     }
+  }
+
+  if (showManageSourcesDialog && appPrefs != null) {
+    ManageBuiltInSourcesDialog(
+      allSources = editableCinemaSources,
+      hiddenNames = hiddenCinemaNames,
+      labelOverrides = sourceLabelOverrides,
+      prefix = SourceVisibilityHelper.PREFIX_CINEMA,
+      onHideSource = { name -> appPrefs.setHiddenCinemaSources(hiddenCinemaNames + name) },
+      onRestoreSource = { name -> appPrefs.setHiddenCinemaSources(hiddenCinemaNames - name) },
+      onRestoreAll = {
+        appPrefs.setHiddenCinemaSources(emptySet())
+        appPrefs.setSourceLabelOverrides(
+          sourceLabelOverrides.filterKeys { !it.startsWith(SourceVisibilityHelper.PREFIX_CINEMA) },
+        )
+      },
+      onRenameSource = { enumName, newName ->
+        val next = sourceLabelOverrides.toMutableMap()
+        val k = SourceVisibilityHelper.key(SourceVisibilityHelper.PREFIX_CINEMA, enumName)
+        if (newName == null) next.remove(k) else next[k] = newName
+        appPrefs.setSourceLabelOverrides(next)
+      },
+      onDismiss = { showManageSourcesDialog = false },
+    )
   }
 
   if (showBookmarksSheet) {

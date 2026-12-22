@@ -50,7 +50,7 @@
     <string name="action_deselect_all">Сбросить</string>
     <string name="action_open_in_browser">В браузере</string>
     <string name="action_web_search">Веб-поиск</string>
-    <string name="action_search_yandex">Искать в браузере</string>
+    <string name="action_search_yandex">Искать в браузере (DuckDuckGo)</string>
     <string name="action_download_all">Скачать всё</string>
     <string name="action_rescan">Обновить</string>
 
@@ -613,12 +613,13 @@
     <string name="player_shortcut_pin_unsupported">Ваш лаунчер не поддерживает закрепление ярлыков. Включите отдельную иконку в меню приложений выше.</string>
     <string name="player_shortcut_pin_failed">Не удалось создать ярлык. Попробуйте включить отдельную иконку в меню приложений выше.</string>
     <string name="player_launcher_icon_enabled">Иконка «Видеоплеер» добавлена в меню приложений</string>
+    <string name="player_launcher_icon_enabled_no_badge">Отдельная иконка «Видеоплеер» (без подярлыка) добавлена в меню приложений — перетащите её на рабочий стол</string>
     <string name="player_launcher_icon_disabled">Иконка «Видеоплеер» скрыта из меню приложений</string>
     <string name="player_launcher_icon_failed">Не удалось изменить состояние иконки «Видеоплеер»</string>
     <string name="player_hub_add_shortcut">Ярлык на рабочий стол</string>
-    <string name="player_shortcut_prompt_title">Добавить ярлык видеоплеера?</string>
-    <string name="player_shortcut_prompt_body">Вынесите отдельную иконку «Видеоплеер» на рабочий стол, чтобы открывать видео и музыку в одно касание. Это также можно сделать позже через меню или Настройки.</string>
-    <string name="player_shortcut_prompt_add">Добавить</string>
+    <string name="player_shortcut_prompt_title">Добавить иконку видеоплеера?</string>
+    <string name="player_shortcut_prompt_body">Включить отдельную иконку «Видеоплеер» без маленького подярлыка в углу — она появится в меню приложений, и её можно вынести на рабочий стол.</string>
+    <string name="player_shortcut_prompt_add">Включить</string>
     <string name="player_hub_remove_from_recent">Убрать из недавних</string>
     <string name="player_hub_reset_progress">Сбросить прогресс</string>
     <string name="player_background_audio">Фоновый звук</string>
@@ -643,4 +644,21 @@
     <string name="settings_app_icon_classic">Классическая</string>
     <string name="settings_app_icon_updated">Иконка приложения обновлена</string>
     <string name="settings_app_icon_failed">Не удалось сменить иконку приложения</string>
+    <string name="header_status_ready">Движок готов</string>
+    <string name="header_status_downloading">Загрузка • %1$d%%</string>
+    <string name="header_status_paused">Пауза • %1$d%%</string>
+    <string name="header_status_saved_count">Сохранено файлов: %1$d</string>
+    <string name="header_status_queued_count">В очереди: %1$d</string>
+    <string name="sources_manage_title">Управление источниками</string>
+    <string name="sources_manage_menu">Редактировать источники</string>
+    <string name="sources_restore_hidden_menu">Вернуть скрытые (%1$d)</string>
+    <string name="sources_restore_all">Вернуть все оригинальные</string>
+    <string name="sources_restore_one">Вернуть: %1$s</string>
+    <string name="sources_built_in_header">Встроенные источники</string>
+    <string name="sources_hidden_header">Скрытые оригинальные</string>
+    <string name="sources_hidden_toast">Источник «%1$s» скрыт — вернуть можно через меню</string>
+    <string name="sources_restored_toast">Оригинальные источники восстановлены</string>
+    <string name="sources_edit_name_title">Переименовать источник</string>
+    <string name="sources_edit_name_label">Название</string>
+    <string name="sources_reset_name">Сбросить имя</string>
 </resources>

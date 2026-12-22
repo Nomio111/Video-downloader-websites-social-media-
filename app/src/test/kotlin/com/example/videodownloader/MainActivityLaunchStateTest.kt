@@ -48,7 +48,7 @@ class MainActivityLaunchStateTest {
   }
 
   @Test
-  fun warmShortcutLaunchOverDownloaderReturnsToDownloaderOnBack() {
+  fun warmShortcutLaunchOverDownloaderFinishesActivityOnBack() {
     val downloaderState = MainActivityLaunchState()
     val warmOutcome =
       downloaderState.applyIntent(
@@ -71,13 +71,8 @@ class MainActivityLaunchStateTest {
       )
     assertTrue(secondWarmOutcome.state.openedStandaloneOverDownloader)
 
-    val (afterBack, exitAction) = secondWarmOutcome.state.onExitStandalonePlayer()
-    assertEquals(StandaloneExitAction.RETURN_TO_DOWNLOADER, exitAction)
-    assertFalse(afterBack.launchStandalonePlayer)
-    assertFalse(afterBack.openedStandaloneOverDownloader)
-    assertFalse(afterBack.pendingOpenPlayerHub)
-    assertTrue(afterBack.pendingCloseStandalonePlayer)
-    assertFalse(afterBack.consumeCloseStandalonePlayer().pendingCloseStandalonePlayer)
+    val (_, exitAction) = secondWarmOutcome.state.onExitStandalonePlayer()
+    assertEquals(StandaloneExitAction.FINISH_ACTIVITY, exitAction)
   }
 
   @Test

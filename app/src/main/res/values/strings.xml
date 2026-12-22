@@ -50,7 +50,7 @@
     <string name="action_deselect_all">Deselect all</string>
     <string name="action_open_in_browser">Open in Browser</string>
     <string name="action_web_search">Web search</string>
-    <string name="action_search_yandex">Search in Browser (Yandex)</string>
+    <string name="action_search_yandex">Search in Browser (DuckDuckGo)</string>
     <string name="action_download_all">Download all</string>
     <string name="action_rescan">Rescan</string>
 
@@ -613,12 +613,13 @@
     <string name="player_shortcut_pin_unsupported">Your launcher does not support pinned shortcuts. Enable the separate app drawer icon above instead.</string>
     <string name="player_shortcut_pin_failed">Could not create the shortcut. Try enabling the separate app drawer icon above.</string>
     <string name="player_launcher_icon_enabled">Video Player icon enabled in app drawer</string>
+    <string name="player_launcher_icon_enabled_no_badge">Separate Video Player icon (no corner badge) added to app drawer — drag it to your home screen</string>
     <string name="player_launcher_icon_disabled">Video Player icon hidden from app drawer</string>
     <string name="player_launcher_icon_failed">Could not update the Video Player launcher icon</string>
     <string name="player_hub_add_shortcut">Add shortcut to home screen</string>
-    <string name="player_shortcut_prompt_title">Add Video Player shortcut?</string>
-    <string name="player_shortcut_prompt_body">Place a separate Video Player icon on your home screen for one-tap access to your videos and music. You can also do this later from the menu or Settings.</string>
-    <string name="player_shortcut_prompt_add">Add shortcut</string>
+    <string name="player_shortcut_prompt_title">Add Video Player icon?</string>
+    <string name="player_shortcut_prompt_body">Enable a separate Video Player icon with no corner badge in your app drawer so you can open videos and music in one tap. You can drag it to your home screen anytime.</string>
+    <string name="player_shortcut_prompt_add">Enable icon</string>
     <string name="player_hub_remove_from_recent">Remove from recent</string>
     <string name="player_hub_reset_progress">Reset progress</string>
     <string name="player_background_audio">Background audio</string>
@@ -643,4 +644,21 @@
     <string name="settings_app_icon_classic">Classic</string>
     <string name="settings_app_icon_updated">App icon updated</string>
     <string name="settings_app_icon_failed">Could not change the app icon</string>
+    <string name="header_status_ready">Engine ready</string>
+    <string name="header_status_downloading">Downloading • %1$d%%</string>
+    <string name="header_status_paused">Paused • %1$d%%</string>
+    <string name="header_status_saved_count">Saved files: %1$d</string>
+    <string name="header_status_queued_count">In queue: %1$d</string>
+    <string name="sources_manage_title">Manage sources</string>
+    <string name="sources_manage_menu">Edit sources</string>
+    <string name="sources_restore_hidden_menu">Restore hidden sources (%1$d)</string>
+    <string name="sources_restore_all">Restore all original sources</string>
+    <string name="sources_restore_one">Restore: %1$s</string>
+    <string name="sources_built_in_header">Built-in sources</string>
+    <string name="sources_hidden_header">Hidden original sources</string>
+    <string name="sources_hidden_toast">\"%1$s\" hidden — restore anytime from the menu</string>
+    <string name="sources_restored_toast">Original sources restored</string>
+    <string name="sources_edit_name_title">Rename source</string>
+    <string name="sources_edit_name_label">Display name</string>
+    <string name="sources_reset_name">Reset name</string>
 </resources>

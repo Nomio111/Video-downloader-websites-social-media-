@@ -794,7 +794,18 @@ fun PlayerLibraryHubDialog(
             onClick = {
               prefsStore.markPlayerShortcutPrompted()
               showShortcutPromptDialog = false
-              PlayerShortcutHelper.requestPinPlayerShortcutWithToast(context)
+              val enabledAlias = PlayerShortcutHelper.setPlayerLauncherAliasEnabled(context, true)
+              val msgRes =
+                if (enabledAlias) {
+                  R.string.player_launcher_icon_enabled_no_badge
+                } else {
+                  R.string.player_launcher_icon_failed
+                }
+              android.widget.Toast.makeText(
+                context,
+                context.getString(msgRes),
+                android.widget.Toast.LENGTH_LONG,
+              ).show()
             },
             colors = ButtonDefaults.buttonColors(containerColor = HubGreen, contentColor = Color.Black),
           ) {

@@ -159,8 +159,8 @@ class CinemaMetadataClientTest {
   fun browserSearchUrlIncludesCategoryIntent() {
     val animeUrl = CinemaMetadataClient.buildBrowserSearchUrl("Атака титанов", CinemaCategory.ANIME)
     val movieUrl = CinemaMetadataClient.buildBrowserSearchUrl("Интерстеллар", CinemaCategory.MOVIES)
-    assertTrue(animeUrl.startsWith("https://ya.ru/search/?text="))
-    assertTrue(movieUrl.startsWith("https://ya.ru/search/?text="))
+    assertTrue(animeUrl.startsWith("https://duckduckgo.com/?q="))
+    assertTrue(movieUrl.startsWith("https://duckduckgo.com/?q="))
   }
 
   @Test
@@ -272,6 +272,62 @@ class CinemaMetadataClientTest {
     assertEquals(2, episodes.size)
     assertEquals("https://cache.libria.fun/videos/ep1_fhd.m3u8", episodes[0].downloadUrl)
     assertEquals("https://cache.libria.fun/videos/ep2_hd.m3u8", episodes[1].downloadUrl)
+
+    // API v1 search array & episode list format (anilibria.top / aniliberty.top)
+    val v1SearchJson =
+      """
+      [
+        {
+          "id": 413,
+          "year": 2007,
+          "name": { "main": "Наруто Ураганные хроники", "english": "Naruto: Shippuuden" },
+          "episodes_total": 450,
+          "poster": {
+            "src": "/storage/releases/posters/413/poster.jpg",
+            "optimized": { "preview": "/storage/releases/posters/413/preview.webp" }
+          }
+        }
+      ]
+      """.trimIndent()
+    val v1Parsed = CinemaJsonParser.parseAniLibriaSearchJson(v1SearchJson)
+    assertEquals(1, v1Parsed.size)
+    assertEquals("al_413", v1Parsed[0].id)
+    assertEquals("Наруто Ураганные хроники", v1Parsed[0].title)
+    assertEquals("2007", v1Parsed[0].year)
+    assertEquals("AniLibria • 450 ep.", v1Parsed[0].categoryLabel)
+    assertEquals("https://anilibria.top/storage/releases/posters/413/preview.webp", v1Parsed[0].thumbnailUrl)
+    assertEquals("anilibria://413", v1Parsed[0].downloadUrl)
+
+    val v1ReleaseJson =
+      """
+      {
+        "id": 413,
+        "year": 2007,
+        "name": { "main": "Наруто Ураганные хроники" },
+        "episodes": [
+          {
+            "ordinal": 2,
+            "name": "Возвращение",
+            "duration": 1400,
+            "hls_720": "https://cache.libria.fun/ep2_720.m3u8",
+            "hls_480": "https://cache.libria.fun/ep2_480.m3u8"
+          },
+          {
+            "ordinal": 1,
+            "name": null,
+            "duration": 1380,
+            "hls_1080": "https://cache.libria.fun/ep1_1080.m3u8",
+            "hls_720": "https://cache.libria.fun/ep1_720.m3u8"
+          }
+        ]
+      }
+      """.trimIndent()
+    val v1Episodes = CinemaJsonParser.parseAniLibriaEpisodesJson(v1ReleaseJson)
+    assertEquals(2, v1Episodes.size)
+    assertEquals("https://cache.libria.fun/ep1_1080.m3u8", v1Episodes[0].downloadUrl)
+    assertEquals(1380, v1Episodes[0].durationSeconds)
+    assertEquals("https://cache.libria.fun/ep2_720.m3u8", v1Episodes[1].downloadUrl)
+    assertEquals(1400, v1Episodes[1].durationSeconds)
 
     val escaped = CinemaMetadataClient.escapeLuceneQuery("A+B: (C-1) / Test!")
     assertTrue(escaped.contains("\\+"))

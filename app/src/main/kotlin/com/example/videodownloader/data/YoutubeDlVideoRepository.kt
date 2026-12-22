@@ -965,25 +965,47 @@ class YoutubeDlVideoRepository(
                 .ifEmpty { executeSearchQuery("ytsearch10:$trimmed", processId) }
             }
             MusicSource.AUTO -> {
+              val hiddenMusic = settingsStore?.getHiddenMusicSources().orEmpty()
               val scTracks =
-                runCatching { executeSearchQuery("scsearch12:$trimmed", processId) }
-                  .onFailure { err ->
-                    if (err is CancellationException || err is YoutubeDL.CanceledException) throw err
-                  }
-                  .getOrDefault(emptyList())
-              if (scTracks.isNotEmpty()) {
-                scTracks
-              } else {
-                val deezerTracks =
-                  runCatching { MusicMetadataClient.searchDeezer(trimmed) }
-                    .getOrDefault(emptyList())
-                deezerTracks.ifEmpty {
-                  runCatching { executeSearchQuery("ytmsearch10:$trimmed", processId) }
+                if (MusicSource.SOUNDCLOUD.name !in hiddenMusic) {
+                  runCatching { executeSearchQuery("scsearch12:$trimmed", processId) }
                     .onFailure { err ->
                       if (err is CancellationException || err is YoutubeDL.CanceledException) throw err
                     }
                     .getOrDefault(emptyList())
-                    .ifEmpty { executeSearchQuery("ytsearch10:$trimmed", processId) }
+                } else {
+                  emptyList()
+                }
+              if (scTracks.isNotEmpty()) {
+                scTracks
+              } else {
+                val deezerTracks =
+                  if (MusicSource.DEEZER.name !in hiddenMusic) {
+                    runCatching { MusicMetadataClient.searchDeezer(trimmed) }
+                      .getOrDefault(emptyList())
+                  } else {
+                    emptyList()
+                  }
+                deezerTracks.ifEmpty {
+                  val ytTracks =
+                    if (MusicSource.YOUTUBE.name !in hiddenMusic) {
+                      runCatching { executeSearchQuery("ytmsearch10:$trimmed", processId) }
+                        .onFailure { err ->
+                          if (err is CancellationException || err is YoutubeDL.CanceledException) throw err
+                        }
+                        .getOrDefault(emptyList())
+                        .ifEmpty { executeSearchQuery("ytsearch10:$trimmed", processId) }
+                    } else {
+                      emptyList()
+                    }
+                  ytTracks.ifEmpty {
+                    if (MusicSource.ARCHIVE_AUDIO.name !in hiddenMusic) {
+                      runCatching { NewSearchClients.searchArchiveAudio(trimmed) }
+                        .getOrDefault(emptyList())
+                    } else {
+                      emptyList()
+                    }
+                  }
                 }
               }
             }
@@ -1083,6 +1105,7 @@ class YoutubeDlVideoRepository(
       val trimmed = query.trim()
       if (trimmed.isEmpty()) return@withContext CinemaSearchCollection()
 
+      var autoCustomResults: List<CinemaSearchResult> = emptyList()
       val rawResults =
         when (source) {
           CinemaSource.RUTUBE -> CinemaMetadataClient.searchRutube(trimmed)
@@ -1093,7 +1116,14 @@ class YoutubeDlVideoRepository(
           CinemaSource.YOUTUBE -> searchCinemaOnYouTube(trimmed, category)
           CinemaSource.CUSTOM -> searchCustomCinemaSources(trimmed)
           CinemaSource.AUTO -> {
+            val hiddenCinema = settingsStore?.getHiddenCinemaSources().orEmpty()
             val plan = AutoSearchPriority.planCinemaAuto(trimmed, category)
+            val activePrimary = plan.primarySources.filterNot { it.name in hiddenCinema }
+            val activeFallback = plan.fallbackSources.filterNot { it.name in hiddenCinema }
+            val includeCustom =
+              CinemaSource.CUSTOM.name !in hiddenCinema &&
+                settingsStore?.getCustomSearchSources().orEmpty().any { it.enabled }
+
             val fetchOne: suspend (CinemaSource) -> List<CinemaSearchResult> = { src ->
               when (src) {
                 CinemaSource.RUTUBE -> CinemaMetadataClient.searchRutube(trimmed)
@@ -1106,27 +1136,39 @@ class YoutubeDlVideoRepository(
                 CinemaSource.AUTO -> emptyList()
               }
             }
-            val primary =
-              MultiSourceSearchHelper.searchInParallel(
-                sources = plan.primarySources,
-                labelOf = { it.label },
-                dedupeKey = { "${it.title} ${it.sourceLabel}" },
-                fetch = fetchOne,
-              ).items
+            val primarySourcesToRun =
+              if (includeCustom) activePrimary + CinemaSource.CUSTOM else activePrimary
+            val primaryResults =
+              if (primarySourcesToRun.isNotEmpty()) {
+                MultiSourceSearchHelper.searchInParallel(
+                  sources = primarySourcesToRun,
+                  labelOf = { it.label },
+                  dedupeKey = { "${it.title} ${it.sourceLabel}" },
+                  fetch = fetchOne,
+                ).items
+              } else {
+                emptyList()
+              }
+            val customSourceNames =
+              settingsStore?.getCustomSearchSources().orEmpty().map { it.name }.toSet()
+            val (customItems, builtInPrimary) =
+              primaryResults.partition { it.sourceLabel in customSourceNames }
+            autoCustomResults = customItems
+
             val filteredPrimary =
-              CinemaJsonParser.filterAndRankResults(primary, category, fullLengthOnly)
-            if (filteredPrimary.size >= 3 || plan.fallbackSources.isEmpty()) {
-              primary
+              CinemaJsonParser.filterAndRankResults(builtInPrimary, category, fullLengthOnly)
+            if (filteredPrimary.size >= 3 || activeFallback.isEmpty()) {
+              builtInPrimary
             } else {
               val fallback =
                 MultiSourceSearchHelper.searchInParallel(
-                  sources = plan.fallbackSources,
+                  sources = activeFallback,
                   labelOf = { it.label },
                   dedupeKey = { "${it.title} ${it.sourceLabel}" },
                   fetch = fetchOne,
                 ).items
               MultiSourceSearchHelper.mergeRoundRobin(
-                perSourceResults = listOf(primary, fallback),
+                perSourceResults = listOf(builtInPrimary, fallback),
                 dedupeKey = { "${it.title} ${it.sourceLabel}" },
               )
             }
@@ -1135,10 +1177,11 @@ class YoutubeDlVideoRepository(
 
       CinemaSearchCollection(
         results =
-          if (source == CinemaSource.CUSTOM) {
-            rawResults
-          } else {
-            CinemaJsonParser.filterAndRankResults(rawResults, category, fullLengthOnly)
+          when (source) {
+            CinemaSource.CUSTOM -> rawResults
+            CinemaSource.AUTO ->
+              CinemaJsonParser.filterAndRankResults(rawResults, category, fullLengthOnly) + autoCustomResults
+            else -> CinemaJsonParser.filterAndRankResults(rawResults, category, fullLengthOnly)
           },
       )
     }
@@ -1302,47 +1345,59 @@ class YoutubeDlVideoRepository(
             )
           BookSource.AUTO ->
             coroutineScope {
+              val hiddenBooks = settingsStore?.getHiddenBookSources().orEmpty()
+              val allowOpds = BookSource.OPDS.name !in hiddenBooks && enabledOpds.isNotEmpty()
               when (category) {
                 BookCategory.MANGA -> {
-                  val mangaDexDeferred = async { BookMetadataClient.searchMangaDex(trimmed) }
+                  val mangaDexDeferred =
+                    if (BookSource.MANGADEX.name !in hiddenBooks) async { BookMetadataClient.searchMangaDex(trimmed) } else null
                   val archiveComicsDeferred =
-                    async { BookMetadataClient.searchArchiveOrgBooks("$trimmed comic") }
-                  mangaDexDeferred.await() + archiveComicsDeferred.await()
+                    if (BookSource.ARCHIVE.name !in hiddenBooks) async { BookMetadataClient.searchArchiveOrgBooks("$trimmed comic") } else null
+                  mangaDexDeferred?.await().orEmpty() + archiveComicsDeferred?.await().orEmpty()
                 }
                 BookCategory.BOOKS -> {
-                  val archiveDeferred = async { BookMetadataClient.searchArchiveOrgBooks(trimmed) }
-                  val openLibDeferred = async { BookMetadataClient.searchOpenLibrary(trimmed) }
+                  val archiveDeferred =
+                    if (BookSource.ARCHIVE.name !in hiddenBooks) async { BookMetadataClient.searchArchiveOrgBooks(trimmed) } else null
+                  val openLibDeferred =
+                    if (BookSource.OPEN_LIBRARY.name !in hiddenBooks) async { BookMetadataClient.searchOpenLibrary(trimmed) } else null
                   val opdsDeferred =
-                    if (enabledOpds.isNotEmpty()) {
+                    if (allowOpds) {
                       async { SearchProviderRegistry.searchEnabledOpdsCatalogs(trimmed, preferredFormat, settingsStore) }
                     } else {
                       null
                     }
-                  val base = opdsDeferred?.await().orEmpty() + archiveDeferred.await() + openLibDeferred.await()
-                  if (base.size >= 3) base else base + BookMetadataClient.searchGutendex(trimmed)
+                  val base = opdsDeferred?.await().orEmpty() + archiveDeferred?.await().orEmpty() + openLibDeferred?.await().orEmpty()
+                  if (base.size >= 3 || BookSource.GUTENDEX.name in hiddenBooks) base else base + BookMetadataClient.searchGutendex(trimmed)
                 }
                 BookCategory.AUDIOBOOKS -> {
-                  val libriDeferred = async { BookMetadataClient.searchLibriVox(trimmed) }
-                  val iaAudioDeferred = async { BookMetadataClient.searchArchiveOrgAudiobooks(trimmed) }
-                  val podDeferred = async { NewSearchClients.searchItunesPodcasts(trimmed, limit = 8) }
-                  libriDeferred.await() + iaAudioDeferred.await() + podDeferred.await()
+                  val libriDeferred =
+                    if (BookSource.LIBRIVOX.name !in hiddenBooks) async { BookMetadataClient.searchLibriVox(trimmed) } else null
+                  val iaAudioDeferred =
+                    if (BookSource.ARCHIVE.name !in hiddenBooks) async { BookMetadataClient.searchArchiveOrgAudiobooks(trimmed) } else null
+                  val podDeferred =
+                    if (BookSource.PODCASTS.name !in hiddenBooks) async { NewSearchClients.searchItunesPodcasts(trimmed, limit = 8) } else null
+                  libriDeferred?.await().orEmpty() + iaAudioDeferred?.await().orEmpty() + podDeferred?.await().orEmpty()
                 }
                 BookCategory.ALL -> {
-                  val mangaDeferred = async { BookMetadataClient.searchMangaDex(trimmed) }
-                  val archiveDeferred = async { BookMetadataClient.searchArchiveOrgBooks(trimmed) }
-                  val openLibDeferred = async { BookMetadataClient.searchOpenLibrary(trimmed) }
-                  val libriDeferred = async { BookMetadataClient.searchLibriVox(trimmed) }
+                  val mangaDeferred =
+                    if (BookSource.MANGADEX.name !in hiddenBooks) async { BookMetadataClient.searchMangaDex(trimmed) } else null
+                  val archiveDeferred =
+                    if (BookSource.ARCHIVE.name !in hiddenBooks) async { BookMetadataClient.searchArchiveOrgBooks(trimmed) } else null
+                  val openLibDeferred =
+                    if (BookSource.OPEN_LIBRARY.name !in hiddenBooks) async { BookMetadataClient.searchOpenLibrary(trimmed) } else null
+                  val libriDeferred =
+                    if (BookSource.LIBRIVOX.name !in hiddenBooks) async { BookMetadataClient.searchLibriVox(trimmed) } else null
                   val opdsDeferred =
-                    if (enabledOpds.isNotEmpty()) {
+                    if (allowOpds) {
                       async { SearchProviderRegistry.searchEnabledOpdsCatalogs(trimmed, preferredFormat, settingsStore) }
                     } else {
                       null
                     }
                   opdsDeferred?.await().orEmpty() +
-                    mangaDeferred.await() +
-                    archiveDeferred.await() +
-                    openLibDeferred.await() +
-                    libriDeferred.await()
+                    mangaDeferred?.await().orEmpty() +
+                    archiveDeferred?.await().orEmpty() +
+                    openLibDeferred?.await().orEmpty() +
+                    libriDeferred?.await().orEmpty()
                 }
               }
             }

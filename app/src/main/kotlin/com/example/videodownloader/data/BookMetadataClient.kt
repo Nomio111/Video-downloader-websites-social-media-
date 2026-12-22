@@ -845,7 +845,11 @@ object BookMetadataClient {
     return pages.takeIf { it.imageUrls.isNotEmpty() }
   }
 
-  fun buildBrowserSearchUrl(query: String, category: BookCategory): String {
+  fun buildBrowserSearchUrl(
+    query: String,
+    category: BookCategory,
+    searchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
+  ): String {
     val clean = query.trim()
     val suffix =
       when (category) {
@@ -856,7 +860,7 @@ object BookMetadataClient {
       }
     val fullQuery =
       if (clean.isEmpty()) "читать книги мангу онлайн" else "$clean$suffix"
-    return "https://ya.ru/search/?text=${URLEncoder.encode(fullQuery, "UTF-8")}"
+    return "${searchEngine.queryUrlPrefix}${URLEncoder.encode(fullQuery, "UTF-8")}"
   }
 
   private fun fetchJsonText(

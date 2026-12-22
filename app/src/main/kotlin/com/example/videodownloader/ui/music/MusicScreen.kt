@@ -72,14 +72,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.R
+import com.example.videodownloader.VideoDownloaderApp
 import com.example.videodownloader.data.AudioBitrate
 import com.example.videodownloader.data.AudioFormat
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.MusicSearchResult
 import com.example.videodownloader.data.MusicSource
+import com.example.videodownloader.data.SourceVisibilityHelper
 import com.example.videodownloader.data.formatTimecode
+import com.example.videodownloader.ui.common.EditableBuiltInSource
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
+import com.example.videodownloader.ui.common.ManageBuiltInSourcesDialog
+import com.example.videodownloader.ui.common.SourcesMenuActionButton
 import com.example.videodownloader.ui.common.formatMusicSourcesLabel
 import com.example.videodownloader.ui.common.QueueStatusSummaryCard
 import com.example.videodownloader.ui.common.ScrollableChipRow
@@ -108,9 +113,21 @@ fun MusicScreen(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
+  var showManageSourcesDialog by remember { mutableStateOf(false) }
   var formatExpanded by rememberSaveable { mutableStateOf(false) }
   var bitrateExpanded by rememberSaveable { mutableStateOf(false) }
   var sourceExpanded by rememberSaveable { mutableStateOf(false) }
+
+  val appPrefs = remember(context) { (context.applicationContext as? VideoDownloaderApp)?.preferences }
+  val sourcesRevision by (appPrefs?.sourcesRevisionFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsStateWithLifecycle()
+  val hiddenMusicNames = remember(appPrefs, sourcesRevision) { appPrefs?.getHiddenMusicSources().orEmpty() }
+  val sourceLabelOverrides = remember(appPrefs, sourcesRevision) { appPrefs?.getSourceLabelOverrides().orEmpty() }
+  val editableMusicSources =
+    remember {
+      MusicSource.entries
+        .filter { it != MusicSource.AUTO }
+        .map { EditableBuiltInSource(it.name, it.label) }
+    }
 
   LaunchedEffect(Unit) {
     viewModel.syncPreferences()
@@ -129,6 +146,20 @@ fun MusicScreen(
           )
         },
         actions = {
+          SourcesMenuActionButton(
+            allSources = editableMusicSources,
+            hiddenNames = hiddenMusicNames,
+            labelOverrides = sourceLabelOverrides,
+            prefix = SourceVisibilityHelper.PREFIX_MUSIC,
+            onOpenManageDialog = { showManageSourcesDialog = true },
+            onRestoreOne = { name -> appPrefs?.setHiddenMusicSources(hiddenMusicNames - name) },
+            onRestoreAll = {
+              appPrefs?.setHiddenMusicSources(emptySet())
+              appPrefs?.setSourceLabelOverrides(
+                sourceLabelOverrides.filterKeys { !it.startsWith(SourceVisibilityHelper.PREFIX_MUSIC) },
+              )
+            },
+          )
           IconButton(onClick = onOpenSettings) {
             Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
           }
@@ -292,19 +323,32 @@ fun MusicScreen(
           }
 
           ExpandableOptionsFlowRow(visible = sourceExpanded) {
-            MusicSource.entries.forEach { source ->
-              val isSelected = source in state.selectedSources
-              FilterChip(
-                selected = isSelected,
-                onClick = {
-                  viewModel.onMusicSourceSelected(source)
+            MusicSource.entries
+              .filter { it == MusicSource.AUTO || it.name !in hiddenMusicNames }
+              .forEach { source ->
+                val isSelected = source in state.selectedSources
+                val label =
                   if (source == MusicSource.AUTO) {
-                    sourceExpanded = false
+                    source.localizedLabel()
+                  } else {
+                    SourceVisibilityHelper.resolveLabel(
+                      SourceVisibilityHelper.PREFIX_MUSIC,
+                      source.name,
+                      source.localizedLabel(),
+                      sourceLabelOverrides,
+                    )
                   }
-                },
-                label = { Text(source.localizedLabel()) },
-              )
-            }
+                FilterChip(
+                  selected = isSelected,
+                  onClick = {
+                    viewModel.onMusicSourceSelected(source)
+                    if (source == MusicSource.AUTO) {
+                      sourceExpanded = false
+                    }
+                  },
+                  label = { Text(label) },
+                )
+              }
           }
           if (state.failedSourceLabels.isNotEmpty()) {
             Text(
@@ -436,6 +480,30 @@ fun MusicScreen(
 
       item { Spacer(modifier = Modifier.height(16.dp)) }
     }
+  }
+
+  if (showManageSourcesDialog && appPrefs != null) {
+    ManageBuiltInSourcesDialog(
+      allSources = editableMusicSources,
+      hiddenNames = hiddenMusicNames,
+      labelOverrides = sourceLabelOverrides,
+      prefix = SourceVisibilityHelper.PREFIX_MUSIC,
+      onHideSource = { name -> appPrefs.setHiddenMusicSources(hiddenMusicNames + name) },
+      onRestoreSource = { name -> appPrefs.setHiddenMusicSources(hiddenMusicNames - name) },
+      onRestoreAll = {
+        appPrefs.setHiddenMusicSources(emptySet())
+        appPrefs.setSourceLabelOverrides(
+          sourceLabelOverrides.filterKeys { !it.startsWith(SourceVisibilityHelper.PREFIX_MUSIC) },
+        )
+      },
+      onRenameSource = { enumName, newName ->
+        val next = sourceLabelOverrides.toMutableMap()
+        val k = SourceVisibilityHelper.key(SourceVisibilityHelper.PREFIX_MUSIC, enumName)
+        if (newName == null) next.remove(k) else next[k] = newName
+        appPrefs.setSourceLabelOverrides(next)
+      },
+      onDismiss = { showManageSourcesDialog = false },
+    )
   }
 }
 

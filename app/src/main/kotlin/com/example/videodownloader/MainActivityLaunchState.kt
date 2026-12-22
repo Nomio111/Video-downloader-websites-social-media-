@@ -85,16 +85,7 @@ internal data class MainActivityLaunchState(
     copy(pendingCloseStandalonePlayer = false)
 
   fun onExitStandalonePlayer(): Pair<MainActivityLaunchState, StandaloneExitAction> =
-    if (openedStandaloneOverDownloader) {
-      copy(
-        launchStandalonePlayer = false,
-        openedStandaloneOverDownloader = false,
-        pendingOpenPlayerHub = false,
-        pendingCloseStandalonePlayer = true,
-      ) to StandaloneExitAction.RETURN_TO_DOWNLOADER
-    } else {
-      this to StandaloneExitAction.FINISH_ACTIVITY
-    }
+    this to StandaloneExitAction.FINISH_ACTIVITY
 
   fun writeToBundle(outState: Bundle) {
     outState.putBoolean(KEY_LAUNCH_STANDALONE_PLAYER, launchStandalonePlayer)

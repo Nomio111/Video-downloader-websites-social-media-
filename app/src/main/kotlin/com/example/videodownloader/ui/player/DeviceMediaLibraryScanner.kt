@@ -145,6 +145,43 @@ object DeviceMediaLibraryHelper {
     return source.sortedByDescending { it.dateAddedMs }.take(maxCount)
   }
 
+  fun continueWatchingVideos(
+    allVideos: List<DeviceMediaItem>,
+    recentWatchedUris: List<String>,
+    savedPositions: Map<String, Long>,
+    positionUpdatedAtMs: Map<String, Long> = emptyMap(),
+    excludedUris: Set<String> = emptySet(),
+    maxCount: Int = 10,
+  ): List<DeviceMediaItem> {
+    if (allVideos.isEmpty() || maxCount <= 0) return emptyList()
+    val visibleVideos =
+      if (excludedUris.isEmpty()) allVideos else allVideos.filterNot { it.contentUri in excludedUris }
+    if (visibleVideos.isEmpty()) return emptyList()
+    val byUri = visibleVideos.associateBy { it.contentUri }
+    val result = linkedMapOf<String, DeviceMediaItem>()
+    for (uri in recentWatchedUris) {
+      val video = byUri[uri] ?: continue
+      result.putIfAbsent(video.contentUri, video)
+      if (result.size >= maxCount) return result.values.toList()
+    }
+    val withProgress =
+      visibleVideos
+        .filter { (savedPositions[it.contentUri] ?: 0L) > 0L && it.contentUri !in result }
+        .sortedWith(
+          compareByDescending<DeviceMediaItem> { positionUpdatedAtMs[it.contentUri] ?: 0L }
+            .thenByDescending { it.dateAddedMs },
+        )
+    for (video in withProgress) {
+      result.putIfAbsent(video.contentUri, video)
+      if (result.size >= maxCount) return result.values.toList()
+    }
+    for (video in visibleVideos.sortedByDescending { it.dateAddedMs }) {
+      result.putIfAbsent(video.contentUri, video)
+      if (result.size >= maxCount) return result.values.toList()
+    }
+    return result.values.toList()
+  }
+
   fun computeResumeProgressFraction(savedPositionMs: Long, durationMs: Long): Float {
     if (savedPositionMs <= 0L || durationMs <= 0L) return 0f
     return (savedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)

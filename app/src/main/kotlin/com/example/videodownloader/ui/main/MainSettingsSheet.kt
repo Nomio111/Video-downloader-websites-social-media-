@@ -42,11 +42,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -188,7 +188,6 @@ import com.example.videodownloader.ui.player.ExternalMediaResolver
 import com.example.videodownloader.ui.player.InAppMediaPlayerDialog
 import com.example.videodownloader.ui.player.IncomingExternalMedia
 import com.example.videodownloader.ui.player.PlaybackPreferencesStore
-import com.example.videodownloader.ui.player.PinPlayerShortcutResult
 import com.example.videodownloader.ui.player.PlayerFormatHelper
 import com.example.videodownloader.ui.player.PlayerShortcutHelper
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
@@ -376,6 +375,9 @@ internal fun EngineSettingsSheet(
   onDeleteItemsBulk: (List<DownloadedItem>) -> Unit = {},
 ) {
   val context = LocalContext.current
+  var appIconStyle by remember(context) {
+    mutableStateOf(AppLauncherIconHelper.getCurrentStyle(context))
+  }
   var playerLauncherIconEnabled by remember(context) {
     mutableStateOf(PlayerShortcutHelper.isPlayerLauncherAliasEnabled(context))
   }
@@ -396,6 +398,7 @@ internal fun EngineSettingsSheet(
   var customUaInput by rememberSaveable(state.browserCustomUserAgent) { mutableStateOf(state.browserCustomUserAgent) }
 
   var appearanceExpanded by rememberSaveable { mutableStateOf(true) }
+  var playerShortcutExpanded by rememberSaveable { mutableStateOf(false) }
   var downloadsExpanded by rememberSaveable { mutableStateOf(true) }
   var networkExpanded by rememberSaveable { mutableStateOf(false) }
   var browserExpanded by rememberSaveable { mutableStateOf(false) }
@@ -407,7 +410,13 @@ internal fun EngineSettingsSheet(
 
   val defaultSummary = stringResource(R.string.settings_summary_default)
   val appearanceSummary =
-    "${state.themeMode.localizedLabel()} вЂў ${state.appLanguage.localizedLabel()}"
+    "${state.themeMode.localizedLabel()} • ${state.appLanguage.localizedLabel()}"
+  val playerShortcutSummary =
+    if (playerLauncherIconEnabled) {
+      stringResource(R.string.settings_player_shortcut_summary_on)
+    } else {
+      stringResource(R.string.settings_player_shortcut_summary_off)
+    }
   val downloadsSummary =
     buildList {
       if (state.downloadFolderUri != null) {
@@ -416,7 +425,7 @@ internal fun EngineSettingsSheet(
         add(defaultSummary)
       }
       if (state.removeSponsors) add("SponsorBlock")
-    }.joinToString(" вЂў ")
+    }.joinToString(" • ")
   val proxySummaryTag =
     when {
       state.proxyUrl.isBlank() -> null
@@ -443,10 +452,10 @@ internal fun EngineSettingsSheet(
       proxySummaryTag?.let(::add)
       limitSummaryTag?.let(::add)
       add("${state.concurrentFragments}x")
-      if (state.wifiOnlyDownloads) add("WiвЂ‘Fi")
+      if (state.wifiOnlyDownloads) add("Wi‑Fi")
       scheduleSummaryTag?.let(::add)
       if (state.chargingOnlyDownloads) add(stringResource(R.string.settings_summary_charging))
-    }.joinToString(" вЂў ").ifEmpty { defaultSummary }
+    }.joinToString(" • ").ifEmpty { defaultSummary }
   val booksSummary =
     when {
       state.opdsCatalogs.isEmpty() -> defaultSummary
@@ -459,12 +468,12 @@ internal fun EngineSettingsSheet(
     buildList {
       add("v${state.currentAppVersion}")
       state.availableAppUpdate?.let { add(it.tagName) }
-    }.joinToString(" вЂў ")
+    }.joinToString(" • ")
   val engineSummary =
     buildList {
       add(state.engineVersion ?: stringResource(R.string.settings_ytdlp_unknown))
       if (state.hasCookies) add(stringResource(R.string.settings_summary_cookies))
-    }.joinToString(" вЂў ")
+    }.joinToString(" • ")
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
     Column(
@@ -536,12 +545,51 @@ internal fun EngineSettingsSheet(
           }
         }
       }
-      HorizontalDivider()
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.settings_app_icon_label), style = MaterialTheme.typography.bodyLarge)
         Text(
-          text = stringResource(R.string.settings_player_shortcut_section),
-          style = MaterialTheme.typography.titleSmall,
+          stringResource(R.string.settings_app_icon_desc),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          AppLauncherIconStyle.entries.forEach { iconStyle ->
+            FilterChip(
+              selected = appIconStyle == iconStyle,
+              onClick = {
+                if (appIconStyle != iconStyle) {
+                  if (AppLauncherIconHelper.setStyle(context, iconStyle)) {
+                    appIconStyle = iconStyle
+                    Toast.makeText(
+                      context,
+                      context.getString(R.string.settings_app_icon_updated),
+                      Toast.LENGTH_SHORT,
+                    ).show()
+                  } else {
+                    Toast.makeText(
+                      context,
+                      context.getString(R.string.settings_app_icon_failed),
+                      Toast.LENGTH_LONG,
+                    ).show()
+                  }
+                }
+              },
+              label = { Text(stringResource(iconStyle.labelRes)) },
+            )
+          }
+        }
+      }
+      }
+
+      SettingsAccordionSection(
+        title = stringResource(R.string.settings_player_shortcut_section),
+        summary = playerShortcutSummary,
+        expanded = playerShortcutExpanded,
+        onToggle = { playerShortcutExpanded = !playerShortcutExpanded },
+      ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -569,34 +617,28 @@ internal fun EngineSettingsSheet(
                     R.string.player_launcher_icon_disabled
                   }
                 Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+              } else {
+                Toast.makeText(
+                  context,
+                  context.getString(R.string.player_launcher_icon_failed),
+                  Toast.LENGTH_LONG,
+                ).show()
               }
             },
           )
         }
         FilledTonalButton(
-          onClick = {
-            val result = PlayerShortcutHelper.requestPinPlayerShortcut(context)
-            val msgRes =
-              when (result) {
-                PinPlayerShortcutResult.REQUESTED -> R.string.player_shortcut_pin_requested
-                PinPlayerShortcutResult.UNSUPPORTED,
-                PinPlayerShortcutResult.FAILED,
-                -> R.string.player_shortcut_pin_unsupported
-              }
-            Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_LONG).show()
-          },
+          onClick = { PlayerShortcutHelper.requestPinPlayerShortcutWithToast(context) },
           modifier = Modifier.fillMaxWidth(),
         ) {
           Icon(
-            Icons.Default.AddToHomeScreen,
+            Icons.AutoMirrored.Filled.AddToHomeScreen,
             contentDescription = null,
             modifier = Modifier.size(18.dp),
           )
           Spacer(modifier = Modifier.width(8.dp))
           Text(stringResource(R.string.settings_player_pin_shortcut_button))
         }
-      }
-
       }
 
       SettingsAccordionSection(
@@ -921,7 +963,7 @@ internal fun EngineSettingsSheet(
 
       SettingsAccordionSection(
         title = stringResource(R.string.settings_sec_browser),
-        summary = "${state.browserSearchEngine.localizedLabel()} вЂў ${state.browserUserAgentProfile.localizedLabel()}",
+        summary = "${state.browserSearchEngine.localizedLabel()} • ${state.browserUserAgentProfile.localizedLabel()}",
         expanded = browserExpanded,
         onToggle = { browserExpanded = !browserExpanded },
       ) {
@@ -1809,113 +1851,3 @@ internal fun EngineSettingsSheet(
     )
   }
 }
-
-@Composable
-internal fun SettingsAccordionSection(
-  title: String,
-  summary: String,
-  expanded: Boolean,
-  onToggle: () -> Unit,
-  content: @Composable () -> Unit,
-) {
-  Card(
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-      Row(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.titleSmall,
-          color = MaterialTheme.colorScheme.primary,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = summary,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-          textAlign = androidx.compose.ui.text.style.TextAlign.End,
-        )
-        Icon(
-          imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(20.dp),
-        )
-      }
-      AnimatedVisibility(visible = expanded) {
-        Column(
-          modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          content()
-        }
-      }
-    }
-  }
-}
-
-@Composable
-internal fun ScheduleHourStepper(
-  label: String,
-  hour: Int,
-  onHourChange: (Int) -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val formatted = String.format(java.util.Locale.US, "%02d:00", ((hour % 24) + 24) % 24)
-  Card(
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    modifier = modifier,
-  ) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { onHourChange(hour - 1) }, modifier = Modifier.size(32.dp)) {
-          Icon(Icons.Default.Remove, contentDescription = "Decrease hour", modifier = Modifier.size(18.dp))
-        }
-        Text(
-          text = formatted,
-          style = MaterialTheme.typography.titleSmall,
-          modifier = Modifier.padding(horizontal = 4.dp),
-        )
-        IconButton(onClick = { onHourChange(hour + 1) }, modifier = Modifier.size(32.dp)) {
-          Icon(Icons.Default.Add, contentDescription = "Increase hour", modifier = Modifier.size(18.dp))
-        }
-      }
-    }
-  }
-}
-
-@Composable
-internal fun CookiesHelpDialog(onDismiss: () -> Unit) {
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(stringResource(R.string.cookies_help_title)) },
-    text = {
-      Text(stringResource(R.string.cookies_help_body))
-    },
-    confirmButton = {
-      TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_got_it)) }
-    },
-  )
-}
-

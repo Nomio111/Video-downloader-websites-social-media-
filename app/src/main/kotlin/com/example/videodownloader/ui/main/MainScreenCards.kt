@@ -248,7 +248,7 @@ internal fun VideoPreviewCard(
     listOfNotNull(
       durationLabel,
       preview.uploader?.takeIf { it.isNotBlank() },
-    ).joinToString(" вЂў ")
+    ).joinToString(" • ")
 
   Card(
     modifier = Modifier.fillMaxWidth(),
@@ -488,9 +488,9 @@ internal fun ActiveQueueSection(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
-              val rangeTag = task.options.timeRange?.let { " вЂў ${it.displayLabel()}" }.orEmpty()
-              val sponsorTag = if (task.options.removeSponsors) " вЂў SponsorBlock" else ""
-              val folderTag = task.options.customSubfolder?.let { " вЂў $it" }.orEmpty()
+              val rangeTag = task.options.timeRange?.let { " • ${it.displayLabel()}" }.orEmpty()
+              val sponsorTag = if (task.options.removeSponsors) " • SponsorBlock" else ""
+              val folderTag = task.options.customSubfolder?.let { " • $it" }.orEmpty()
               Text(
                 text = "${task.options.quality.localizedLabel()}$rangeTag$sponsorTag$folderTag",
                 style = MaterialTheme.typography.labelSmall,
@@ -698,7 +698,7 @@ internal fun DownloadedItemCard(
           overflow = TextOverflow.Ellipsis,
         )
         Text(
-          text = "${formatFileSize(item.sizeBytes)} вЂў ${item.savedLocation}",
+          text = "${formatFileSize(item.sizeBytes)} • ${item.savedLocation}",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,

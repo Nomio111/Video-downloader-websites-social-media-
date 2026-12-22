@@ -15,6 +15,7 @@ import android.provider.Settings
 import android.util.Rational
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -137,50 +139,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Pure formatting & playback option helpers for the built-in Media3 player. */
-object PlayerFormatHelper {
-  val SPEED_OPTIONS: List<Float> = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
-
-  fun supportsInAppPlayback(mimeType: String): Boolean {
-    val normalized = mimeType.lowercase()
-    return normalized.startsWith("video/") || normalized.startsWith("audio/")
-  }
-
-  fun nextPlaybackSpeed(current: Float): Float {
-    val idx = SPEED_OPTIONS.indexOfFirst { kotlin.math.abs(it - current) < 0.01f }
-    return if (idx < 0 || idx == SPEED_OPTIONS.lastIndex) {
-      SPEED_OPTIONS.first()
-    } else {
-      SPEED_OPTIONS[idx + 1]
-    }
-  }
-
-  fun formatSpeedLabel(speed: Float): String =
-    when {
-      kotlin.math.abs(speed - 1.0f) < 0.01f -> "1x"
-      kotlin.math.abs(speed - 2.0f) < 0.01f -> "2x"
-      else -> "${speed}x"
-    }
-
-  fun formatPlayerTimeMs(ms: Long): String {
-    val totalSeconds = (ms.coerceAtLeast(0L)) / 1000L
-    val hours = totalSeconds / 3600L
-    val minutes = (totalSeconds % 3600L) / 60L
-    val seconds = totalSeconds % 60L
-    return if (hours > 0L) {
-      String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
-    } else {
-      String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
-    }
-  }
-
-  fun previousIndex(currentIndex: Int, size: Int): Int? =
-    if (size > 1 && currentIndex > 0) currentIndex - 1 else null
-
-  fun nextIndex(currentIndex: Int, size: Int): Int? =
-    if (size > 1 && currentIndex in 0 until size - 1) currentIndex + 1 else null
-}
-
-/** Full-screen built-in video/audio player powered by Media3 ExoPlayer. */
 @OptIn(UnstableApi::class)
 @Composable
 fun InAppMediaPlayerDialog(
@@ -221,11 +179,21 @@ fun InAppMediaPlayerDialog(
   val latestOnSelectItem by rememberUpdatedState(onSelectItem)
 
   var preferSoftwareDecoder by remember { mutableStateOf(initialSettings.preferSoftwareDecoder) }
+  var backgroundVideoAudioEnabled by remember { mutableStateOf(initialSettings.backgroundVideoAudioEnabled) }
+  val latestBackgroundVideoAudioEnabled by rememberUpdatedState(backgroundVideoAudioEnabled)
   var isInPipMode by remember { mutableStateOf(false) }
 
+  val isStreamItem = StreamPlaybackHelper.isStreamItemId(item.id)
+  val streamRequest = remember(item.id) { if (isStreamItem) StreamPlaybackBridge.get(item.id) else null }
+
   val exoPlayer =
-    remember(preferSoftwareDecoder) {
-      buildExoPlayer(context, preferSoftwareDecoder)
+    remember(preferSoftwareDecoder, streamRequest?.userAgent, streamRequest?.headers) {
+      buildExoPlayer(
+        context = context,
+        preferSoftwareDecoder = preferSoftwareDecoder,
+        streamUserAgent = streamRequest?.userAgent,
+        streamHeaders = streamRequest?.headers.orEmpty(),
+      )
     }
 
   var isPlaying by remember { mutableStateOf(true) }
@@ -453,10 +421,12 @@ fun InAppMediaPlayerDialog(
     markAMs = null
     markBMs = null
     countedPlayForKey = null
-    prefsStore.saveLastWatchedUri(item.contentUri)
-    if (ExternalMediaHelper.isExternalItemId(item.id)) {
-      prefsStore.recordRecentExternal(item)
-      recentExternals = prefsStore.loadRecentExternals()
+    if (!StreamPlaybackHelper.isStreamItemId(item.id)) {
+      prefsStore.saveLastWatchedUri(item.contentUri)
+      if (ExternalMediaHelper.isExternalItemId(item.id)) {
+        prefsStore.recordRecentExternal(item)
+        recentExternals = prefsStore.loadRecentExternals()
+      }
     }
     // Clear track overrides from previous item so languages/subtitles don't leak across files.
     exoPlayer.trackSelectionParameters =
@@ -466,7 +436,15 @@ fun InAppMediaPlayerDialog(
         .clearOverridesOfType(C.TRACK_TYPE_TEXT)
         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
         .build()
-    val mediaItem = MediaItem.fromUri(Uri.parse(item.contentUri))
+    val mediaItem =
+      MediaItem.Builder()
+        .setUri(Uri.parse(item.contentUri))
+        .apply {
+          if (StreamPlaybackHelper.isStreamItemId(item.id) && item.mimeType.isNotBlank()) {
+            setMimeType(item.mimeType)
+          }
+        }
+        .build()
     if (savedPos > 0L) {
       exoPlayer.setMediaItem(mediaItem, savedPos)
     } else {
@@ -595,13 +573,22 @@ fun InAppMediaPlayerDialog(
             }
           }
           Lifecycle.Event.ON_PAUSE -> {
-            if (!inPip && !isAudioOnly) {
+            val keepPlayingInBackground = isAudioOnly || latestBackgroundVideoAudioEnabled
+            if (!inPip && !keepPlayingInBackground) {
               saveCurrentPosition(latestItemKey)
               exoPlayer.pause()
             }
           }
           Lifecycle.Event.ON_STOP -> {
-            if (isAudioOnly && (exoPlayer.isPlaying || exoPlayer.playWhenReady) && !latestHasError) {
+            val shouldHandoff =
+              BackgroundAudioBridge.shouldHandoffToBackground(
+                isAudioOnly = isAudioOnly,
+                backgroundVideoAudioEnabled = latestBackgroundVideoAudioEnabled,
+                inPipMode = inPip,
+                shouldKeepPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady,
+                hasError = latestHasError,
+              )
+            if (shouldHandoff) {
               val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
               saveCurrentPosition(latestItemKey)
               BackgroundAudioBridge.start(
@@ -614,7 +601,8 @@ fun InAppMediaPlayerDialog(
                     playbackSpeed = latestPlaybackSpeed,
                     repeatCycle = latestRepeatCycle,
                     shuffleEnabled = latestShuffleEnabled,
-                    artworkBytes = audioArtworkBytes,
+                    artworkBytes = if (isAudioOnly) audioArtworkBytes else null,
+                    disableVideoTrack = !isAudioOnly,
                   ),
               )
               exoPlayer.pause()
@@ -1103,6 +1091,30 @@ fun InAppMediaPlayerDialog(
                   Icons.AutoMirrored.Filled.QueueMusic,
                   contentDescription = stringResource(R.string.player_playlist_title, playlist.size),
                   tint = Color.White,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
+            if (!isAudioOnly) {
+              IconButton(
+                onClick = {
+                  val next = !backgroundVideoAudioEnabled
+                  backgroundVideoAudioEnabled = next
+                  prefsStore.saveBackgroundVideoAudioEnabled(next)
+                  val msgRes =
+                    if (next) {
+                      R.string.player_background_audio_on
+                    } else {
+                      R.string.player_background_audio_off
+                    }
+                  Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.size(34.dp),
+              ) {
+                Icon(
+                  Icons.Default.Headphones,
+                  contentDescription = stringResource(R.string.player_background_audio),
+                  tint = if (backgroundVideoAudioEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
                   modifier = Modifier.size(20.dp),
                 )
               }
@@ -1704,26 +1716,3 @@ fun InAppMediaPlayerDialog(
     }
   }
 }
-
-@OptIn(UnstableApi::class)
-private fun buildExoPlayer(context: Context, preferSoftwareDecoder: Boolean): ExoPlayer {
-  val renderersFactory =
-    DefaultRenderersFactory(context).apply {
-      setEnableDecoderFallback(true)
-      if (preferSoftwareDecoder) {
-        setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
-          MediaCodecSelector.DEFAULT
-            .getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
-            .sortedBy { info -> if (PlayerErrorHelper.isSoftwareCodecName(info.name)) 0 else 1 }
-        }
-      }
-    }
-  return ExoPlayer.Builder(context, renderersFactory).build()
-}
-
-private tailrec fun Context.findActivity(): Activity? =
-  when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-  }

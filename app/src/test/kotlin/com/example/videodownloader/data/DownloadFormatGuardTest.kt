@@ -124,6 +124,32 @@ class DownloadFormatGuardTest {
     assertNull(result.options.documentExtension)
     assertFalse(result.options.includeSubtitles)
     assertFalse(result.options.removeSponsors)
+    assertNull(result.options.timeRange)
+    assertTrue(result.options.allowDirectFallback)
+  }
+
+  @Test
+  fun queryBasedGifUrl_forcesGifEvenWhenAudioAndTimeRangeSelected() {
+    val input =
+      DownloadRequestOptions(
+        url = "https://cdn.example.com/media?id=42&format=gif",
+        quality = VideoQuality.AUDIO,
+        audioFormat = AudioFormat.MP3,
+        isDirectAudioFile = true,
+        includeSubtitles = true,
+        removeSponsors = true,
+        timeRange = DownloadTimeRange(startSeconds = 0L, endSeconds = 10L),
+        allowDirectFallback = false,
+      )
+
+    val result = DownloadFormatGuard.normalizeAndVerify(input)
+    assertTrue(result.autoCorrected)
+    assertEquals(VideoQuality.GIF, result.options.quality)
+    assertTrue(result.options.isDirectGifFile)
+    assertFalse(result.options.isDirectAudioFile)
+    assertFalse(result.options.includeSubtitles)
+    assertFalse(result.options.removeSponsors)
+    assertNull(result.options.timeRange)
     assertTrue(result.options.allowDirectFallback)
   }
 

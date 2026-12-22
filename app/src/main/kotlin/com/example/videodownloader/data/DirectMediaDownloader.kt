@@ -280,6 +280,29 @@ object DirectMediaDownloader {
       ?.value
   }
 
+  /** Probes whether [url] responds with `Content-Type: image/gif` (following redirects). */
+  fun isGifContentType(url: String, headers: DownloadHttpHeaders?): Boolean =
+    runCatching {
+      var currentUrl = url
+      repeat(MAX_REDIRECTS) {
+        val conn = openConnection(currentUrl, headers, rangeHeader = null)
+        try {
+          val code = conn.responseCode
+          if (code in 300..399) {
+            val location = conn.getHeaderField("Location")?.takeIf { it.isNotBlank() } ?: return false
+            currentUrl = URL(URL(currentUrl), location).toString()
+            return@repeat
+          }
+          if (code !in 200..299) return false
+          val contentType = conn.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+          return contentType == "image/gif" || contentType.contains("image/gif")
+        } finally {
+          conn.disconnect()
+        }
+      }
+      false
+    }.getOrDefault(false)
+
   private fun isNonMediaContentType(contentType: String): Boolean {
     if (contentType.isBlank()) return false
     return contentType.startsWith("text/") ||

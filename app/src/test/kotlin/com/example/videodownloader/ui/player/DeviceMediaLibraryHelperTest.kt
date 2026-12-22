@@ -80,6 +80,44 @@ class DeviceMediaLibraryHelperTest {
   }
 
   @Test
+  fun continueWatchingVideos_prioritizesMruThenSavedPositionsThenRecent() {
+    val v1 = item("u1", "oldest.mp4", "Download", addedMs = 100L)
+    val v2 = item("u2", "middle.mp4", "Download", addedMs = 200L)
+    val v3 = item("u3", "newest.mp4", "Download", addedMs = 300L)
+    val v4 = item("u4", "watched.mp4", "Download", addedMs = 50L)
+    val v5 = item("u5", "resumed.mp4", "Download", addedMs = 60L)
+
+    val ordered =
+      DeviceMediaLibraryHelper.continueWatchingVideos(
+        allVideos = listOf(v1, v2, v3, v4, v5),
+        recentWatchedUris = listOf("u4", "missing", "u4", "u2"),
+        savedPositions = mapOf("u5" to 10_000L, "u2" to 5_000L, "u1" to 2_000L),
+        positionUpdatedAtMs = mapOf("u5" to 900L, "u1" to 1_200L, "u2" to 500L),
+        maxCount = 4,
+      )
+    assertEquals(listOf("u4", "u2", "u1", "u5"), ordered.map { it.contentUri })
+
+    val fallbackOnly =
+      DeviceMediaLibraryHelper.continueWatchingVideos(
+        allVideos = listOf(v1, v2, v3),
+        recentWatchedUris = emptyList(),
+        savedPositions = emptyMap(),
+        maxCount = 10,
+      )
+    assertEquals(listOf("u3", "u2", "u1"), fallbackOnly.map { it.contentUri })
+
+    val excluded =
+      DeviceMediaLibraryHelper.continueWatchingVideos(
+        allVideos = listOf(v1, v2, v3, v4),
+        recentWatchedUris = listOf("u4", "u2"),
+        savedPositions = mapOf("u1" to 2_000L),
+        excludedUris = setOf("u4", "u1"),
+        maxCount = 10,
+      )
+    assertEquals(listOf("u2", "u3"), excluded.map { it.contentUri })
+  }
+
+  @Test
   fun playlistCrudHelpers_createAddRemoveRenameDelete() {
     val step1 = DeviceMediaLibraryHelper.createPlaylist(emptyList(), "Anime", listOf("u1"), id = "p1", nowMs = 100L)
     assertEquals(1, step1.size)

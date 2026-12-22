@@ -6,6 +6,7 @@ import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.AppBackupCodec
 import com.example.videodownloader.data.AppBackupSnapshot
 import com.example.videodownloader.data.AppLanguage
+import com.example.videodownloader.data.AppPreferences
 import com.example.videodownloader.data.AppReleaseInfo
 import com.example.videodownloader.data.AppThemeMode
 import com.example.videodownloader.data.AppUpdateDownloadEvent
@@ -17,6 +18,7 @@ import com.example.videodownloader.data.BrowserSearchEngine
 import com.example.videodownloader.data.BrowserUserAgentProfile
 import com.example.videodownloader.data.DEFAULT_CONCURRENT_FRAGMENTS
 import com.example.videodownloader.data.DownloadArchiveHelper
+import com.example.videodownloader.data.DownloadFormatGuard
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.normalizeConcurrentFragments
 import com.example.videodownloader.data.DownloadPathHelper
@@ -52,6 +54,8 @@ import com.example.videodownloader.data.TimeRangeParseResult
 import com.example.videodownloader.data.TimeRangeParser
 import com.example.videodownloader.data.UrlParser
 import com.example.videodownloader.data.VideoPreviewInfo
+import com.example.videodownloader.data.WatchLaterHelper
+import com.example.videodownloader.data.WatchLaterItem
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.VideoRepository
 import com.example.videodownloader.data.formatDownloadError
@@ -75,244 +79,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-enum class HistoryMediaFilter(val label: String) {
-  ALL("All"),
-  VIDEO("Video"),
-  AUDIO("Audio"),
-  BOOKS("Books"),
-  GIF("GIF"),
-  ;
-
-  fun matches(item: DownloadedItem): Boolean =
-    when (this) {
-      ALL -> true
-      VIDEO -> item.mimeType.startsWith("video/")
-      AUDIO -> item.mimeType.startsWith("audio/")
-      GIF -> item.mimeType.startsWith("image/")
-      BOOKS ->
-        !item.mimeType.startsWith("video/") &&
-          !item.mimeType.startsWith("audio/") &&
-          !item.mimeType.startsWith("image/")
-    }
-}
-
-sealed interface PendingDuplicatePrompt {
-  data class Single(
-    val options: DownloadRequestOptions,
-    val clearInputIfIdle: Boolean,
-    val normalizedInputUrl: String?,
-    val inQueue: Boolean,
-  ) : PendingDuplicatePrompt
-
-  data class Batch(
-    val newOptions: List<DownloadRequestOptions>,
-    val duplicateOptions: List<DownloadRequestOptions>,
-    val inQueueCount: Int,
-  ) : PendingDuplicatePrompt
-}
-
-data class MainUiState(
-  val urlInput: String = "",
-  val clipboardSuggestionUrl: String? = null,
-  val selectedQuality: VideoQuality = VideoQuality.P720,
-  val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
-  val selectedAudioBitrate: AudioBitrate = AudioBitrate.AUTO,
-  val includeSubtitles: Boolean = false,
-  val selectedAudioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
-  val selectedSubtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
-  val removeSponsors: Boolean = false,
-  val embedAudioMetadata: Boolean = true,
-  val embedLyrics: Boolean = true,
-  val wifiOnlyDownloads: Boolean = false,
-  val downloadFolderUri: String? = null,
-  val downloadFolderLabel: String? = null,
-  val autoDownloadShared: Boolean = false,
-  val isCutSectionEnabled: Boolean = false,
-  val cutStartInput: String = "",
-  val cutEndInput: String = "",
-  val customDownloadTitleInput: String = "",
-  val customDownloadSubfolderInput: String = "",
-  val scheduleEnabled: Boolean = false,
-  val scheduleStartHour: Int = 1,
-  val scheduleEndHour: Int = 7,
-  val chargingOnlyDownloads: Boolean = false,
-  val stripTrackingParams: Boolean = true,
-  val browserSearchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
-  val browserUserAgentProfile: BrowserUserAgentProfile = BrowserUserAgentProfile.MOBILE,
-  val browserCustomUserAgent: String = "",
-  val concurrentFragments: Int = DEFAULT_CONCURRENT_FRAGMENTS,
-  val skipDuplicatesEnabled: Boolean = true,
-  val confirmBeforeDelete: Boolean = true,
-  val archiveCount: Int = 0,
-  val pendingDuplicatePrompt: PendingDuplicatePrompt? = null,
-  val pendingBatchUrlsDraft: String? = null,
-  val isProcessingLocalMedia: Boolean = false,
-  val backupStatusMessage: String? = null,
-  val updateChannel: EngineUpdateChannel = EngineUpdateChannel.STABLE,
-  val engineVersion: String? = null,
-  val engineInitState: EngineInitState = EngineInitState.Initializing,
-  val isDownloading: Boolean = false,
-  val isPaused: Boolean = false,
-  val activeTask: QueuedDownloadTask? = null,
-  val pausedTask: PausedDownloadTask? = null,
-  val queuedTasks: List<QueuedDownloadTask> = emptyList(),
-  val progressPercent: Float = 0f,
-  val etaSeconds: Long = -1L,
-  val statusMessage: String? = null,
-  val errorMessage: String? = null,
-  val lastFailedUrl: String? = null,
-  val lastFailedOrigin: DownloadOrigin? = null,
-  val canRetryLastFailed: Boolean = false,
-  val isUpdatingEngine: Boolean = false,
-  val isClearingCache: Boolean = false,
-  val hasCookies: Boolean = false,
-  val useBrowserCookies: Boolean = true,
-  val isLoadingPlaylist: Boolean = false,
-  val playlistPreview: PlaylistInfo? = null,
-  val selectedPlaylistEntryUrls: Set<String> = emptySet(),
-  val isLoadingPreview: Boolean = false,
-  val videoPreview: VideoPreviewInfo? = null,
-  val previewError: Boolean = false,
-  val currentAppVersion: String = "1.0",
-  val autoCheckAppUpdates: Boolean = true,
-  val isCheckingAppUpdate: Boolean = false,
-  val availableAppUpdate: AppReleaseInfo? = null,
-  val showAppUpdateDialog: Boolean = false,
-  val appUpdateCheckStatus: String? = null,
-  val isDownloadingAppUpdate: Boolean = false,
-  val appUpdateDownloadProgress: Float = 0f,
-  val appUpdateDownloadedApkPath: String? = null,
-  val appUpdateDownloadError: String? = null,
-  val completedBannerItem: DownloadedItem? = null,
-  val downloadedItems: List<DownloadedItem> = emptyList(),
-  val historyFilter: HistoryMediaFilter = HistoryMediaFilter.ALL,
-  val historySearchQuery: String = "",
-  val historySortOrder: HistorySortOrder = HistorySortOrder.NEWEST,
-  val historySizeFilter: HistorySizeFilter = HistorySizeFilter.ANY,
-  val historyDateFilter: HistoryDateFilter = HistoryDateFilter.ANY,
-  val historyFolderFilter: String? = null,
-  val cacheSizeBytes: Long = 0L,
-  val isDeletingBulk: Boolean = false,
-  val proxyUrl: String = "",
-  val isTestingProxy: Boolean = false,
-  val proxyCheckResult: ProxyCheckResult? = null,
-  val downloadSpeedLimit: String = "",
-  val opdsCatalogUrl: String = "",
-  val opdsCatalogs: List<OpdsCatalogEntry> = emptyList(),
-  val customSearchSources: List<CustomSearchSource> = emptyList(),
-  val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-  val dynamicColorEnabled: Boolean = false,
-  val appLanguage: AppLanguage = AppLanguage.SYSTEM,
-) {
-  val filteredDownloadedItems: List<DownloadedItem>
-    get() =
-      StorageCleanupHelper.filterAndSort(
-        items = downloadedItems,
-        mediaFilter = historyFilter,
-        searchQuery = historySearchQuery,
-        sortOrder = historySortOrder,
-        sizeFilter = historySizeFilter,
-        dateFilter = historyDateFilter,
-        folderFilter = historyFolderFilter,
-        nowMs = System.currentTimeMillis(),
-      )
-
-  val hasActiveHistorySortOrFilter: Boolean
-    get() =
-      historySortOrder != HistorySortOrder.NEWEST ||
-        historySizeFilter != HistorySizeFilter.ANY ||
-        historyDateFilter != HistoryDateFilter.ANY ||
-        !historyFolderFilter.isNullOrBlank()
-
-  val availableHistoryFolders: List<String>
-    get() = StorageCleanupHelper.availableFolders(downloadedItems)
-
-  val storageBreakdown: StorageBreakdown
-    get() = StorageCleanupHelper.computeBreakdown(downloadedItems, cacheSizeBytes)
-}
-
-private data class LocalScreenState(
-  val urlInput: String = "",
-  val clipboardSuggestionUrl: String? = null,
-  val selectedQuality: VideoQuality = VideoQuality.P720,
-  val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
-  val selectedAudioBitrate: AudioBitrate = AudioBitrate.AUTO,
-  val includeSubtitles: Boolean = false,
-  val selectedAudioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
-  val selectedSubtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
-  val removeSponsors: Boolean = false,
-  val embedAudioMetadata: Boolean = true,
-  val embedLyrics: Boolean = true,
-  val wifiOnlyDownloads: Boolean = false,
-  val downloadFolderUri: String? = null,
-  val downloadFolderLabel: String? = null,
-  val autoDownloadShared: Boolean = false,
-  val isCutSectionEnabled: Boolean = false,
-  val cutStartInput: String = "",
-  val cutEndInput: String = "",
-  val customDownloadTitleInput: String = "",
-  val customDownloadSubfolderInput: String = "",
-  val scheduleEnabled: Boolean = false,
-  val scheduleStartHour: Int = 1,
-  val scheduleEndHour: Int = 7,
-  val chargingOnlyDownloads: Boolean = false,
-  val stripTrackingParams: Boolean = true,
-  val browserSearchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
-  val browserUserAgentProfile: BrowserUserAgentProfile = BrowserUserAgentProfile.MOBILE,
-  val browserCustomUserAgent: String = "",
-  val concurrentFragments: Int = DEFAULT_CONCURRENT_FRAGMENTS,
-  val skipDuplicatesEnabled: Boolean = true,
-  val confirmBeforeDelete: Boolean = true,
-  val stagedDeletionIds: Set<String> = emptySet(),
-  val archiveCount: Int = 0,
-  val pendingDuplicatePrompt: PendingDuplicatePrompt? = null,
-  val pendingBatchUrlsDraft: String? = null,
-  val isProcessingLocalMedia: Boolean = false,
-  val backupStatusMessage: String? = null,
-  val updateChannel: EngineUpdateChannel = EngineUpdateChannel.STABLE,
-  val engineVersion: String? = null,
-  val isUpdatingEngine: Boolean = false,
-  val isClearingCache: Boolean = false,
-  val hasCookies: Boolean = false,
-  val useBrowserCookies: Boolean = true,
-  val isLoadingPlaylist: Boolean = false,
-  val playlistPreview: PlaylistInfo? = null,
-  val selectedPlaylistEntryUrls: Set<String> = emptySet(),
-  val isLoadingPreview: Boolean = false,
-  val videoPreview: VideoPreviewInfo? = null,
-  val previewError: Boolean = false,
-  val autoCheckAppUpdates: Boolean = true,
-  val isCheckingAppUpdate: Boolean = false,
-  val availableAppUpdate: AppReleaseInfo? = null,
-  val showAppUpdateDialog: Boolean = false,
-  val appUpdateCheckStatus: String? = null,
-  val isDownloadingAppUpdate: Boolean = false,
-  val appUpdateDownloadProgress: Float = 0f,
-  val appUpdateDownloadedApkPath: String? = null,
-  val appUpdateDownloadError: String? = null,
-  val localStatusMessage: String? = null,
-  val localErrorMessage: String? = null,
-  val downloadedItems: List<DownloadedItem> = emptyList(),
-  val historyFilter: HistoryMediaFilter = HistoryMediaFilter.ALL,
-  val historySearchQuery: String = "",
-  val historySortOrder: HistorySortOrder = HistorySortOrder.NEWEST,
-  val historySizeFilter: HistorySizeFilter = HistorySizeFilter.ANY,
-  val historyDateFilter: HistoryDateFilter = HistoryDateFilter.ANY,
-  val historyFolderFilter: String? = null,
-  val cacheSizeBytes: Long = 0L,
-  val isDeletingBulk: Boolean = false,
-  val proxyUrl: String = "",
-  val isTestingProxy: Boolean = false,
-  val proxyCheckResult: ProxyCheckResult? = null,
-  val downloadSpeedLimit: String = "",
-  val opdsCatalogUrl: String = "",
-  val opdsCatalogs: List<OpdsCatalogEntry> = emptyList(),
-  val customSearchSources: List<CustomSearchSource> = emptyList(),
-  val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-  val dynamicColorEnabled: Boolean = false,
-  val appLanguage: AppLanguage = AppLanguage.SYSTEM,
-)
 
 class MainScreenViewModel(
   private val repository: VideoRepository,
@@ -367,6 +133,7 @@ class MainScreenViewModel(
         themeMode = settings.getThemeMode(),
         dynamicColorEnabled = settings.isDynamicColorEnabled(),
         appLanguage = settings.getAppLanguage(),
+        watchLaterItems = settings.getWatchLaterItems(),
       ),
     )
 
@@ -374,6 +141,7 @@ class MainScreenViewModel(
   private val engineState: StateFlow<EngineInitState> = initialEngineState
   private var playlistFetchJob: Job? = null
   private var previewFetchJob: Job? = null
+  private var watchLaterRefreshJob: Job? = null
   private var proxyTestJob: Job? = null
   private var appUpdateCheckJob: Job? = null
   private var appUpdateDownloadJob: Job? = null
@@ -416,6 +184,13 @@ class MainScreenViewModel(
       queueManager.completedEvents.collect {
         localState.update { it.copy(archiveCount = settings.getDownloadedUrlArchive().size) }
         refreshSavedItems()
+      }
+    }
+    if (settings is AppPreferences) {
+      viewModelScope.launch {
+        settings.watchLaterItemsFlow.collect { items ->
+          localState.update { it.copy(watchLaterItems = items) }
+        }
       }
     }
   }
@@ -522,7 +297,144 @@ class MainScreenViewModel(
       themeMode = local.themeMode,
       dynamicColorEnabled = local.dynamicColorEnabled,
       appLanguage = local.appLanguage,
+      watchLaterItems = local.watchLaterItems,
+      isRefreshingWatchLater = local.isRefreshingWatchLater,
     )
+
+  fun addWatchLaterUrl(rawUrl: String, title: String? = null): Boolean {
+    val (updated, added) =
+      WatchLaterHelper.addItem(
+        existing = settings.getWatchLaterItems(),
+        rawUrl = rawUrl,
+        title = title,
+        stripTracking = localState.value.stripTrackingParams,
+        nowMs = timeProvider(),
+      )
+    if (!added) return false
+    settings.setWatchLaterItems(updated)
+    localState.update { it.copy(watchLaterItems = updated) }
+    refreshWatchLaterMetadata(force = false)
+    return true
+  }
+
+  fun removeWatchLaterItem(id: String) {
+    val updated = settings.getWatchLaterItems().filterNot { it.id == id }
+    settings.setWatchLaterItems(updated)
+    localState.update { it.copy(watchLaterItems = updated) }
+  }
+
+  fun clearWatchLater() {
+    watchLaterRefreshJob?.cancel()
+    settings.setWatchLaterItems(emptyList())
+    localState.update { it.copy(watchLaterItems = emptyList(), isRefreshingWatchLater = false) }
+  }
+
+  fun refreshWatchLaterMetadata(force: Boolean = false) {
+    if (watchLaterRefreshJob?.isActive == true && !force) return
+    watchLaterRefreshJob?.cancel()
+    val targets =
+      settings.getWatchLaterItems().filter { force || (!it.metadataLoaded && !it.metadataFailed) }
+    if (targets.isEmpty()) return
+    watchLaterRefreshJob =
+      viewModelScope.launch {
+        localState.update { it.copy(isRefreshingWatchLater = true) }
+        val preferredQuality = localState.value.selectedQuality
+        try {
+          targets.forEach { target ->
+            val updatedItem =
+              if (MediaSniffer.isDirectGifUrl(target.url)) {
+                val gifTitle =
+                  MediaSniffer.deriveDisplayNameFromUrl(target.url)
+                    ?.substringBeforeLast('.')
+                    ?.replace('_', ' ')
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "GIF animation"
+                target.copy(
+                  title = target.title ?: gifTitle,
+                  uploader = WatchLaterHelper.extractHost(target.url),
+                  thumbnailUrl = target.url,
+                  metadataLoaded = true,
+                  metadataFailed = false,
+                )
+              } else if (engineState.value is EngineInitState.Ready) {
+                val preview =
+                  withContext(ioDispatcher) {
+                    runCatching { repository.fetchVideoPreview(target.url) }.getOrNull()
+                  }
+                if (preview != null) {
+                  WatchLaterHelper.applyPreview(target, preview, preferredQuality)
+                } else {
+                  target.copy(metadataFailed = true)
+                }
+              } else {
+                target
+              }
+            val currentList = settings.getWatchLaterItems()
+            if (currentList.any { it.id == target.id }) {
+              val nextList = currentList.map { if (it.id == target.id) updatedItem else it }
+              settings.setWatchLaterItems(nextList)
+              localState.update { it.copy(watchLaterItems = nextList) }
+            }
+          }
+        } finally {
+          localState.update { it.copy(isRefreshingWatchLater = false) }
+        }
+      }
+  }
+
+  fun downloadWatchLaterItem(item: WatchLaterItem): Boolean {
+    val local = localState.value
+    val isGif = MediaSniffer.isDirectGifUrl(item.url)
+    val options =
+      DownloadRequestOptions(
+        url = item.url,
+        quality = if (isGif) VideoQuality.GIF else local.selectedQuality,
+        audioFormat = local.selectedAudioFormat,
+        includeSubtitles = if (isGif) false else local.includeSubtitles,
+        isDirectGifFile = isGif,
+        allowDirectFallback = isGif,
+        customTitle = item.title?.let(DownloadPathHelper::sanitizeFileNameBase),
+        removeSponsors = if (isGif) false else local.removeSponsors,
+        embedAudioMetadata = if (isGif) false else local.embedAudioMetadata,
+        audioBitrate = local.selectedAudioBitrate,
+        embedLyrics = if (isGif) false else local.embedLyrics,
+        audioLanguage = local.selectedAudioLanguage,
+        subtitleLanguage = local.selectedSubtitleLanguage,
+        customSubfolder = DownloadPathHelper.sanitizeSubfolderName(local.customDownloadSubfolderInput),
+      )
+    val ok = enqueueCustomDownload(options)
+    if (ok) removeWatchLaterItem(item.id)
+    return ok
+  }
+
+  fun downloadAllWatchLater(): Int {
+    val items = settings.getWatchLaterItems()
+    if (items.isEmpty()) return 0
+    val local = localState.value
+    val optionsList =
+      items.map { item ->
+        val isGif = MediaSniffer.isDirectGifUrl(item.url)
+        DownloadRequestOptions(
+          url = item.url,
+          quality = if (isGif) VideoQuality.GIF else local.selectedQuality,
+          audioFormat = local.selectedAudioFormat,
+          includeSubtitles = if (isGif) false else local.includeSubtitles,
+          isDirectGifFile = isGif,
+          allowDirectFallback = isGif,
+          customTitle = item.title?.let(DownloadPathHelper::sanitizeFileNameBase),
+          removeSponsors = if (isGif) false else local.removeSponsors,
+          embedAudioMetadata = if (isGif) false else local.embedAudioMetadata,
+          audioBitrate = local.selectedAudioBitrate,
+          embedLyrics = if (isGif) false else local.embedLyrics,
+          audioLanguage = local.selectedAudioLanguage,
+          subtitleLanguage = local.selectedSubtitleLanguage,
+          customSubfolder = DownloadPathHelper.sanitizeSubfolderName(local.customDownloadSubfolderInput),
+        )
+      }
+    val ok = enqueueCustomDownloads(optionsList)
+    if (ok) clearWatchLater()
+    return if (ok) items.size else 0
+  }
 
   fun refreshSavedItems() {
     viewModelScope.launch {
@@ -1656,8 +1568,9 @@ class MainScreenViewModel(
       return
     }
 
+    val isDirectGif = MediaSniffer.isDirectGifUrl(url)
     val timeRange =
-      if (local.isCutSectionEnabled) {
+      if (local.isCutSectionEnabled && !isDirectGif) {
         when (val parsed = TimeRangeParser.parse(local.cutStartInput, local.cutEndInput)) {
           TimeRangeParseResult.Empty -> {
             localState.update {
@@ -1687,15 +1600,17 @@ class MainScreenViewModel(
     enqueueDownloadRequest(
       DownloadRequestOptions(
         url = url,
-        quality = local.selectedQuality,
+        quality = if (isDirectGif) VideoQuality.GIF else local.selectedQuality,
         audioFormat = local.selectedAudioFormat,
-        includeSubtitles = local.includeSubtitles,
+        includeSubtitles = if (isDirectGif) false else local.includeSubtitles,
+        isDirectGifFile = isDirectGif,
+        allowDirectFallback = isDirectGif,
         customTitle = resolvedTitle,
         timeRange = timeRange,
-        removeSponsors = local.removeSponsors,
-        embedAudioMetadata = local.embedAudioMetadata,
+        removeSponsors = if (isDirectGif) false else local.removeSponsors,
+        embedAudioMetadata = if (isDirectGif) false else local.embedAudioMetadata,
         audioBitrate = local.selectedAudioBitrate,
-        embedLyrics = local.embedLyrics,
+        embedLyrics = if (isDirectGif) false else local.embedLyrics,
         audioLanguage = local.selectedAudioLanguage,
         subtitleLanguage = local.selectedSubtitleLanguage,
         customSubfolder = resolvedSubfolder,
@@ -1916,9 +1831,10 @@ class MainScreenViewModel(
     normalizedInputUrl: String?,
     bypassDuplicateCheck: Boolean = false,
   ) {
+    val normalizedOptions = DownloadFormatGuard.normalizeAndVerify(options).options
     if (!bypassDuplicateCheck && localState.value.skipDuplicatesEnabled) {
-      val keyPrimary = DownloadArchiveHelper.normalizeArchiveUrl(options.pageUrl ?: options.url)
-      val keyDirect = DownloadArchiveHelper.normalizeArchiveUrl(options.url)
+      val keyPrimary = DownloadArchiveHelper.normalizeArchiveUrl(normalizedOptions.pageUrl ?: normalizedOptions.url)
+      val keyDirect = DownloadArchiveHelper.normalizeArchiveUrl(normalizedOptions.url)
       val inQueueKeys = activeAndQueuedArchiveKeys()
       val inQueue = keyPrimary in inQueueKeys || keyDirect in inQueueKeys
       val inArchive =
@@ -1933,7 +1849,7 @@ class MainScreenViewModel(
           it.copy(
             pendingDuplicatePrompt =
               PendingDuplicatePrompt.Single(
-                options = options,
+                options = normalizedOptions,
                 clearInputIfIdle = clearInputIfIdle,
                 normalizedInputUrl = normalizedInputUrl,
                 inQueue = inQueue,
@@ -1961,7 +1877,7 @@ class MainScreenViewModel(
         localStatusMessage = null,
       )
     }
-    queueManager.enqueue(options)
+    queueManager.enqueue(normalizedOptions)
   }
 
   fun removeFromQueue(taskId: String) {

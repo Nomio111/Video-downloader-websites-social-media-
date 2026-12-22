@@ -1,7 +1,9 @@
 package com.example.videodownloader
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.webkit.CookieManager
 import androidx.activity.compose.BackHandler
@@ -74,8 +76,11 @@ import com.example.videodownloader.ui.main.openMediaItem
 import com.example.videodownloader.ui.music.MusicScreen
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.ui.player.InAppImageViewerHelper
+import com.example.videodownloader.ui.player.InAppMediaPlayerDialog
 import com.example.videodownloader.ui.player.IncomingExternalMedia
 import com.example.videodownloader.ui.player.PlayerFormatHelper
+import com.example.videodownloader.ui.player.StreamPlaybackBridge
+import com.example.videodownloader.ui.player.StreamPlaybackRequest
 import com.example.videodownloader.ui.music.MusicViewModel
 import kotlinx.coroutines.launch
 
@@ -102,8 +107,10 @@ fun MainNavigation(
   externalMedia: IncomingExternalMedia? = null,
   onExternalMediaConsumed: () -> Unit = {},
   standalonePlayerMode: Boolean = false,
-  playerShortcutTrigger: Int = 0,
-  closeStandalonePlayerTrigger: Int = 0,
+  pendingOpenPlayerHub: Boolean = false,
+  onPlayerShortcutConsumed: () -> Unit = {},
+  pendingCloseStandalonePlayer: Boolean = false,
+  onCloseStandalonePlayerConsumed: () -> Unit = {},
   onExitStandalonePlayer: () -> Unit = {},
   onSwitchFromStandaloneToDownloader: () -> Unit = {},
 ) {
@@ -121,8 +128,10 @@ fun MainNavigation(
             externalMedia = externalMedia,
             onExternalMediaConsumed = onExternalMediaConsumed,
             standalonePlayerMode = standalonePlayerMode,
-            playerShortcutTrigger = playerShortcutTrigger,
-            closeStandalonePlayerTrigger = closeStandalonePlayerTrigger,
+            pendingOpenPlayerHub = pendingOpenPlayerHub,
+            onPlayerShortcutConsumed = onPlayerShortcutConsumed,
+            pendingCloseStandalonePlayer = pendingCloseStandalonePlayer,
+            onCloseStandalonePlayerConsumed = onCloseStandalonePlayerConsumed,
             onExitStandalonePlayer = onExitStandalonePlayer,
             onSwitchFromStandaloneToDownloader = onSwitchFromStandaloneToDownloader,
           )
@@ -138,8 +147,10 @@ private fun VideoDownloaderShell(
   externalMedia: IncomingExternalMedia? = null,
   onExternalMediaConsumed: () -> Unit = {},
   standalonePlayerMode: Boolean = false,
-  playerShortcutTrigger: Int = 0,
-  closeStandalonePlayerTrigger: Int = 0,
+  pendingOpenPlayerHub: Boolean = false,
+  onPlayerShortcutConsumed: () -> Unit = {},
+  pendingCloseStandalonePlayer: Boolean = false,
+  onCloseStandalonePlayerConsumed: () -> Unit = {},
   onExitStandalonePlayer: () -> Unit = {},
   onSwitchFromStandaloneToDownloader: () -> Unit = {},
 ) {
@@ -216,13 +227,14 @@ private fun VideoDownloaderShell(
     }
   }
 
-  LaunchedEffect(playerShortcutTrigger) {
-    if (playerShortcutTrigger > 0) {
+  LaunchedEffect(pendingOpenPlayerHub) {
+    if (pendingOpenPlayerHub) {
       selectedTab = AppTab.DOWNLOADER
     }
   }
 
   var pendingInAppOpenItem by remember { mutableStateOf<DownloadedItem?>(null) }
+  var activeStreamRequest by remember { mutableStateOf<StreamPlaybackRequest?>(null) }
 
   LaunchedEffect(mainViewModel) {
     mainViewModel.completedEvents.collect { item ->
@@ -462,8 +474,10 @@ private fun VideoDownloaderShell(
               pendingOpenItem = pendingInAppOpenItem,
               onPendingOpenItemConsumed = { pendingInAppOpenItem = null },
               standalonePlayerMode = standalonePlayerMode,
-              playerShortcutTrigger = playerShortcutTrigger,
-              closeStandalonePlayerTrigger = closeStandalonePlayerTrigger,
+              pendingOpenPlayerHub = pendingOpenPlayerHub,
+              onPlayerShortcutConsumed = onPlayerShortcutConsumed,
+              pendingCloseStandalonePlayer = pendingCloseStandalonePlayer,
+              onCloseStandalonePlayerConsumed = onCloseStandalonePlayerConsumed,
               onExitStandalonePlayer = onExitStandalonePlayer,
               onSwitchFromStandaloneToDownloader = onSwitchFromStandaloneToDownloader,
               providedViewModel = mainViewModel,
@@ -598,6 +612,8 @@ private fun VideoDownloaderShell(
               },
               onExitBrowserToDownloads = { selectedTab = AppTab.DOWNLOADER },
               onOpenSettings = { showGlobalSettingsSheet = true },
+              onPlayStream = { request -> activeStreamRequest = request },
+              onSaveForLater = { url, title -> mainViewModel.addWatchLaterUrl(url, title) },
               onSendEpisodeUrlsToBatch = { rawUrls ->
                 mainViewModel.openBatchDialogWithUrls(rawUrls)
                 selectedTab = AppTab.DOWNLOADER
@@ -632,6 +648,36 @@ private fun VideoDownloaderShell(
   )
 
   DuplicateDownloadDialogHost(viewModel = mainViewModel)
+
+  activeStreamRequest?.let { streamReq ->
+    InAppMediaPlayerDialog(
+      item = streamReq.item,
+      playlist = listOf(streamReq.item),
+      onSelectItem = {},
+      onOpenExternal = {
+        runCatching {
+          val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(streamReq.item.contentUri))
+          context.startActivity(viewIntent)
+        }
+      },
+      onShare = {
+        val shareIntent =
+          Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, streamReq.item.contentUri)
+          }
+        runCatching {
+          context.startActivity(
+            Intent.createChooser(shareIntent, context.getString(R.string.action_share)),
+          )
+        }
+      },
+      onDismiss = {
+        activeStreamRequest = null
+        StreamPlaybackBridge.remove(streamReq.item.id)
+      },
+    )
+  }
 }
 
 internal data class TabQueueSummaryState(

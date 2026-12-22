@@ -12,7 +12,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.videodownloader.MainActivity
@@ -26,6 +29,7 @@ data class BackgroundAudioHandoff(
   val repeatCycle: RepeatCycle,
   val shuffleEnabled: Boolean,
   val artworkBytes: ByteArray?,
+  val disableVideoTrack: Boolean = false,
 )
 
 data class BackgroundAudioSnapshot(
@@ -44,6 +48,17 @@ object BackgroundAudioBridge {
 
   @Volatile
   var isServiceRunning: Boolean = false
+
+  fun shouldHandoffToBackground(
+    isAudioOnly: Boolean,
+    backgroundVideoAudioEnabled: Boolean,
+    inPipMode: Boolean,
+    shouldKeepPlaying: Boolean,
+    hasError: Boolean,
+  ): Boolean {
+    if (inPipMode || !shouldKeepPlaying || hasError) return false
+    return isAudioOnly || backgroundVideoAudioEnabled
+  }
 
   fun start(context: Context, handoff: BackgroundAudioHandoff) {
     pendingHandoff = handoff
@@ -172,9 +187,36 @@ class BackgroundAudioPlaybackService : MediaSessionService() {
           .setMediaId(entry.id)
           .setUri(Uri.parse(entry.contentUri))
           .setMediaMetadata(metadataBuilder.build())
+          .apply {
+            if (StreamPlaybackHelper.isStreamItemId(entry.id) && entry.mimeType.isNotBlank()) {
+              setMimeType(entry.mimeType)
+            }
+          }
           .build()
       }
-    exo.setMediaItems(mediaItems, safeStartIdx, handoff.startPositionMs.coerceAtLeast(0L))
+    exo.trackSelectionParameters =
+      exo.trackSelectionParameters
+        .buildUpon()
+        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, handoff.disableVideoTrack)
+        .build()
+    val streamReq = StreamPlaybackBridge.get(items[safeStartIdx].id)
+    if (streamReq != null && (!streamReq.userAgent.isNullOrBlank() || streamReq.headers.isNotEmpty())) {
+      val httpFactory =
+        DefaultHttpDataSource.Factory()
+          .setAllowCrossProtocolRedirects(true)
+          .apply {
+            if (!streamReq.userAgent.isNullOrBlank()) setUserAgent(streamReq.userAgent)
+            if (streamReq.headers.isNotEmpty()) setDefaultRequestProperties(streamReq.headers)
+          }
+      val sourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, httpFactory))
+      exo.setMediaSources(
+        mediaItems.map { sourceFactory.createMediaSource(it) },
+        safeStartIdx,
+        handoff.startPositionMs.coerceAtLeast(0L),
+      )
+    } else {
+      exo.setMediaItems(mediaItems, safeStartIdx, handoff.startPositionMs.coerceAtLeast(0L))
+    }
     exo.setPlaybackSpeed(PlayerSpeedHelper.snapSpeed(handoff.playbackSpeed))
     exo.shuffleModeEnabled = handoff.shuffleEnabled
     exo.repeatMode =

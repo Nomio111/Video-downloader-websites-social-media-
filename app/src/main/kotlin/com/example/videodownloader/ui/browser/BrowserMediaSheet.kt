@@ -175,6 +175,7 @@ import com.example.videodownloader.data.QuickSiteShortcut
 import com.example.videodownloader.data.SuspectedAdMedia
 import com.example.videodownloader.data.UrlParser
 import com.example.videodownloader.data.VideoQuality
+import com.example.videodownloader.ui.player.StreamPlaybackHelper
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
@@ -250,6 +251,7 @@ internal fun DetectedVideosSheet(
   onRescan: () -> Unit,
   onClearDetected: () -> Unit,
   onOpenEmbedFrame: (String) -> Unit,
+  onPlayDetected: (DetectedMedia) -> Unit = {},
   onDownloadDetected: (DetectedMedia, DownloadTimeRange?) -> Unit,
   onDownloadAllAudio: (List<DetectedMedia>) -> Unit,
   onDownloadAllGifs: (List<DetectedMedia>) -> Unit,
@@ -557,6 +559,12 @@ internal fun DetectedVideosSheet(
               media = media,
               selectedQuality = selectedQuality,
               warningReasons = emptyList(),
+              onPlay =
+                if (StreamPlaybackHelper.canStreamInPlayer(media)) {
+                  { onPlayDetected(media) }
+                } else {
+                  null
+                },
               onDownload = {
                 val (valid, range) = resolveTimeRange()
                 if (valid) onDownloadDetected(media, range)
@@ -604,6 +612,12 @@ internal fun DetectedVideosSheet(
                 media = suspected.media,
                 selectedQuality = selectedQuality,
                 warningReasons = suspected.reasons,
+                onPlay =
+                  if (StreamPlaybackHelper.canStreamInPlayer(suspected.media)) {
+                    { onPlayDetected(suspected.media) }
+                  } else {
+                    null
+                  },
                 onDownload = {
                   val (valid, range) = resolveTimeRange()
                   if (valid) onDownloadDetected(suspected.media, range)
@@ -628,7 +642,7 @@ internal fun DetectedVideosSheet(
                 Text(
                   text =
                     listOfNotNull("Embedded player (iframe)", embed.hostLabel, embed.dimensionsLabel)
-                      .joinToString(" вЂў "),
+                      .joinToString(" • "),
                   style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
@@ -715,6 +729,7 @@ internal fun DetectedMediaCard(
   media: DetectedMedia,
   selectedQuality: VideoQuality,
   warningReasons: List<String>,
+  onPlay: (() -> Unit)? = null,
   onDownload: () -> Unit,
   onCopy: () -> Unit,
 ) {
@@ -740,7 +755,7 @@ internal fun DetectedMediaCard(
           shape = RoundedCornerShape(6.dp),
         ) {
           Text(
-            text = warningReasons.joinToString(" вЂў "),
+            text = warningReasons.joinToString(" • "),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onTertiaryContainer,
             maxLines = 2,
@@ -775,7 +790,7 @@ internal fun DetectedMediaCard(
           shape = RoundedCornerShape(6.dp),
         ) {
           Text(
-            text = if (media.isDrmProtected) "$badgeText вЂў DRM" else badgeText,
+            text = if (media.isDrmProtected) "$badgeText • DRM" else badgeText,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color =
@@ -795,7 +810,7 @@ internal fun DetectedMediaCard(
             media.fileSizeBytes?.let(::formatFileSize),
             media.durationSeconds?.let(::formatDurationSeconds),
             media.host,
-          ).joinToString(" вЂў ")
+          ).joinToString(" • ")
         Text(
           text = metaParts,
           style = MaterialTheme.typography.labelSmall,
@@ -853,6 +868,17 @@ internal fun DetectedMediaCard(
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.error,
         )
+      }
+
+      if (onPlay != null) {
+        FilledTonalButton(
+          onClick = onPlay,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(stringResource(R.string.browser_play_in_player))
+        }
       }
 
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

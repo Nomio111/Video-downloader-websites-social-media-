@@ -71,7 +71,7 @@ class YoutubeDlVideoRepository(
       var keepJobDirOnPause = false
       var keepJobDirOnRetry = false
       try {
-        val effectiveOptions =
+        val resolvedOptions =
           when {
             SpotifyLinkParser.isSpotifyUrl(options.url) -> {
               trySend(
@@ -91,6 +91,7 @@ class YoutubeDlVideoRepository(
             }
             else -> options
           }
+        val effectiveOptions = DownloadFormatGuard.normalizeAndVerify(resolvedOptions).options
 
         val fetchedLyrics =
           if (effectiveOptions.quality.isAudioOnly && effectiveOptions.embedLyrics) {
@@ -101,18 +102,23 @@ class YoutubeDlVideoRepository(
 
         val isBookDownload =
           BookJsonParser.isBookOrMangaTarget(effectiveOptions.url, effectiveOptions.documentExtension)
-        val isDirectAudioDownload =
-          !isBookDownload &&
-            effectiveOptions.isDirectAudioFile &&
-            effectiveOptions.timeRange == null
         val isDirectGifDownload =
           !isBookDownload &&
-            !isDirectAudioDownload &&
-            (effectiveOptions.isDirectGifFile || MediaSniffer.isDirectGifUrl(effectiveOptions.url)) &&
+            (effectiveOptions.isDirectGifFile || MediaSniffer.isDirectGifUrl(effectiveOptions.url))
+        val isDirectAudioDownload =
+          !isBookDownload &&
+            !isDirectGifDownload &&
+            effectiveOptions.isDirectAudioFile &&
             effectiveOptions.timeRange == null
         val baseDirectOptions =
-          if (isDirectGifDownload && !effectiveOptions.isDirectGifFile) {
-            effectiveOptions.copy(isDirectGifFile = true)
+          if (isDirectGifDownload) {
+            effectiveOptions.copy(
+              quality = VideoQuality.GIF,
+              isDirectGifFile = true,
+              isDirectAudioFile = false,
+              timeRange = null,
+              allowDirectFallback = true,
+            )
           } else {
             effectiveOptions
           }
@@ -216,7 +222,26 @@ class YoutubeDlVideoRepository(
               if (control.cancelledFlag.get() || e is InterruptedException) {
                 throw CancellationException("Download cancelled", e)
               }
-              if (!shouldAttemptDirectFallback(effectiveOptions)) {
+              val fallbackBaseOpts =
+                if (enrichedDirectOptions.headers?.cookiesByUrl.isNullOrEmpty() &&
+                  settingsStore?.isUseBrowserCookiesEnabled() != false
+                ) {
+                  val autoCookies =
+                    runCatching { browserCookieProvider(effectiveOptions.url) }.getOrDefault(emptyMap())
+                  if (autoCookies.isNotEmpty()) {
+                    val mergedHeaders =
+                      (effectiveOptions.headers ?: DownloadHttpHeaders()).copy(cookiesByUrl = autoCookies)
+                    effectiveOptions.copy(headers = mergedHeaders)
+                  } else {
+                    effectiveOptions
+                  }
+                } else {
+                  effectiveOptions
+                }
+              val detectedExtensionlessGif =
+                !shouldAttemptDirectFallback(effectiveOptions) &&
+                  DirectMediaDownloader.isGifContentType(fallbackBaseOpts.url, fallbackBaseOpts.headers)
+              if (!shouldAttemptDirectFallback(effectiveOptions) && !detectedExtensionlessGif) {
                 if (isTransientDownloadError(e)) {
                   keepJobDirOnRetry = true
                 }
@@ -240,25 +265,25 @@ class YoutubeDlVideoRepository(
               }
               trySend(
                 DownloadEvent.Progress(
-                  DownloadProgress(-1f, -1L, "Trying direct stream download..."),
+                  DownloadProgress(
+                    -1f,
+                    -1L,
+                    if (detectedExtensionlessGif) "Downloading GIF animation..." else "Trying direct stream download...",
+                  ),
                 ),
               )
               try {
                 val fallbackOpts =
-                  if (enrichedDirectOptions.headers?.cookiesByUrl.isNullOrEmpty() &&
-                    settingsStore?.isUseBrowserCookiesEnabled() != false
-                  ) {
-                    val autoCookies =
-                      runCatching { browserCookieProvider(effectiveOptions.url) }.getOrDefault(emptyMap())
-                    if (autoCookies.isNotEmpty()) {
-                      val mergedHeaders =
-                        (effectiveOptions.headers ?: DownloadHttpHeaders()).copy(cookiesByUrl = autoCookies)
-                      effectiveOptions.copy(headers = mergedHeaders)
-                    } else {
-                      effectiveOptions
-                    }
+                  if (detectedExtensionlessGif) {
+                    fallbackBaseOpts.copy(
+                      quality = VideoQuality.GIF,
+                      isDirectGifFile = true,
+                      isDirectAudioFile = false,
+                      timeRange = null,
+                      allowDirectFallback = true,
+                    )
                   } else {
-                    effectiveOptions
+                    fallbackBaseOpts
                   }
                 DirectMediaDownloader.download(
                   options = fallbackOpts,
@@ -2853,53 +2878,3 @@ class YoutubeDlVideoRepository(
     const val GIF_CONVERSION_TIMEOUT_MS = 5 * 60_000L
   }
 }
-
-internal fun buildVideoFormatSelector(
-  quality: VideoQuality,
-  audioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
-): String {
-  val heightFilter = quality.maxHeight?.let { "[height<=$it]" } ?: ""
-  val defaultSelector =
-    "bestvideo$heightFilter[ext=mp4]+bestaudio[ext=m4a]/" +
-      "bestvideo$heightFilter+bestaudio/" +
-      "best$heightFilter[ext=mp4]/best$heightFilter/best"
-  val audioLangFilter =
-    when (audioLanguage) {
-      MediaLanguagePreference.AUTO -> return defaultSelector
-      MediaLanguagePreference.RU -> "[language^=ru]"
-      MediaLanguagePreference.EN -> "[language^=en]"
-      MediaLanguagePreference.ORIGINAL -> "[format_note*=original]"
-    }
-  val preferredPart =
-    "bestvideo$heightFilter[ext=mp4]+bestaudio$audioLangFilter/" +
-      "bestvideo$heightFilter+bestaudio$audioLangFilter/"
-  val originalFallback =
-    if (audioLanguage == MediaLanguagePreference.ORIGINAL) {
-      "bestvideo$heightFilter[ext=mp4]+bestaudio[language_preference>0]/" +
-        "bestvideo$heightFilter+bestaudio[language_preference>0]/"
-    } else {
-      ""
-    }
-  return "$preferredPart$originalFallback$defaultSelector"
-}
-
-internal fun buildAudioOnlyFormatSelector(
-  audioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
-): String? =
-  when (audioLanguage) {
-    MediaLanguagePreference.AUTO -> null
-    MediaLanguagePreference.RU -> "bestaudio[language^=ru]/bestaudio[ext=m4a]/bestaudio/best"
-    MediaLanguagePreference.EN -> "bestaudio[language^=en]/bestaudio[ext=m4a]/bestaudio/best"
-    MediaLanguagePreference.ORIGINAL ->
-      "bestaudio[format_note*=original]/bestaudio[language_preference>0]/bestaudio[ext=m4a]/bestaudio/best"
-  }
-
-internal fun resolveSubtitleLangsArg(
-  subtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
-): String =
-  when (subtitleLanguage) {
-    MediaLanguagePreference.AUTO -> "ru.*,en.*,ru,en"
-    MediaLanguagePreference.RU -> "ru.*,ru"
-    MediaLanguagePreference.EN -> "en.*,en"
-    MediaLanguagePreference.ORIGINAL -> "orig.*,orig"
-  }

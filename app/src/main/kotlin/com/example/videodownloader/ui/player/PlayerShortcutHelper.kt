@@ -4,6 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -90,6 +92,20 @@ object PlayerShortcutHelper {
         )
       if (ok) PinPlayerShortcutResult.REQUESTED else PinPlayerShortcutResult.FAILED
     }.getOrElse { PinPlayerShortcutResult.FAILED }
+  }
+
+  @StringRes
+  fun pinShortcutMessageRes(result: PinPlayerShortcutResult): Int =
+    when (result) {
+      PinPlayerShortcutResult.REQUESTED -> R.string.player_shortcut_pin_requested
+      PinPlayerShortcutResult.UNSUPPORTED -> R.string.player_shortcut_pin_unsupported
+      PinPlayerShortcutResult.FAILED -> R.string.player_shortcut_pin_failed
+    }
+
+  fun requestPinPlayerShortcutWithToast(context: Context): PinPlayerShortcutResult {
+    val result = requestPinPlayerShortcut(context)
+    Toast.makeText(context, context.getString(pinShortcutMessageRes(result)), Toast.LENGTH_LONG).show()
+    return result
   }
 
   fun isPlayerLauncherAliasEnabled(context: Context): Boolean =

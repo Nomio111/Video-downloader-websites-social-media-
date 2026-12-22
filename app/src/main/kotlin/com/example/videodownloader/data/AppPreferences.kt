@@ -191,6 +191,9 @@ interface SettingsStore {
     setBookSource(sources.firstOrNull() ?: BookSource.AUTO)
   }
 
+  fun getWatchLaterItems(): List<WatchLaterItem> = emptyList()
+  fun setWatchLaterItems(items: List<WatchLaterItem>) = Unit
+
   fun recordDownloadedUrls(vararg urls: String?) {
     if (urls.all { it.isNullOrBlank() }) return
     setDownloadedUrlArchive(DownloadArchiveHelper.addToArchive(getDownloadedUrlArchive(), *urls))
@@ -278,6 +281,11 @@ class AppPreferences(context: Context) : SettingsStore {
   val dynamicColorFlow: StateFlow<Boolean> = _dynamicColorFlow.asStateFlow()
   private val _languageFlow = MutableStateFlow(readAppLanguage())
   val languageFlow: StateFlow<AppLanguage> = _languageFlow.asStateFlow()
+  private val _watchLaterItemsFlow = MutableStateFlow(readWatchLaterItems())
+  val watchLaterItemsFlow: StateFlow<List<WatchLaterItem>> = _watchLaterItemsFlow.asStateFlow()
+
+  private fun readWatchLaterItems(): List<WatchLaterItem> =
+    WatchLaterCodec.decode(prefs.getString(KEY_WATCH_LATER_ITEMS, null))
 
   private fun readThemeMode(): AppThemeMode {
     val raw = prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name)
@@ -843,6 +851,30 @@ class AppPreferences(context: Context) : SettingsStore {
       .apply()
   }
 
+  override fun getWatchLaterItems(): List<WatchLaterItem> = readWatchLaterItems()
+
+  override fun setWatchLaterItems(items: List<WatchLaterItem>) {
+    val bounded = items.take(WatchLaterCodec.MAX_ITEMS)
+    prefs.edit()
+      .putString(KEY_WATCH_LATER_ITEMS, WatchLaterCodec.encode(bounded))
+      .apply()
+    _watchLaterItemsFlow.value = bounded
+  }
+
+  fun addWatchLaterUrl(rawUrl: String, title: String? = null): Boolean {
+    val (updated, added) =
+      WatchLaterHelper.addItem(
+        existing = readWatchLaterItems(),
+        rawUrl = rawUrl,
+        title = title,
+        stripTracking = isStripTrackingEnabled(),
+      )
+    if (added) {
+      setWatchLaterItems(updated)
+    }
+    return added
+  }
+
   private companion object {
     const val KEY_SELECTED_QUALITY = "selected_quality"
     const val KEY_AUDIO_FORMAT = "audio_format"
@@ -903,6 +935,7 @@ class AppPreferences(context: Context) : SettingsStore {
     const val KEY_MUSIC_SOURCES = "music_sources_multi"
     const val KEY_CINEMA_SOURCES = "cinema_sources_multi"
     const val KEY_BOOK_SOURCES = "book_sources_multi"
+    const val KEY_WATCH_LATER_ITEMS = "watch_later_items"
     const val MAX_HIDDEN_HISTORY_IDS = 500
   }
 }

@@ -408,7 +408,7 @@ internal fun HistoryItemRow(
   val timestamp = remember(item.visitedAtMs) { formatHistoryTime(item.visitedAtMs) }
   val subtitle =
     if (timestamp.isNotEmpty() && host.isNotEmpty()) {
-      "$host вЂў $timestamp"
+      "$host • $timestamp"
     } else {
       host.ifEmpty { item.url }
     }

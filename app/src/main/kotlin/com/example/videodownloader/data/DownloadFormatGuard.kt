@@ -116,14 +116,16 @@ object DownloadFormatGuard {
       )
     }
 
-    // 2. Direct GIF files
-    if (options.isDirectGifFile || urlExt in gifExtensions) {
+    // 2. Direct GIF files (path .gif or query format=gif / mime=image/gif)
+    if (options.isDirectGifFile || urlExt in gifExtensions || MediaSniffer.isDirectGifUrl(options.url)) {
       val needsFix =
         options.quality != VideoQuality.GIF ||
           !options.isDirectGifFile ||
           options.isDirectAudioFile ||
+          options.documentExtension != null ||
           options.includeSubtitles ||
           options.removeSponsors ||
+          options.timeRange != null ||
           !options.allowDirectFallback
       val fixed =
         options.copy(
@@ -135,6 +137,7 @@ object DownloadFormatGuard {
           removeSponsors = false,
           embedAudioMetadata = false,
           embedLyrics = false,
+          timeRange = null,
           allowDirectFallback = true,
         )
       return FormatCheckResult(

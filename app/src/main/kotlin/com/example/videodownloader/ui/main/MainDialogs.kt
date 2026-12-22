@@ -373,7 +373,7 @@ internal fun PlaylistEntryRow(
         listOfNotNull(
           entry.durationSeconds?.let(::formatPlaylistDuration),
           entry.uploader,
-        ).joinToString(" вЂў ")
+        ).joinToString(" • ")
       if (meta.isNotEmpty()) {
         Text(
           text = meta,
@@ -677,7 +677,7 @@ internal fun AppUpdateDialog(
   onCancelDownload: () -> Unit,
   onDismiss: (skipThisVersion: Boolean) -> Unit,
 ) {
-  val sizeLabel = release.apkSizeBytes.takeIf { it > 0L }?.let { " вЂў ${formatFileSize(it)}" }.orEmpty()
+  val sizeLabel = release.apkSizeBytes.takeIf { it > 0L }?.let { " • ${formatFileSize(it)}" }.orEmpty()
 
   AlertDialog(
     onDismissRequest = { if (!isDownloading) onDismiss(false) },
@@ -953,8 +953,8 @@ internal fun StorageCleanupDialog(
               val ageText =
                 when (ageDays) {
                   null -> ""
-                  0 -> " вЂў ${stringResource(R.string.cleanup_age_today)}"
-                  else -> " вЂў ${stringResource(R.string.cleanup_age_days, ageDays)}"
+                  0 -> " • ${stringResource(R.string.cleanup_age_today)}"
+                  else -> " • ${stringResource(R.string.cleanup_age_days, ageDays)}"
                 }
               Row(
                 modifier =

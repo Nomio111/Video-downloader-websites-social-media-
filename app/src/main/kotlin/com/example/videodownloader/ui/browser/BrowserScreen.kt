@@ -175,6 +175,9 @@ import com.example.videodownloader.data.QuickSiteShortcut
 import com.example.videodownloader.data.SuspectedAdMedia
 import com.example.videodownloader.data.UrlParser
 import com.example.videodownloader.data.VideoQuality
+import com.example.videodownloader.ui.player.StreamPlaybackBridge
+import com.example.videodownloader.ui.player.StreamPlaybackHelper
+import com.example.videodownloader.ui.player.StreamPlaybackRequest
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
@@ -184,82 +187,6 @@ import com.example.videodownloader.ui.common.localizedLabel
 import kotlinx.coroutines.delay
 
 /** Mutable callback holder updated on every composition so a reused WebView never calls disposed closures. */
-internal class BrowserWebViewCallbacks {
-  var onPageStarted: (String?) -> Unit = {}
-  var onPageFinished: (String?, Boolean, Boolean) -> Unit = { _, _, _ -> }
-  var onNavigationHistoryChanged: (String?, Boolean, Boolean) -> Unit = { _, _, _ -> }
-  var onTitleChanged: (String?) -> Unit = {}
-  var onProgressChanged: (Int) -> Unit = {}
-  var onNetworkRequest: (String, String?, Map<String, String>) -> Unit = { _, _, _ -> }
-  var shouldBlockSubresource: (String) -> Boolean = { false }
-  var shouldBlockNavigation: (String) -> Boolean = { false }
-  var onAdRedirectBlocked: (String) -> Unit = {}
-  var onPopupBlocked: (String?) -> Unit = {}
-  var onFullscreenChanged: (Boolean) -> Unit = {}
-  var onFileDownloadTriggered: (String, String?, String?, String?, Long) -> Unit = { _, _, _, _, _ -> }
-}
-
-/** Holds a reusable WebView instance across tab switches so page playback and streams stay intact. */
-@Stable
-class BrowserWebViewHolder {
-  var webView: WebView? = null
-    internal set
-  var mobileUserAgent: String = ""
-    internal set
-  var userAgentProfile: BrowserUserAgentProfile = BrowserUserAgentProfile.MOBILE
-    internal set
-  var customUserAgent: String? = null
-    internal set
-  var currentCustomView: View? = null
-    internal set
-  var customViewCallback: WebChromeClient.CustomViewCallback? = null
-    internal set
-  internal var currentRootContainer: FrameLayout? = null
-  internal val callbacks = BrowserWebViewCallbacks()
-
-  fun effectiveUserAgent(isDesktopMode: Boolean): String =
-    resolveBrowserUserAgent(
-      profile = userAgentProfile,
-      isDesktopMode = isDesktopMode,
-      mobileUserAgent = mobileUserAgent,
-      customUserAgent = customUserAgent,
-    )
-
-  fun pause() {
-    runCatching { webView?.onPause() }
-  }
-
-  fun resume() {
-    runCatching { webView?.onResume() }
-  }
-
-  fun destroy() {
-    runCatching {
-      customViewCallback?.onCustomViewHidden()
-      customViewCallback = null
-      currentCustomView = null
-      currentRootContainer = null
-      webView?.let { view ->
-        (view.parent as? ViewGroup)?.removeView(view)
-        view.setDownloadListener(null)
-        view.webChromeClient = null
-        view.stopLoading()
-        view.destroy()
-      }
-      webView = null
-    }
-  }
-}
-
-@Composable
-fun rememberBrowserWebViewHolder(): BrowserWebViewHolder {
-  val holder = remember { BrowserWebViewHolder() }
-  DisposableEffect(Unit) {
-    onDispose { holder.destroy() }
-  }
-  return holder
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserScreen(
@@ -284,6 +211,8 @@ fun BrowserScreen(
   onShowMessage: (String) -> Unit,
   onExitBrowserToDownloads: () -> Unit,
   onOpenSettings: () -> Unit = {},
+  onPlayStream: (StreamPlaybackRequest) -> Unit = {},
+  onSaveForLater: (url: String, title: String?) -> Boolean = { _, _ -> false },
   onSendEpisodeUrlsToBatch: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -510,6 +439,15 @@ fun BrowserScreen(
           addSiteInitialName = state.pageTitle.orEmpty()
           addSiteInitialUrl = state.currentUrl.orEmpty()
           showAddSiteDialog = true
+        },
+        onSaveCurrentForLater = {
+          val url = state.currentUrl?.takeIf { it.isNotBlank() } ?: return@BrowserToolbar
+          val added = onSaveForLater(url, state.pageTitle)
+          onShowMessage(
+            context.getString(
+              if (added) R.string.watch_later_added else R.string.watch_later_already_exists,
+            ),
+          )
         },
         onOpenSettings = onOpenSettings,
       )
@@ -917,6 +855,25 @@ fun BrowserScreen(
         showDetectedSheet = false
         viewModel.openUrl(embedUrl, refererUrl = state.currentUrl)
       },
+      onPlayDetected = { media ->
+        val cookie =
+          runCatching {
+            val cm = CookieManager.getInstance()
+            cm.getCookie(media.url)?.takeIf { it.isNotBlank() }
+              ?: media.pageUrl?.let { cm.getCookie(it) }?.takeIf { it.isNotBlank() }
+              ?: state.currentUrl?.let { cm.getCookie(it) }?.takeIf { it.isNotBlank() }
+          }.getOrNull()
+        val request =
+          StreamPlaybackHelper.buildStreamRequest(
+            media = media,
+            fallbackTitle = state.pageTitle,
+            fallbackUserAgent = webViewHolder.effectiveUserAgent(state.isDesktopMode),
+            cookie = cookie,
+          )
+        StreamPlaybackBridge.put(request)
+        showDetectedSheet = false
+        onPlayStream(request)
+      },
       onDownloadDetected = { media, timeRange ->
         val rawOptions =
           buildDetectedDownloadOptions(
@@ -1128,505 +1085,3 @@ fun BrowserScreen(
     )
   }
 }
-
-@Composable
-private fun BrowserToolbar(
-  addressInput: String,
-  isLoading: Boolean,
-  isOnStartPage: Boolean,
-  canGoBack: Boolean,
-  canGoForward: Boolean,
-  isDesktopMode: Boolean,
-  isDarkModeEnabled: Boolean = false,
-  isAdBlockEnabled: Boolean,
-  blockedAdsCount: Int,
-  hasDetectedMedia: Boolean,
-  onAddressChanged: (String) -> Unit,
-  onSubmit: () -> Unit,
-  onBack: () -> Unit,
-  onForward: () -> Unit,
-  onHome: () -> Unit,
-  onReloadOrStop: () -> Unit,
-  onToggleDesktopMode: () -> Unit,
-  onToggleDarkMode: () -> Unit = {},
-  onToggleAdBlock: () -> Unit,
-  onOpenHistory: () -> Unit,
-  openTabsCount: Int = 1,
-  onOpenTabs: () -> Unit = {},
-  onOpenInExternalBrowser: () -> Unit = {},
-  blockedDomainsCount: Int = 0,
-  onOpenBlockedDomains: () -> Unit = {},
-  onCollectEpisodes: () -> Unit = {},
-  onClearBrowserData: () -> Unit,
-  onClearDetected: () -> Unit,
-  onAddCurrentToQuickSites: () -> Unit,
-  onOpenSettings: () -> Unit = {},
-) {
-  var showMenu by remember { mutableStateOf(false) }
-
-  Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      if (!isOnStartPage) {
-        if (canGoBack) {
-          IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-          }
-        } else {
-          IconButton(onClick = onHome, modifier = Modifier.size(38.dp)) {
-            Icon(Icons.Default.Home, contentDescription = "Start page")
-          }
-        }
-      }
-
-      OutlinedTextField(
-        value = addressInput,
-        onValueChange = onAddressChanged,
-        modifier = Modifier.weight(1f),
-        singleLine = true,
-        placeholder = {
-          Text(
-            text = stringResource(R.string.browser_address_placeholder),
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        },
-        leadingIcon =
-          if (isOnStartPage) {
-            {
-              Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-            }
-          } else {
-            null
-          },
-        trailingIcon = {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            if (addressInput.isNotEmpty()) {
-              IconButton(onClick = { onAddressChanged("") }, modifier = Modifier.size(32.dp)) {
-                Icon(
-                  Icons.Default.Clear,
-                  contentDescription = "Clear URL",
-                  modifier = Modifier.size(18.dp),
-                )
-              }
-            }
-            if (!isOnStartPage) {
-              IconButton(onClick = onReloadOrStop, modifier = Modifier.size(32.dp)) {
-                Icon(
-                  imageVector = if (isLoading) Icons.Default.Close else Icons.Default.Refresh,
-                  contentDescription = if (isLoading) "Stop" else "Reload",
-                  modifier = Modifier.size(18.dp),
-                )
-              }
-            }
-          }
-        },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { onSubmit() }),
-        shape = RoundedCornerShape(14.dp),
-      )
-
-      Box {
-        IconButton(onClick = { showMenu = true }, modifier = Modifier.size(38.dp)) {
-          Icon(Icons.Default.MoreVert, contentDescription = "Browser options")
-        }
-        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-          if (!isOnStartPage) {
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.browser_menu_start_page)) },
-              leadingIcon = { Icon(Icons.Default.Home, contentDescription = null) },
-              onClick = {
-                showMenu = false
-                onHome()
-              },
-            )
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.browser_menu_add_quick_site)) },
-              leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
-              onClick = {
-                showMenu = false
-                onAddCurrentToQuickSites()
-              },
-            )
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.browser_menu_forward)) },
-              enabled = canGoForward,
-              leadingIcon = {
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
-              },
-              onClick = {
-                showMenu = false
-                onForward()
-              },
-            )
-          }
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.browser_menu_tabs, openTabsCount)) },
-            leadingIcon = { Icon(Icons.Default.Tab, contentDescription = null) },
-            onClick = {
-              showMenu = false
-              onOpenTabs()
-            },
-          )
-          if (!isOnStartPage) {
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.browser_menu_collect_episodes)) },
-              leadingIcon = { Icon(Icons.Default.ViewList, contentDescription = null) },
-              onClick = {
-                showMenu = false
-                onCollectEpisodes()
-              },
-            )
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.browser_menu_open_external)) },
-              leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
-              onClick = {
-                showMenu = false
-                onOpenInExternalBrowser()
-              },
-            )
-          }
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.browser_menu_blocked_domains, blockedDomainsCount)) },
-            leadingIcon = { Icon(Icons.Default.Block, contentDescription = null) },
-            onClick = {
-              showMenu = false
-              onOpenBlockedDomains()
-            },
-          )
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.browser_menu_history)) },
-            leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
-            onClick = {
-              showMenu = false
-              onOpenHistory()
-            },
-          )
-          DropdownMenuItem(
-            text = {
-              Column {
-                Text(stringResource(R.string.browser_menu_ad_blocker))
-                Text(
-                  text =
-                    when {
-                      !isAdBlockEnabled -> stringResource(R.string.browser_ad_off)
-                      !isOnStartPage && blockedAdsCount > 0 ->
-                        stringResource(R.string.browser_ad_blocked_count, blockedAdsCount)
-                      else -> stringResource(R.string.browser_ad_on)
-                    },
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            },
-            leadingIcon = { Icon(Icons.Default.Shield, contentDescription = null) },
-            trailingIcon = {
-              if (isAdBlockEnabled) {
-                Icon(Icons.Default.Check, contentDescription = "Enabled")
-              }
-            },
-            onClick = {
-              showMenu = false
-              onToggleAdBlock()
-            },
-          )
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.browser_menu_desktop_site)) },
-            leadingIcon = { Icon(Icons.Default.DesktopWindows, contentDescription = null) },
-            trailingIcon = {
-              if (isDesktopMode) {
-                Icon(Icons.Default.Check, contentDescription = "Enabled")
-              }
-            },
-            onClick = {
-              showMenu = false
-              onToggleDesktopMode()
-            },
-          )
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.browser_menu_dark_mode)) },
-            leadingIcon = { Icon(Icons.Default.DarkMode, contentDescription = null) },
-            trailingIcon = {
-              if (isDarkModeEnabled) {
-                Icon(Icons.Default.Check, contentDescription = "Enabled")
-              }
-            },
-            onClick = {
-              showMenu = false
-              onToggleDarkMode()
-            },
-          )
-          if (hasDetectedMedia) {
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.browser_menu_clear_detected)) },
-              leadingIcon = { Icon(Icons.Default.Clear, contentDescription = null) },
-              onClick = {
-                showMenu = false
-                onClearDetected()
-              },
-            )
-          }
-          HorizontalDivider()
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.action_settings)) },
-            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-            onClick = {
-              showMenu = false
-              onOpenSettings()
-            },
-          )
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.browser_menu_clear_cookies)) },
-            leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
-            onClick = {
-              showMenu = false
-              onClearBrowserData()
-            },
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun BlockedPopupBanner(
-  url: String,
-  onOpen: () -> Unit,
-  onBlockDomain: () -> Unit,
-  onDismiss: () -> Unit,
-) {
-  Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      Text(
-        text = stringResource(R.string.browser_blocked_popup, url),
-        style = MaterialTheme.typography.bodySmall,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
-      )
-      TextButton(
-        onClick = onBlockDomain,
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-      ) {
-        Text(stringResource(R.string.browser_action_block_domain))
-      }
-      TextButton(
-        onClick = onOpen,
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-      ) {
-        Text(stringResource(R.string.action_open))
-      }
-      IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
-        Icon(Icons.Default.Close, contentDescription = "Dismiss")
-      }
-    }
-  }
-}
-
-@Composable
-private fun BrowserStartPage(
-  captureFilter: BrowserCaptureFilter,
-  onCaptureFilterSelected: (BrowserCaptureFilter) -> Unit,
-  quickSites: List<QuickSiteShortcut>,
-  historyItems: List<BrowserHistoryItem>,
-  onSiteClick: (QuickSiteShortcut) -> Unit,
-  onAddSiteClick: () -> Unit,
-  onEditQuickSite: (QuickSiteShortcut) -> Unit = {},
-  onRemoveCustomSite: (QuickSiteShortcut) -> Unit,
-  onRestoreDefaultSites: () -> Unit = {},
-  onHistoryItemClick: (BrowserHistoryItem) -> Unit,
-  onRemoveHistoryItem: (BrowserHistoryItem) -> Unit,
-  onOpenAllHistory: () -> Unit,
-) {
-  val quickSiteRows = remember(quickSites) { quickSites.chunked(2) }
-  val recentHistory = remember(historyItems) { historyItems.take(5) }
-  val context = LocalContext.current
-  val copiedMsg = stringResource(R.string.snackbar_link_copied)
-
-  LazyColumn(
-    modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(16.dp),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    item(key = "capture_filter") {
-      BrowserCaptureFilterSelector(
-        selectedFilter = captureFilter,
-        onFilterSelected = onCaptureFilterSelected,
-      )
-    }
-
-    item(key = "quick_sites_header") {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(
-            text = stringResource(R.string.browser_quick_sites_title),
-            style = MaterialTheme.typography.titleSmall,
-          )
-          Text(
-            text = stringResource(R.string.browser_quick_sites_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        FilledTonalButton(
-          onClick = onAddSiteClick,
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-          Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(4.dp))
-          Text(
-            text = stringResource(R.string.browser_add_site),
-            maxLines = 1,
-            softWrap = false,
-          )
-        }
-      }
-    }
-
-    if (quickSites.isEmpty()) {
-      item(key = "quick_sites_empty") {
-        TextButton(onClick = onRestoreDefaultSites) {
-          Text(stringResource(R.string.browser_restore_sites))
-        }
-      }
-    }
-
-    items(quickSiteRows, key = { row -> "qs_${row.first().url}" }) { rowSites ->
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        for (site in rowSites) {
-          var showSiteMenu by remember(site.url) { mutableStateOf(false) }
-          Card(
-            modifier = Modifier.weight(1f).clickable { onSiteClick(site) },
-            colors =
-              CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-          ) {
-            Column(
-              modifier = Modifier.padding(12.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Text(
-                  text = site.name,
-                  style = MaterialTheme.typography.titleSmall,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.weight(1f),
-                )
-                Box {
-                  IconButton(
-                    onClick = { showSiteMenu = true },
-                    modifier = Modifier.size(24.dp),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Default.MoreVert,
-                      contentDescription = stringResource(R.string.action_more_options),
-                      tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                      modifier = Modifier.size(16.dp),
-                    )
-                  }
-                  DropdownMenu(
-                    expanded = showSiteMenu,
-                    onDismissRequest = { showSiteMenu = false },
-                  ) {
-                    DropdownMenuItem(
-                      text = { Text(stringResource(R.string.action_open)) },
-                      onClick = {
-                        showSiteMenu = false
-                        onSiteClick(site)
-                      },
-                    )
-                    DropdownMenuItem(
-                      text = { Text(stringResource(R.string.action_edit)) },
-                      onClick = {
-                        showSiteMenu = false
-                        onEditQuickSite(site)
-                      },
-                    )
-                    DropdownMenuItem(
-                      text = { Text(stringResource(R.string.action_copy_link)) },
-                      onClick = {
-                        showSiteMenu = false
-                        copyToClipboard(context, site.url)
-                        android.widget.Toast.makeText(context, copiedMsg, android.widget.Toast.LENGTH_SHORT).show()
-                      },
-                    )
-                    DropdownMenuItem(
-                      text = { Text(stringResource(R.string.action_remove)) },
-                      onClick = {
-                        showSiteMenu = false
-                        onRemoveCustomSite(site)
-                      },
-                    )
-                  }
-                }
-              }
-              Text(
-                text = site.subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-        }
-        if (rowSites.size == 1) {
-          Spacer(modifier = Modifier.weight(1f))
-        }
-      }
-    }
-
-    if (recentHistory.isNotEmpty()) {
-      item(key = "recent_history_header") {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = stringResource(R.string.browser_recent_history),
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.weight(1f),
-          )
-          TextButton(
-            onClick = onOpenAllHistory,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-          ) {
-            Text(stringResource(R.string.browser_view_all, historyItems.size))
-          }
-        }
-      }
-
-      items(recentHistory, key = { item -> "recent_${item.url}" }) { item ->
-        HistoryItemRow(
-          item = item,
-          onClick = { onHistoryItemClick(item) },
-          onRemove = { onRemoveHistoryItem(item) },
-        )
-      }
-    }
-  }
-}
-

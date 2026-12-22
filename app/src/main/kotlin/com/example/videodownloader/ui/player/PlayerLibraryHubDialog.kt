@@ -1,13 +1,14 @@
 package com.example.videodownloader.ui.player
 
 import android.graphics.Bitmap
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,16 +24,17 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
@@ -88,14 +91,14 @@ import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
 import java.util.UUID
 
-private val HubBg = Color(0xFF141414)
-private val HubBarBg = Color(0xFF1B1B1B)
-private val HubChipBg = Color(0xFF282828)
-private val HubCardBg = Color(0xFF202020)
-private val HubGreen = Color(0xFF22C55E)
-private val HubNewRed = Color(0xFFDC2626)
-private val HubFolderGray = Color(0xFF6E6E73)
-private val HubMuted = Color(0xFF8E8E93)
+internal val HubBg = Color(0xFF141414)
+internal val HubBarBg = Color(0xFF1B1B1B)
+internal val HubChipBg = Color(0xFF282828)
+internal val HubCardBg = Color(0xFF202020)
+internal val HubGreen = Color(0xFF22C55E)
+internal val HubNewRed = Color(0xFFDC2626)
+internal val HubFolderGray = Color(0xFF6E6E73)
+internal val HubMuted = Color(0xFF8E8E93)
 
 private enum class PlayerHubTab {
   VIDEO,
@@ -146,7 +149,9 @@ fun PlayerLibraryHubDialog(
   var allVideos by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
   var allAudio by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
   var savedPositions by remember { mutableStateOf(prefsStore.loadPositionMap()) }
-  var lastWatchedUri by remember { mutableStateOf(prefsStore.loadLastWatchedUri()) }
+  var savedPositionUpdatedAt by remember { mutableStateOf(prefsStore.loadPositionUpdatedAtMap()) }
+  var recentWatchedUris by remember { mutableStateOf(prefsStore.loadRecentWatchedUris()) }
+  var hiddenContinueUris by remember { mutableStateOf(prefsStore.loadHiddenContinueUris()) }
   var userPlaylists by remember { mutableStateOf(prefsStore.loadPlaylists()) }
   var recentExternals by remember { mutableStateOf(prefsStore.loadRecentExternals()) }
 
@@ -170,7 +175,9 @@ fun PlayerLibraryHubDialog(
     allVideos = DeviceMediaLibraryScanner.scanVideos(context, appDownloadedItems, fallbackVideoFolder)
     allAudio = DeviceMediaLibraryScanner.scanAudio(context, appDownloadedItems, fallbackMusicFolder)
     savedPositions = prefsStore.loadPositionMap()
-    lastWatchedUri = prefsStore.loadLastWatchedUri()
+    savedPositionUpdatedAt = prefsStore.loadPositionUpdatedAtMap()
+    recentWatchedUris = prefsStore.loadRecentWatchedUris()
+    hiddenContinueUris = prefsStore.loadHiddenContinueUris()
     recentExternals = prefsStore.loadRecentExternals()
     isScanning = false
   }
@@ -192,16 +199,21 @@ fun PlayerLibraryHubDialog(
     (allVideos + allAudio).associateBy { it.contentUri }
   }
 
-  val continueWatchingVideo =
-    remember(allVideos, lastWatchedUri, savedPositions) {
-      allVideos.firstOrNull { it.contentUri == lastWatchedUri }
-        ?: allVideos.firstOrNull { (savedPositions[it.contentUri] ?: 0L) > 0L }
-        ?: allVideos.firstOrNull()
+  val continueWatchingVideos =
+    remember(allVideos, recentWatchedUris, savedPositions, savedPositionUpdatedAt, hiddenContinueUris) {
+      DeviceMediaLibraryHelper.continueWatchingVideos(
+        allVideos = allVideos,
+        recentWatchedUris = recentWatchedUris,
+        savedPositions = savedPositions,
+        positionUpdatedAtMs = savedPositionUpdatedAt,
+        excludedUris = hiddenContinueUris,
+      )
     }
 
   fun playDeviceMediaList(target: DeviceMediaItem, list: List<DeviceMediaItem>) {
     prefsStore.saveLastWatchedUri(target.contentUri)
-    lastWatchedUri = target.contentUri
+    recentWatchedUris = listOf(target.contentUri) + recentWatchedUris.filterNot { it == target.contentUri }
+    hiddenContinueUris = hiddenContinueUris - target.contentUri
     onPlayItem(target.toDownloadedItem(), list.map { it.toDownloadedItem() })
   }
 
@@ -331,18 +343,10 @@ fun PlayerLibraryHubDialog(
               )
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.player_hub_add_shortcut)) },
-                leadingIcon = { Icon(Icons.Default.AddToHomeScreen, contentDescription = null) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.AddToHomeScreen, contentDescription = null) },
                 onClick = {
                   showTopMenu = false
-                  val result = PlayerShortcutHelper.requestPinPlayerShortcut(context)
-                  val msgRes =
-                    when (result) {
-                      PinPlayerShortcutResult.REQUESTED -> R.string.player_shortcut_pin_requested
-                      PinPlayerShortcutResult.UNSUPPORTED,
-                      PinPlayerShortcutResult.FAILED,
-                      -> R.string.player_shortcut_pin_unsupported
-                    }
-                  Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_LONG).show()
+                  PlayerShortcutHelper.requestPinPlayerShortcutWithToast(context)
                 },
               )
               DropdownMenuItem(
@@ -408,31 +412,59 @@ fun PlayerLibraryHubDialog(
                     }
                   }
 
-                  // Continue Watching Thumbnail Strip (Video tab)
-                  if (!isAudioTab && continueWatchingVideo != null) {
+                  // Continue Watching / Recent Videos Thumbnail Strip (Video tab)
+                  if (!isAudioTab && continueWatchingVideos.isNotEmpty()) {
                     item(key = "continue_strip") {
-                      val savedPos = savedPositions[continueWatchingVideo.contentUri] ?: 0L
-                      val progress = DeviceMediaLibraryHelper.computeResumeProgressFraction(savedPos, continueWatchingVideo.durationMs)
-                      Row(
-                        modifier =
-                          Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                      LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top,
                       ) {
-                        ContinueWatchingCard(
-                          item = continueWatchingVideo,
-                          progressFraction = progress,
-                          onClick = { playDeviceMediaList(continueWatchingVideo, allVideos) },
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        IconButton(onClick = { activeView = PlayerHubView.RecentItems(isAudio = false) }) {
-                          Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = stringResource(R.string.player_hub_recent),
-                            tint = HubMuted,
-                            modifier = Modifier.size(28.dp),
+                        items(
+                          items = continueWatchingVideos,
+                          key = { it.contentUri },
+                        ) { video ->
+                          val savedPos = savedPositions[video.contentUri] ?: 0L
+                          val progress = DeviceMediaLibraryHelper.computeResumeProgressFraction(savedPos, video.durationMs)
+                          ContinueWatchingCard(
+                            item = video,
+                            savedPositionMs = savedPos,
+                            progressFraction = progress,
+                            onClick = { playDeviceMediaList(video, allVideos) },
+                            onRemoveFromRecent = {
+                              prefsStore.hideFromContinueWatching(video.contentUri)
+                              recentWatchedUris = recentWatchedUris.filterNot { it == video.contentUri }
+                              hiddenContinueUris = hiddenContinueUris + video.contentUri
+                            },
+                            onResetProgress = {
+                              prefsStore.clearPosition(video.contentUri)
+                              savedPositions = savedPositions - video.contentUri
+                              savedPositionUpdatedAt = savedPositionUpdatedAt - video.contentUri
+                            },
+                            onAddToPlaylist = { pendingAddUrisToPlaylist = listOf(video.contentUri) },
+                            onShare = { onShareItem(video.toDownloadedItem()) },
                           )
+                        }
+                        if (recentList.isNotEmpty()) {
+                          item(key = "continue_strip_more") {
+                            Box(
+                              modifier =
+                                Modifier
+                                  .width(40.dp)
+                                  .height(94.dp)
+                                  .clip(RoundedCornerShape(8.dp))
+                                  .clickable { activeView = PlayerHubView.RecentItems(isAudio = false) },
+                              contentAlignment = Alignment.Center,
+                            ) {
+                              Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = stringResource(R.string.player_hub_recent),
+                                tint = HubMuted,
+                                modifier = Modifier.size(28.dp),
+                              )
+                            }
+                          }
                         }
                       }
                     }
@@ -782,637 +814,4 @@ fun PlayerLibraryHubDialog(
       )
     }
   }
-}
-
-private fun filterItemsByQuery(items: List<DeviceMediaItem>, query: String): List<DeviceMediaItem> {
-  val q = query.trim().lowercase()
-  if (q.isEmpty()) return items
-  return items.filter { it.title.lowercase().contains(q) || it.folderName.lowercase().contains(q) }
-}
-
-@Composable
-private fun HubPillChip(
-  icon: ImageVector,
-  label: String,
-  onClick: () -> Unit,
-) {
-  Surface(
-    color = HubChipBg,
-    shape = RoundedCornerShape(22.dp),
-    onClick = onClick,
-  ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-      Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(17.dp))
-      Text(label, color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp, maxLines = 1)
-    }
-  }
-}
-
-@Composable
-private fun ContinueWatchingCard(
-  item: DeviceMediaItem,
-  progressFraction: Float,
-  onClick: () -> Unit,
-) {
-  val context = LocalContext.current
-  var thumb by remember(item.contentUri) { mutableStateOf<Bitmap?>(null) }
-  LaunchedEffect(item.contentUri) {
-    thumb = DeviceMediaLibraryScanner.loadVideoThumbnail(context, item.contentUri)
-  }
-
-  Box(
-    modifier =
-      Modifier
-        .width(164.dp)
-        .height(94.dp)
-        .clip(RoundedCornerShape(8.dp))
-        .background(HubCardBg)
-        .clickable(onClick = onClick),
-  ) {
-    val bmp = thumb
-    if (bmp != null) {
-      Image(
-        bitmap = bmp.asImageBitmap(),
-        contentDescription = item.title,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize(),
-      )
-    } else {
-      Icon(
-        Icons.Default.Movie,
-        contentDescription = null,
-        tint = HubMuted,
-        modifier = Modifier.align(Alignment.Center).size(34.dp),
-      )
-    }
-
-    if (item.durationMs > 0L) {
-      Surface(
-        color = Color.Black.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(4.dp),
-        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 7.dp),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-          Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-          Text(
-            text = PlayerFormatHelper.formatPlayerTimeMs(item.durationMs),
-            color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-          )
-        }
-      }
-    }
-
-    // Thin bright green progress bar along the bottom edge
-    val displayFrac = if (progressFraction > 0f) progressFraction.coerceIn(0.06f, 1f) else 0.08f
-    Box(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .height(3.dp)
-          .align(Alignment.BottomStart)
-          .background(Color.White.copy(alpha = 0.22f)),
-    ) {
-      Box(
-        modifier =
-          Modifier
-            .fillMaxWidth(displayFrac)
-            .height(3.dp)
-            .background(HubGreen),
-      )
-    }
-  }
-}
-
-@Composable
-private fun FolderListRow(
-  folder: MediaFolderSummary,
-  onClick: () -> Unit,
-  onPlayAll: () -> Unit,
-  onAddToPlaylist: () -> Unit,
-) {
-  var showMenu by remember { mutableStateOf(false) }
-  Row(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .clickable(onClick = onClick)
-        .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Icon(
-      imageVector = Icons.Default.Folder,
-      contentDescription = null,
-      tint = HubFolderGray,
-      modifier = Modifier.size(42.dp),
-    )
-    Spacer(modifier = Modifier.width(16.dp))
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier.weight(1f),
-    ) {
-      Text(
-        text = folder.displayName,
-        color = Color.White,
-        fontSize = 17.sp,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f, fill = false),
-      )
-      Text(
-        text = "${folder.items.size}",
-        color = HubMuted,
-        fontSize = 15.sp,
-      )
-      if (folder.hasNewItems) {
-        Surface(
-          color = HubNewRed,
-          shape = RoundedCornerShape(4.dp),
-        ) {
-          Text(
-            text = stringResource(R.string.player_hub_new_badge),
-            color = Color.White,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-          )
-        }
-      }
-    }
-    Box {
-      IconButton(onClick = { showMenu = true }, modifier = Modifier.size(38.dp)) {
-        Icon(Icons.Default.MoreVert, contentDescription = null, tint = HubMuted, modifier = Modifier.size(20.dp))
-      }
-      DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-        DropdownMenuItem(
-          text = { Text(stringResource(R.string.player_hub_play_folder)) },
-          onClick = {
-            showMenu = false
-            onPlayAll()
-          },
-        )
-        DropdownMenuItem(
-          text = { Text(stringResource(R.string.player_hub_add_to_playlist)) },
-          onClick = {
-            showMenu = false
-            onAddToPlaylist()
-          },
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun MediaItemsListView(
-  items: List<DeviceMediaItem>,
-  savedPositions: Map<String, Long>,
-  onPlay: (DeviceMediaItem) -> Unit,
-  onAddToPlaylist: (DeviceMediaItem) -> Unit,
-  onRemoveFromPlaylist: ((DeviceMediaItem) -> Unit)? = null,
-  onShare: (DeviceMediaItem) -> Unit,
-  onOpenExternal: (DeviceMediaItem) -> Unit,
-) {
-  if (items.isEmpty()) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-      Text(stringResource(R.string.player_empty_library), color = HubMuted)
-    }
-    return
-  }
-  LazyColumn(
-    modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(vertical = 6.dp),
-  ) {
-    items(items, key = { it.contentUri }) { media ->
-      var showMenu by remember { mutableStateOf(false) }
-      val savedPos = savedPositions[media.contentUri] ?: 0L
-      val progress = DeviceMediaLibraryHelper.computeResumeProgressFraction(savedPos, media.durationMs)
-      Row(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .clickable { onPlay(media) }
-            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        if (media.isAudio) {
-          Surface(
-            color = HubCardBg,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.size(50.dp),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(Icons.Default.MusicNote, contentDescription = null, tint = HubGreen, modifier = Modifier.size(26.dp))
-            }
-          }
-        } else {
-          val context = LocalContext.current
-          var thumb by remember(media.contentUri) { mutableStateOf<Bitmap?>(null) }
-          LaunchedEffect(media.contentUri) {
-            thumb = DeviceMediaLibraryScanner.loadVideoThumbnail(context, media.contentUri)
-          }
-          Box(
-            modifier =
-              Modifier
-                .width(116.dp)
-                .height(66.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(HubCardBg),
-          ) {
-            val bmp = thumb
-            if (bmp != null) {
-              Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = media.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-              )
-            } else {
-              Icon(Icons.Default.Movie, contentDescription = null, tint = HubMuted, modifier = Modifier.align(Alignment.Center))
-            }
-            if (media.durationMs > 0L) {
-              Surface(
-                color = Color.Black.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(4.dp),
-                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
-              ) {
-                Text(
-                  text = PlayerFormatHelper.formatPlayerTimeMs(media.durationMs),
-                  color = Color.White,
-                  fontSize = 11.sp,
-                  modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                )
-              }
-            }
-            if (progress > 0f) {
-              Box(
-                modifier =
-                  Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .align(Alignment.BottomStart)
-                    .background(Color.White.copy(alpha = 0.2f)),
-              ) {
-                Box(modifier = Modifier.fillMaxWidth(progress).height(2.5.dp).background(HubGreen))
-              }
-            }
-          }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-          Text(
-            text = media.title,
-            color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-          val meta =
-            listOfNotNull(
-              if (media.isAudio && media.durationMs > 0L) PlayerFormatHelper.formatPlayerTimeMs(media.durationMs) else null,
-              if (media.sizeBytes > 0L) formatFileSize(media.sizeBytes) else null,
-              media.folderName.takeIf { it.isNotBlank() },
-            ).joinToString(" • ")
-          if (meta.isNotEmpty()) {
-            Text(text = meta, color = HubMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-        }
-        Box {
-          IconButton(onClick = { showMenu = true }, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.MoreVert, contentDescription = null, tint = HubMuted, modifier = Modifier.size(18.dp))
-          }
-          DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.player_hub_add_to_playlist)) },
-              onClick = {
-                showMenu = false
-                onAddToPlaylist(media)
-              },
-            )
-            if (onRemoveFromPlaylist != null) {
-              DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_remove)) },
-                onClick = {
-                  showMenu = false
-                  onRemoveFromPlaylist(media)
-                },
-              )
-            }
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.action_share)) },
-              onClick = {
-                showMenu = false
-                onShare(media)
-              },
-            )
-            DropdownMenuItem(
-              text = { Text(stringResource(R.string.action_open_external_player)) },
-              onClick = {
-                showMenu = false
-                onOpenExternal(media)
-              },
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun PlaylistsHubTab(
-  userPlaylists: List<UserMediaPlaylist>,
-  appDownloadedItems: List<DownloadedItem>,
-  recentExternals: List<DownloadedItem>,
-  allMediaByUri: Map<String, DeviceMediaItem>,
-  onCreatePlaylist: () -> Unit,
-  onOpenPlaylist: (title: String, playlistId: String?, items: List<DeviceMediaItem>) -> Unit,
-  onPlayPlaylist: (List<DeviceMediaItem>) -> Unit,
-  onRenamePlaylist: (UserMediaPlaylist) -> Unit,
-  onDeletePlaylist: (UserMediaPlaylist) -> Unit,
-) {
-  val downloadedMedia =
-    remember(appDownloadedItems, allMediaByUri) {
-      appDownloadedItems
-        .filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) }
-        .map { item ->
-          allMediaByUri[item.contentUri]
-            ?: DeviceMediaItem(
-              id = item.id,
-              title = item.fileName,
-              contentUri = item.contentUri,
-              mimeType = item.mimeType,
-              sizeBytes = item.sizeBytes,
-              durationMs = 0L,
-              dateAddedMs = item.dateAddedMs,
-              folderName = item.savedLocation,
-              folderKey = item.savedLocation.lowercase(),
-              isAudio = item.mimeType.startsWith("audio/", ignoreCase = true),
-            )
-        }
-    }
-  val recentExternalMedia =
-    remember(recentExternals, allMediaByUri) {
-      recentExternals
-        .filter { PlayerFormatHelper.supportsInAppPlayback(it.mimeType) }
-        .map { item ->
-          allMediaByUri[item.contentUri]
-            ?: DeviceMediaItem(
-              id = item.id,
-              title = item.fileName,
-              contentUri = item.contentUri,
-              mimeType = item.mimeType,
-              sizeBytes = item.sizeBytes,
-              durationMs = 0L,
-              dateAddedMs = item.dateAddedMs,
-              folderName = "",
-              folderKey = "",
-              isAudio = item.mimeType.startsWith("audio/", ignoreCase = true),
-            )
-        }
-    }
-
-  val downloadedTitle = stringResource(R.string.player_hub_downloaded)
-  val recentExtTitle = stringResource(R.string.player_recent_external_title)
-
-  LazyColumn(
-    modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    item(key = "create_pl") {
-      Surface(
-        color = HubChipBg,
-        shape = RoundedCornerShape(14.dp),
-        onClick = onCreatePlaylist,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          Surface(color = HubGreen.copy(alpha = 0.2f), shape = CircleShape, modifier = Modifier.size(36.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(Icons.Default.Add, contentDescription = null, tint = HubGreen)
-            }
-          }
-          Text(stringResource(R.string.player_hub_new_playlist), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        }
-      }
-    }
-
-    item(key = "smart_downloaded") {
-      PlaylistCardRow(
-        title = downloadedTitle,
-        count = downloadedMedia.size,
-        onClick = { onOpenPlaylist(downloadedTitle, null, downloadedMedia) },
-        onPlay = { onPlayPlaylist(downloadedMedia) },
-      )
-    }
-
-    if (recentExternalMedia.isNotEmpty()) {
-      item(key = "smart_recent_ext") {
-        PlaylistCardRow(
-          title = recentExtTitle,
-          count = recentExternalMedia.size,
-          onClick = { onOpenPlaylist(recentExtTitle, null, recentExternalMedia) },
-          onPlay = { onPlayPlaylist(recentExternalMedia) },
-        )
-      }
-    }
-
-    items(userPlaylists, key = { it.id }) { pl ->
-      val resolvedItems = pl.itemUris.mapNotNull { allMediaByUri[it] }
-      PlaylistCardRow(
-        title = pl.name,
-        count = resolvedItems.size,
-        onClick = { onOpenPlaylist(pl.name, pl.id, resolvedItems) },
-        onPlay = { onPlayPlaylist(resolvedItems) },
-        onRename = { onRenamePlaylist(pl) },
-        onDelete = { onDeletePlaylist(pl) },
-      )
-    }
-  }
-}
-
-@Composable
-private fun PlaylistCardRow(
-  title: String,
-  count: Int,
-  onClick: () -> Unit,
-  onPlay: () -> Unit,
-  onRename: (() -> Unit)? = null,
-  onDelete: (() -> Unit)? = null,
-) {
-  var showMenu by remember { mutableStateOf(false) }
-  Surface(
-    color = HubCardBg,
-    shape = RoundedCornerShape(14.dp),
-    onClick = onClick,
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Row(
-      modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null, tint = HubGreen, modifier = Modifier.size(30.dp))
-      Spacer(modifier = Modifier.width(12.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("$count", color = HubMuted, fontSize = 12.sp)
-      }
-      if (count > 0) {
-        IconButton(onClick = onPlay, modifier = Modifier.size(36.dp)) {
-          Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
-        }
-      }
-      if (onRename != null || onDelete != null) {
-        Box {
-          IconButton(onClick = { showMenu = true }, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.MoreVert, contentDescription = null, tint = HubMuted, modifier = Modifier.size(18.dp))
-          }
-          DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-            if (onRename != null) {
-              DropdownMenuItem(
-                text = { Text(stringResource(R.string.player_hub_rename)) },
-                onClick = {
-                  showMenu = false
-                  onRename()
-                },
-              )
-            }
-            if (onDelete != null) {
-              DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_delete)) },
-                onClick = {
-                  showMenu = false
-                  onDelete()
-                },
-              )
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun HubBottomNavItem(
-  icon: ImageVector,
-  label: String,
-  selected: Boolean,
-  onClick: () -> Unit,
-) {
-  val tint = if (selected) HubGreen else HubMuted
-  Column(
-    horizontalAlignment = Alignment.CenterHorizontally,
-    modifier =
-      Modifier
-        .clip(RoundedCornerShape(12.dp))
-        .clickable(onClick = onClick)
-        .padding(horizontal = 20.dp, vertical = 4.dp),
-  ) {
-    Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(24.dp))
-    Spacer(modifier = Modifier.height(2.dp))
-    Text(label, color = tint, fontSize = 12.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-  }
-}
-
-@Composable
-private fun PlaylistNameInputDialog(
-  title: String,
-  initialName: String,
-  onConfirm: (String) -> Unit,
-  onDismiss: () -> Unit,
-) {
-  var text by remember(initialName) { mutableStateOf(initialName) }
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(title) },
-    text = {
-      OutlinedTextField(
-        value = text,
-        onValueChange = { text = it },
-        singleLine = true,
-        placeholder = { Text(stringResource(R.string.player_hub_playlist_name_hint)) },
-        modifier = Modifier.fillMaxWidth(),
-      )
-    },
-    confirmButton = {
-      TextButton(
-        enabled = text.trim().isNotEmpty(),
-        onClick = { onConfirm(text.trim()) },
-      ) {
-        Text(stringResource(R.string.action_save))
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-    },
-  )
-}
-
-@Composable
-private fun AddToPlaylistDialog(
-  playlists: List<UserMediaPlaylist>,
-  onSelectPlaylist: (UserMediaPlaylist) -> Unit,
-  onCreateNewAndAdd: (String) -> Unit,
-  onDismiss: () -> Unit,
-) {
-  var newName by remember { mutableStateOf("") }
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(stringResource(R.string.player_hub_add_to_playlist)) },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        playlists.forEach { pl ->
-          Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            onClick = { onSelectPlaylist(pl) },
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(pl.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-              Text("${pl.itemUris.size}", style = MaterialTheme.typography.labelSmall)
-            }
-          }
-        }
-        OutlinedTextField(
-          value = newName,
-          onValueChange = { newName = it },
-          singleLine = true,
-          placeholder = { Text(stringResource(R.string.player_hub_new_playlist)) },
-          modifier = Modifier.fillMaxWidth(),
-        )
-      }
-    },
-    confirmButton = {
-      TextButton(
-        enabled = newName.trim().isNotEmpty(),
-        onClick = { onCreateNewAndAdd(newName.trim()) },
-      ) {
-        Text(stringResource(R.string.player_hub_create_and_add))
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-    },
-  )
 }

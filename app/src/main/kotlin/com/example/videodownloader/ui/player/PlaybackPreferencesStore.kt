@@ -39,6 +39,7 @@ data class SavedPlayerSettings(
   val resizeMode: Int = RESIZE_FIT,
   val preferSoftwareDecoder: Boolean = false,
   val subtitleFontSize: SubtitleFontSize = SubtitleFontSize.NORMAL,
+  val backgroundVideoAudioEnabled: Boolean = true,
 ) {
   companion object {
     const val RESIZE_FIT = 0
@@ -141,7 +142,12 @@ class PlaybackPreferencesStore(context: Context) {
       resizeMode = PlayerResumePolicy.sanitizeResizeMode(prefs.getInt(KEY_RESIZE_CODE, SavedPlayerSettings.RESIZE_FIT)),
       preferSoftwareDecoder = prefs.getBoolean(KEY_SOFTWARE_DECODER, false),
       subtitleFontSize = SubtitleFontSize.fromCode(prefs.getInt(KEY_SUBTITLE_SIZE, SubtitleFontSize.NORMAL.code)),
+      backgroundVideoAudioEnabled = prefs.getBoolean(KEY_BACKGROUND_VIDEO_AUDIO, true),
     )
+  }
+
+  fun saveBackgroundVideoAudioEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_BACKGROUND_VIDEO_AUDIO, enabled).apply()
   }
 
   fun savePreferSoftwareDecoder(prefer: Boolean) {
@@ -263,12 +269,82 @@ class PlaybackPreferencesStore(context: Context) {
   fun loadPositionMap(): Map<String, Long> =
     loadAllPositions().mapValues { it.value.positionMs }
 
+  fun loadPositionUpdatedAtMap(): Map<String, Long> =
+    loadAllPositions().mapValues { it.value.updatedAtMs }
+
   fun loadLastWatchedUri(): String? =
     prefs.getString(KEY_LAST_WATCHED_URI, null)?.takeIf { it.isNotBlank() }
 
+  fun loadRecentWatchedUris(): List<String> {
+    val raw = prefs.getString(KEY_RECENT_WATCHED_URIS_JSON, null)
+    val parsed =
+      if (raw.isNullOrBlank()) {
+        emptyList()
+      } else {
+        runCatching {
+          val arr = JSONArray(raw)
+          buildList {
+            for (i in 0 until arr.length()) {
+              val uri = arr.optString(i, "").trim()
+              if (uri.isNotEmpty() && uri !in this) add(uri)
+            }
+          }
+        }.getOrDefault(emptyList())
+      }
+    return parsed.ifEmpty { listOfNotNull(loadLastWatchedUri()) }
+  }
+
+  fun loadHiddenContinueUris(): Set<String> {
+    val raw = prefs.getString(KEY_HIDDEN_CONTINUE_URIS_JSON, null) ?: return emptySet()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildSet {
+        for (i in 0 until arr.length()) {
+          val uri = arr.optString(i, "").trim()
+          if (uri.isNotEmpty()) add(uri)
+        }
+      }
+    }.getOrDefault(emptySet())
+  }
+
+  fun hideFromContinueWatching(uri: String) {
+    if (uri.isBlank()) return
+    val updatedRecent = loadRecentWatchedUris().filterNot { it == uri }
+    val recentArr = JSONArray()
+    updatedRecent.forEach { recentArr.put(it) }
+    val updatedHidden =
+      (listOf(uri) + loadHiddenContinueUris().filterNot { it == uri })
+        .take(MAX_HIDDEN_CONTINUE_URIS)
+    val hiddenArr = JSONArray()
+    updatedHidden.forEach { hiddenArr.put(it) }
+    val editor =
+      prefs.edit()
+        .putString(KEY_RECENT_WATCHED_URIS_JSON, recentArr.toString())
+        .putString(KEY_HIDDEN_CONTINUE_URIS_JSON, hiddenArr.toString())
+    if (loadLastWatchedUri() == uri) {
+      editor.remove(KEY_LAST_WATCHED_URI)
+    }
+    editor.apply()
+  }
+
   fun saveLastWatchedUri(uri: String) {
     if (uri.isBlank()) return
-    prefs.edit().putString(KEY_LAST_WATCHED_URI, uri).apply()
+    val updated =
+      (listOf(uri) + loadRecentWatchedUris().filterNot { it == uri })
+        .take(MAX_RECENT_WATCHED_URIS)
+    val arr = JSONArray()
+    updated.forEach { arr.put(it) }
+    val editor =
+      prefs.edit()
+        .putString(KEY_LAST_WATCHED_URI, uri)
+        .putString(KEY_RECENT_WATCHED_URIS_JSON, arr.toString())
+    val hidden = loadHiddenContinueUris()
+    if (uri in hidden) {
+      val hiddenArr = JSONArray()
+      hidden.filterNot { it == uri }.forEach { hiddenArr.put(it) }
+      editor.putString(KEY_HIDDEN_CONTINUE_URIS_JSON, hiddenArr.toString())
+    }
+    editor.apply()
   }
 
   fun loadPlaylists(): List<UserMediaPlaylist> {
@@ -380,10 +456,15 @@ class PlaybackPreferencesStore(context: Context) {
     private const val KEY_RESIZE_CODE = "resize_mode_code"
     private const val KEY_SOFTWARE_DECODER = "prefer_software_decoder"
     private const val KEY_SUBTITLE_SIZE = "subtitle_font_size_code"
+    private const val KEY_BACKGROUND_VIDEO_AUDIO = "background_video_audio_enabled"
     private const val KEY_PLAY_COUNTS_JSON = "play_counts_json"
     private const val KEY_RECENT_EXTERNALS_JSON = "recent_externals_json"
     private const val KEY_POSITIONS_JSON = "resume_positions_json"
     private const val KEY_LAST_WATCHED_URI = "last_watched_uri"
+    private const val KEY_RECENT_WATCHED_URIS_JSON = "recent_watched_uris_json"
+    private const val MAX_RECENT_WATCHED_URIS = 20
+    private const val KEY_HIDDEN_CONTINUE_URIS_JSON = "hidden_continue_uris_json"
+    private const val MAX_HIDDEN_CONTINUE_URIS = 50
     private const val KEY_USER_PLAYLISTS_JSON = "user_media_playlists_json"
 
     @OptIn(UnstableApi::class)

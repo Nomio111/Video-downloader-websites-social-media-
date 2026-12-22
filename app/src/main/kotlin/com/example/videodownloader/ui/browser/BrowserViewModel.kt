@@ -100,6 +100,8 @@ class BrowserViewModel(
       QuickSiteShortcut("Dzen", "https://dzen.ru/video", "Dzen channels & shows"),
       QuickSiteShortcut("AniLibria", "https://anilibria.top", "Anime in Russian"),
       QuickSiteShortcut("Archive.org", "https://archive.org/details/movies", "Open public films"),
+      QuickSiteShortcut("Public Domain Torrents", "https://www.publicdomaintorrents.info", "Public domain movies (.torrent)"),
+      QuickSiteShortcut("Blender Open Movies", "https://studio.blender.org/films", "Open CC animated films"),
       QuickSiteShortcut("Twitch", "https://m.twitch.tv", "Streams & VODs"),
       QuickSiteShortcut("TikTok", "https://www.tiktok.com", "Short clips"),
       QuickSiteShortcut("Instagram", "https://www.instagram.com", "Reels & posts"),

@@ -16,7 +16,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,13 +43,15 @@ private class LocalizedActivityContext(
 class MainActivity : ComponentActivity() {
   private var incomingSharedText by mutableStateOf<String?>(null)
   private var incomingExternalMedia by mutableStateOf<IncomingExternalMedia?>(null)
-  private var launchStandalonePlayer by mutableStateOf(false)
-  private var playerShortcutTrigger by mutableIntStateOf(0)
-  private var closeStandalonePlayerTrigger by mutableIntStateOf(0)
+  private var launchState by mutableStateOf(MainActivityLaunchState())
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    handleShareIntent(intent)
+    if (savedInstanceState == null) {
+      handleShareIntent(intent, isWarmLaunch = false)
+    } else {
+      launchState = MainActivityLaunchState.restoreFromBundle(savedInstanceState)
+    }
 
     enableEdgeToEdge()
     setContent {
@@ -89,18 +90,30 @@ class MainActivity : ComponentActivity() {
         ) {
           Surface(
             modifier = Modifier.fillMaxSize(),
-            color = if (launchStandalonePlayer) Color(0xFF141414) else MaterialTheme.colorScheme.background,
+            color = if (launchState.launchStandalonePlayer) Color(0xFF141414) else MaterialTheme.colorScheme.background,
           ) {
             MainNavigation(
               sharedText = incomingSharedText,
               onSharedTextConsumed = { incomingSharedText = null },
               externalMedia = incomingExternalMedia,
               onExternalMediaConsumed = { incomingExternalMedia = null },
-              standalonePlayerMode = launchStandalonePlayer,
-              playerShortcutTrigger = playerShortcutTrigger,
-              closeStandalonePlayerTrigger = closeStandalonePlayerTrigger,
-              onExitStandalonePlayer = { finish() },
-              onSwitchFromStandaloneToDownloader = { launchStandalonePlayer = false },
+              standalonePlayerMode = launchState.launchStandalonePlayer,
+              pendingOpenPlayerHub = launchState.pendingOpenPlayerHub,
+              onPlayerShortcutConsumed = { launchState = launchState.consumeOpenPlayerHub() },
+              pendingCloseStandalonePlayer = launchState.pendingCloseStandalonePlayer,
+              onCloseStandalonePlayerConsumed = {
+                launchState = launchState.consumeCloseStandalonePlayer()
+              },
+              onExitStandalonePlayer = {
+                val (next, action) = launchState.onExitStandalonePlayer()
+                launchState = next
+                if (action == StandaloneExitAction.FINISH_ACTIVITY) {
+                  finish()
+                }
+              },
+              onSwitchFromStandaloneToDownloader = {
+                launchState = launchState.switchToDownloader()
+              },
             )
           }
         }
@@ -108,36 +121,38 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    launchState.writeToBundle(outState)
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    handleShareIntent(intent)
+    handleShareIntent(intent, isWarmLaunch = true)
   }
 
-  private fun handleShareIntent(intent: Intent?) {
-    if (PlayerShortcutHelper.isPlayerShortcutIntent(intent)) {
-      launchStandalonePlayer = true
-      playerShortcutTrigger++
-      return
-    }
-    if (PlayerShortcutHelper.isMainDownloaderLaunchIntent(intent)) {
-      if (launchStandalonePlayer) {
-        launchStandalonePlayer = false
-        closeStandalonePlayerTrigger++
+  private fun handleShareIntent(intent: Intent?, isWarmLaunch: Boolean) {
+    val sharedText =
+      if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        intent.getStringExtra(Intent.EXTRA_TEXT)
+      } else {
+        null
       }
-      return
-    }
+    val outcome =
+      launchState.applyIntent(
+        action = intent?.action,
+        componentClassName = intent?.component?.className,
+        mimeType = intent?.type,
+        sharedText = sharedText,
+        isWarmLaunch = isWarmLaunch,
+      )
+    launchState = outcome.state
+    if (!outcome.shouldHandleMediaOrShareIntent) return
     when (intent?.action) {
       Intent.ACTION_SEND -> {
-        if (intent.type == "text/plain") {
-          val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-          if (!text.isNullOrBlank()) {
-            if (launchStandalonePlayer) {
-              launchStandalonePlayer = false
-              closeStandalonePlayerTrigger++
-            }
-            incomingSharedText = text
-          }
+        if (!sharedText.isNullOrBlank()) {
+          incomingSharedText = sharedText
         }
       }
       Intent.ACTION_VIEW -> {

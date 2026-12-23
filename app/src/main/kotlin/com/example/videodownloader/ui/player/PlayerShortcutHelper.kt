@@ -108,16 +108,17 @@ object PlayerShortcutHelper {
     return result
   }
 
+  private fun playerLauncherComponent(context: Context): ComponentName =
+    ComponentName(context.packageName, "${context.packageName}$ALIAS_SUFFIX")
+
   fun isPlayerLauncherAliasEnabled(context: Context): Boolean =
     runCatching {
-      val component = ComponentName(context.packageName, PLAYER_LAUNCHER_ALIAS_CLASS)
-      val state = context.packageManager.getComponentEnabledSetting(component)
+      val state = context.packageManager.getComponentEnabledSetting(playerLauncherComponent(context))
       state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
     }.getOrDefault(false)
 
   fun setPlayerLauncherAliasEnabled(context: Context, enabled: Boolean): Boolean =
     runCatching {
-      val component = ComponentName(context.packageName, PLAYER_LAUNCHER_ALIAS_CLASS)
       val targetState =
         if (enabled) {
           PackageManager.COMPONENT_ENABLED_STATE_ENABLED
@@ -125,7 +126,7 @@ object PlayerShortcutHelper {
           PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         }
       context.packageManager.setComponentEnabledSetting(
-        component,
+        playerLauncherComponent(context),
         targetState,
         PackageManager.DONT_KILL_APP,
       )

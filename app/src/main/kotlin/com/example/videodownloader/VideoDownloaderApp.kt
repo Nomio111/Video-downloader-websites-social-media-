@@ -20,6 +20,7 @@ import com.example.videodownloader.data.YoutubeDlVideoRepository
 import com.example.videodownloader.notifications.DownloadNotifier
 import com.example.videodownloader.service.DownloadQueueManager
 import com.example.videodownloader.service.DownloadService
+import com.example.videodownloader.ui.main.AppLauncherIconHelper
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
@@ -67,6 +68,7 @@ class VideoDownloaderApp : Application() {
 
   override fun onCreate() {
     super.onCreate()
+    AppLauncherIconHelper.ensureAtLeastOneMainLauncherEnabled(this)
     preferences = AppPreferences(this)
     NetworkProxyHelper.proxyUrl = preferences.getProxyUrl()
     SpeedLimitParser.globalLimitBytesPerSecond =

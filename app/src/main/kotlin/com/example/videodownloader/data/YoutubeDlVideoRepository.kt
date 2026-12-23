@@ -369,7 +369,7 @@ class YoutubeDlVideoRepository(
     control.pausedFlag.set(true)
     runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
     control.auxProcessIdRef.get()?.let { runCatching { YoutubeDL.getInstance().destroyProcessById(it) } }
-    runCatching { control.auxFfmpegProcessRef.get()?.destroyForcibly() }
+    runCatching { control.auxFfmpegProcessRef.get()?.let(::destroyProcessSafely) }
     runCatching { control.directConnRef.get()?.disconnect() }
   }
 
@@ -380,7 +380,7 @@ class YoutubeDlVideoRepository(
       control.pausedFlag.set(false)
       runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
       control.auxProcessIdRef.get()?.let { runCatching { YoutubeDL.getInstance().destroyProcessById(it) } }
-      runCatching { control.auxFfmpegProcessRef.get()?.destroyForcibly() }
+      runCatching { control.auxFfmpegProcessRef.get()?.let(::destroyProcessSafely) }
       runCatching { control.directConnRef.get()?.disconnect() }
     } else {
       val safeJobId = sanitizeJobId(processId)
@@ -742,24 +742,29 @@ class YoutubeDlVideoRepository(
             ?.joinToString(":")
             .orEmpty()
 
-        val process =
+        val pb =
           ProcessBuilder(cmd).apply {
             redirectErrorStream(true)
-            redirectOutput(logFile)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+              redirectOutput(logFile)
+            }
             if (ldLibraryPath.isNotBlank()) {
               val existingLd = environment()["LD_LIBRARY_PATH"]
               environment()["LD_LIBRARY_PATH"] =
                 if (existingLd.isNullOrBlank()) ldLibraryPath else "$ldLibraryPath:$existingLd"
             }
-          }.start()
+          }
+        val process = pb.start()
+        val logPump = startLegacyLogPumpIfNeeded(process, logFile)
 
         val deadlineMs = System.currentTimeMillis() + 10 * 60_000L
-        while (!process.waitFor(200L, TimeUnit.MILLISECONDS)) {
+        while (!waitForProcessSlice(process, 200L)) {
           if (System.currentTimeMillis() > deadlineMs) {
-            process.destroyForcibly()
+            destroyProcessSafely(process)
             throw IllegalStateException("FFmpeg processing timed out.")
           }
         }
+        runCatching { logPump?.join(2_000L) }
         val exitCode = process.exitValue()
         if (exitCode != 0 || !outputFile.isFile || outputFile.length() <= 0L) {
           val tail = runCatching { logFile.takeIf { it.isFile }?.readText()?.takeLast(300) }.getOrNull()
@@ -2286,7 +2291,9 @@ class YoutubeDlVideoRepository(
         ) + LocalMediaPostProcessor.buildGifMuxerArgs() + gifFile.absolutePath,
       ).apply {
         redirectErrorStream(true)
-        redirectOutput(logFile)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          redirectOutput(logFile)
+        }
         if (ldLibraryPath.isNotBlank()) {
           val existingLd = environment()["LD_LIBRARY_PATH"]
           environment()["LD_LIBRARY_PATH"] =
@@ -2295,19 +2302,21 @@ class YoutubeDlVideoRepository(
       }
 
     val process = pb.start()
+    val logPump = startLegacyLogPumpIfNeeded(process, logFile)
     control.auxFfmpegProcessRef.set(process)
     val deadlineMs = System.currentTimeMillis() + GIF_CONVERSION_TIMEOUT_MS
     try {
-      while (!process.waitFor(150L, TimeUnit.MILLISECONDS)) {
+      while (!waitForProcessSlice(process, 150L)) {
         if (control.cancelledFlag.get() || control.pausedFlag.get()) {
-          process.destroyForcibly()
+          destroyProcessSafely(process)
           checkNotPausedOrCancelled(control)
         }
         if (System.currentTimeMillis() > deadlineMs) {
-          process.destroyForcibly()
+          destroyProcessSafely(process)
           throw IllegalStateException("GIF conversion timed out after 5 minutes. Try cutting a shorter fragment.")
         }
       }
+      runCatching { logPump?.join(2_000L) }
       checkNotPausedOrCancelled(control)
       val exitCode = process.exitValue()
       if (exitCode != 0 || !gifFile.isFile || gifFile.length() <= 0L) {
@@ -2321,7 +2330,8 @@ class YoutubeDlVideoRepository(
       return gifFile
     } finally {
       control.auxFfmpegProcessRef.compareAndSet(process, null)
-      runCatching { process.destroyForcibly() }
+      runCatching { destroyProcessSafely(process) }
+      runCatching { logPump?.join(1_000L) }
       runCatching { logFile.delete() }
     }
   }
@@ -2924,6 +2934,47 @@ class YoutubeDlVideoRepository(
         if (cont.isActive) cont.resume(uri)
       }
     }
+
+  private fun destroyProcessSafely(process: Process) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      process.destroyForcibly()
+    } else {
+      process.destroy()
+    }
+  }
+
+  private fun waitForProcessSlice(process: Process, sliceMs: Long): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      return process.waitFor(sliceMs, TimeUnit.MILLISECONDS)
+    }
+    return try {
+      process.exitValue()
+      true
+    } catch (_: IllegalThreadStateException) {
+      try {
+        Thread.sleep(sliceMs)
+      } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+      }
+      false
+    }
+  }
+
+  private fun startLegacyLogPumpIfNeeded(process: Process, logFile: File): Thread? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) return null
+    return Thread {
+      runCatching {
+        process.inputStream.use { input ->
+          logFile.outputStream().use { out ->
+            input.copyTo(out)
+          }
+        }
+      }
+    }.apply {
+      isDaemon = true
+      start()
+    }
+  }
 
   private companion object {
     const val YOUTUBE_FALLBACK_EXTRACTOR_ARGS =

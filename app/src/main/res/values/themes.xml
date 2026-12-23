@@ -3,6 +3,12 @@
 
     <style name="Theme.VideoDownloader" parent="android:Theme.Material.Light.NoActionBar" />
 
+    <style name="Theme.VideoDownloader.Player" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/player_splash_bg</item>
+        <item name="android:statusBarColor">@color/player_splash_bg</item>
+        <item name="android:navigationBarColor">@color/player_splash_bg</item>
+    </style>
+
     <style name="Theme.VideoDownloader.Transparent" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

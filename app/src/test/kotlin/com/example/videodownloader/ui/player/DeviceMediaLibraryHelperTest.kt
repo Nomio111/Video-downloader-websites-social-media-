@@ -135,4 +135,62 @@ class DeviceMediaLibraryHelperTest {
     val step5 = DeviceMediaLibraryHelper.deletePlaylist(step4, "p1")
     assertTrue(step5.isEmpty())
   }
+
+  @Test
+  fun mergeAndDedupe_andRecentItems_removeFileProviderAndPrimaryUriDuplicates() {
+    val now = 10_000_000_000L
+    val mediaStoreVideo =
+      DeviceMediaItem(
+        id = "ms-42",
+        title = "clip.mp4",
+        contentUri = "content://media/external/video/media/42",
+        mimeType = "video/mp4",
+        sizeBytes = 5_000_000L,
+        durationMs = 60_000L,
+        dateAddedMs = now - 5_000L,
+        folderName = "VideoDownloader",
+        folderKey = "videodownloader",
+        isAudio = false,
+      )
+    val fileProviderCopy =
+      mediaStoreVideo.copy(
+        id = "fp-42",
+        contentUri = "content://com.example.videodownloader.fileprovider/movies/clip.mp4",
+        durationMs = 0L,
+        dateAddedMs = now - 4_000L,
+      )
+    val externalPrimaryCopy =
+      mediaStoreVideo.copy(
+        id = "ep-42",
+        contentUri = "content://media/external_primary/video/media/42",
+        durationMs = 0L,
+        dateAddedMs = now - 3_000L,
+      )
+    val otherVideo =
+      mediaStoreVideo.copy(
+        id = "ms-99",
+        title = "clip.mp4",
+        contentUri = "content://media/external/video/media/99",
+        sizeBytes = 9_999_999L,
+        dateAddedMs = now - 2_000L,
+      )
+
+    val merged = DeviceMediaLibraryHelper.mergeAndDedupe(listOf(mediaStoreVideo), listOf(fileProviderCopy, externalPrimaryCopy, otherVideo))
+    assertEquals(listOf("content://media/external/video/media/99", "content://media/external/video/media/42"), merged.map { it.contentUri })
+    // Kept primary MediaStore entry with real durationMs
+    assertEquals(60_000L, merged.last().durationMs)
+
+    val recents = DeviceMediaLibraryHelper.recentItems(listOf(mediaStoreVideo, fileProviderCopy, externalPrimaryCopy, otherVideo), now)
+    assertEquals(2, recents.size)
+  }
+
+  @Test
+  fun sanitizeRenamedFileName_preservesExtensionAndStripsIllegalChars() {
+    assertEquals("MyClip.mp4", DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "My/Clip"))
+    assertEquals("My Clip.mp4", DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "My Clip"))
+    assertEquals("Custom.mkv", DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "Custom.mkv"))
+    assertEquals(null, DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "VID_001.mp4"))
+    assertEquals(null, DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "   ///:*?   "))
+    assertEquals("VID_001", DeviceMediaFileHelper.baseNameWithoutExtension("VID_001.mp4"))
+  }
 }

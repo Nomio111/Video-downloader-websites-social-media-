@@ -88,17 +88,55 @@ object DeviceMediaLibraryHelper {
     return cleanRel ?: fallbackName
   }
 
+  private fun normalizeUriForDedupe(uri: String): String =
+    uri
+      .trim()
+      .replace("://media/external_primary/", "://media/external/", ignoreCase = true)
+      .trimEnd('/')
+
+  private fun fileFingerprintForDedupe(item: DeviceMediaItem): String? {
+    if (item.sizeBytes <= 0L) return null
+    val cleanTitle = item.title.trim().lowercase(Locale.ROOT)
+    if (cleanTitle.isEmpty()) return null
+    return "${if (item.isAudio) "a" else "v"}|${item.sizeBytes}|$cleanTitle"
+  }
+
+  private fun dedupeItems(items: List<DeviceMediaItem>): List<DeviceMediaItem> {
+    val result = ArrayList<DeviceMediaItem>(items.size)
+    val seenUris = HashSet<String>(items.size)
+    val seenFingerprints = HashSet<String>(items.size)
+    for (item in items) {
+      val uriKey = normalizeUriForDedupe(item.contentUri)
+      if (uriKey.isEmpty() || uriKey in seenUris) continue
+      val fp = fileFingerprintForDedupe(item)
+      if (fp != null && fp in seenFingerprints) continue
+      seenUris.add(uriKey)
+      if (fp != null) seenFingerprints.add(fp)
+      result.add(item)
+    }
+    return result
+  }
+
   fun mergeAndDedupe(primary: List<DeviceMediaItem>, fallback: List<DeviceMediaItem>): List<DeviceMediaItem> {
-    val seen = LinkedHashMap<String, DeviceMediaItem>(primary.size + fallback.size)
+    val seenUris = LinkedHashMap<String, DeviceMediaItem>(primary.size + fallback.size)
+    val seenFingerprints = HashSet<String>(primary.size + fallback.size)
     primary.forEach { item ->
-      if (item.contentUri.isNotBlank()) seen[item.contentUri] = item
+      val uriKey = normalizeUriForDedupe(item.contentUri)
+      if (uriKey.isEmpty() || seenUris.containsKey(uriKey)) return@forEach
+      val fp = fileFingerprintForDedupe(item)
+      if (fp != null && fp in seenFingerprints) return@forEach
+      seenUris[uriKey] = item
+      if (fp != null) seenFingerprints.add(fp)
     }
     fallback.forEach { item ->
-      if (item.contentUri.isNotBlank() && !seen.containsKey(item.contentUri)) {
-        seen[item.contentUri] = item
-      }
+      val uriKey = normalizeUriForDedupe(item.contentUri)
+      if (uriKey.isEmpty() || seenUris.containsKey(uriKey)) return@forEach
+      val fp = fileFingerprintForDedupe(item)
+      if (fp != null && fp in seenFingerprints) return@forEach
+      seenUris[uriKey] = item
+      if (fp != null) seenFingerprints.add(fp)
     }
-    return seen.values.sortedByDescending { it.dateAddedMs }
+    return seenUris.values.sortedByDescending { it.dateAddedMs }
   }
 
   fun groupByFolder(
@@ -140,8 +178,9 @@ object DeviceMediaLibraryHelper {
   }
 
   fun recentItems(items: List<DeviceMediaItem>, nowMs: Long, maxCount: Int = 30): List<DeviceMediaItem> {
-    val withinWeek = items.filter { it.dateAddedMs > 0L && (nowMs - it.dateAddedMs) in 0L..RECENT_WINDOW_MS }
-    val source = if (withinWeek.isNotEmpty()) withinWeek else items
+    val unique = dedupeItems(items)
+    val withinWeek = unique.filter { it.dateAddedMs > 0L && (nowMs - it.dateAddedMs) in 0L..RECENT_WINDOW_MS }
+    val source = if (withinWeek.isNotEmpty()) withinWeek else unique
     return source.sortedByDescending { it.dateAddedMs }.take(maxCount)
   }
 
@@ -155,7 +194,9 @@ object DeviceMediaLibraryHelper {
   ): List<DeviceMediaItem> {
     if (allVideos.isEmpty() || maxCount <= 0) return emptyList()
     val visibleVideos =
-      if (excludedUris.isEmpty()) allVideos else allVideos.filterNot { it.contentUri in excludedUris }
+      dedupeItems(
+        if (excludedUris.isEmpty()) allVideos else allVideos.filterNot { it.contentUri in excludedUris },
+      )
     if (visibleVideos.isEmpty()) return emptyList()
     val byUri = visibleVideos.associateBy { it.contentUri }
     val result = linkedMapOf<String, DeviceMediaItem>()

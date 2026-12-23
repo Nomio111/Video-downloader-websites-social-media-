@@ -1,8 +1,11 @@
 package com.example.videodownloader.ui.player
 
+import android.app.Activity
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -70,7 +73,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -135,6 +140,7 @@ fun PlayerLibraryHubDialog(
 ) {
   val context = LocalContext.current
   val prefsStore = remember(context) { PlaybackPreferencesStore(context) }
+  val scope = rememberCoroutineScope()
 
   var selectedTab by remember { mutableStateOf(PlayerHubTab.VIDEO) }
   var activeView by remember { mutableStateOf<PlayerHubView>(PlayerHubView.Root) }
@@ -160,6 +166,104 @@ fun PlayerLibraryHubDialog(
   var showCreatePlaylistDialog by remember { mutableStateOf(false) }
   var pendingAddUrisToPlaylist by remember { mutableStateOf<List<String>?>(null) }
   var pendingRenamePlaylist by remember { mutableStateOf<UserMediaPlaylist?>(null) }
+  var pendingDeleteMedia by remember { mutableStateOf<DeviceMediaItem?>(null) }
+  var pendingRenameMedia by remember { mutableStateOf<DeviceMediaItem?>(null) }
+  var pendingInfoMedia by remember { mutableStateOf<DeviceMediaItem?>(null) }
+  var consentDeleteItem by remember { mutableStateOf<DeviceMediaItem?>(null) }
+  var consentRenamePair by remember { mutableStateOf<Pair<DeviceMediaItem, String>?>(null) }
+
+  fun onMediaDeletedSuccess(item: DeviceMediaItem) {
+    allVideos = allVideos.filterNot { it.contentUri == item.contentUri }
+    allAudio = allAudio.filterNot { it.contentUri == item.contentUri }
+    prefsStore.clearPosition(item.contentUri)
+    prefsStore.hideFromContinueWatching(item.contentUri)
+    savedPositions = savedPositions - item.contentUri
+    savedPositionUpdatedAt = savedPositionUpdatedAt - item.contentUri
+    recentWatchedUris = recentWatchedUris.filterNot { it == item.contentUri }
+    hiddenContinueUris = hiddenContinueUris - item.contentUri
+    val updatedPlaylists =
+      userPlaylists.map { pl ->
+        if (item.contentUri in pl.itemUris) pl.copy(itemUris = pl.itemUris.filterNot { it == item.contentUri }) else pl
+      }
+    if (updatedPlaylists != userPlaylists) {
+      userPlaylists = updatedPlaylists
+      prefsStore.savePlaylists(updatedPlaylists)
+    }
+    Toast.makeText(context, context.getString(R.string.player_hub_deleted_toast), Toast.LENGTH_SHORT).show()
+    refreshTick++
+  }
+
+  fun onMediaRenamedSuccess(item: DeviceMediaItem, newName: String) {
+    allVideos = allVideos.map { if (it.contentUri == item.contentUri) it.copy(title = newName) else it }
+    allAudio = allAudio.map { if (it.contentUri == item.contentUri) it.copy(title = newName) else it }
+    Toast.makeText(context, context.getString(R.string.player_hub_renamed_toast), Toast.LENGTH_SHORT).show()
+    refreshTick++
+  }
+
+  val deleteConsentLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+      val target = consentDeleteItem
+      consentDeleteItem = null
+      if (target != null && res.resultCode == Activity.RESULT_OK) {
+        onMediaDeletedSuccess(target)
+      }
+    }
+
+  val renameConsentLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+      val pair = consentRenamePair
+      consentRenamePair = null
+      if (pair != null && res.resultCode == Activity.RESULT_OK) {
+        scope.launch {
+          when (DeviceMediaFileActions.renameMediaFile(context, pair.first, pair.second, skipConsentCheck = true)) {
+            MediaFileOpResult.Success -> onMediaRenamedSuccess(pair.first, pair.second)
+            else -> Toast.makeText(context, context.getString(R.string.player_hub_rename_failed_toast), Toast.LENGTH_SHORT).show()
+          }
+        }
+      }
+    }
+
+  fun requestDeleteMedia(item: DeviceMediaItem) {
+    scope.launch {
+      when (val result = DeviceMediaFileActions.deleteMediaFile(context, item)) {
+        MediaFileOpResult.Success -> onMediaDeletedSuccess(item)
+        is MediaFileOpResult.NeedsConsent -> {
+          consentDeleteItem = item
+          runCatching { deleteConsentLauncher.launch(IntentSenderRequest.Builder(result.intentSender).build()) }
+            .onFailure {
+              consentDeleteItem = null
+              Toast.makeText(context, context.getString(R.string.player_hub_delete_failed_toast), Toast.LENGTH_SHORT).show()
+            }
+        }
+        MediaFileOpResult.Failed ->
+          Toast.makeText(context, context.getString(R.string.player_hub_delete_failed_toast), Toast.LENGTH_SHORT).show()
+      }
+    }
+  }
+
+  fun requestRenameMedia(item: DeviceMediaItem, newName: String) {
+    scope.launch {
+      when (val result = DeviceMediaFileActions.renameMediaFile(context, item, newName)) {
+        MediaFileOpResult.Success -> onMediaRenamedSuccess(item, newName)
+        is MediaFileOpResult.NeedsConsent -> {
+          consentRenamePair = item to newName
+          runCatching { renameConsentLauncher.launch(IntentSenderRequest.Builder(result.intentSender).build()) }
+            .onFailure {
+              consentRenamePair = null
+              Toast.makeText(context, context.getString(R.string.player_hub_rename_failed_toast), Toast.LENGTH_SHORT).show()
+            }
+        }
+        MediaFileOpResult.Failed ->
+          Toast.makeText(context, context.getString(R.string.player_hub_rename_failed_toast), Toast.LENGTH_SHORT).show()
+      }
+    }
+  }
+
+  fun resetMediaProgress(item: DeviceMediaItem) {
+    prefsStore.clearPosition(item.contentUri)
+    savedPositions = savedPositions - item.contentUri
+    savedPositionUpdatedAt = savedPositionUpdatedAt - item.contentUri
+  }
   var showShortcutPromptDialog by remember {
     mutableStateOf(
       !prefsStore.hasPromptedPlayerShortcut() &&
@@ -353,7 +457,14 @@ fun PlayerLibraryHubDialog(
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.AddToHomeScreen, contentDescription = null) },
                 onClick = {
                   showTopMenu = false
-                  PlayerShortcutHelper.requestPinPlayerShortcutWithToast(context)
+                  val enabledAlias = PlayerShortcutHelper.setPlayerLauncherAliasEnabled(context, true)
+                  val msgRes =
+                    if (enabledAlias) {
+                      R.string.player_launcher_icon_enabled_no_badge
+                    } else {
+                      R.string.player_launcher_icon_failed
+                    }
+                  Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_LONG).show()
                 },
               )
               DropdownMenuItem(
@@ -451,6 +562,9 @@ fun PlayerLibraryHubDialog(
                             },
                             onAddToPlaylist = { pendingAddUrisToPlaylist = listOf(video.contentUri) },
                             onShare = { onShareItem(video.toDownloadedItem()) },
+                            onRename = { pendingRenameMedia = video },
+                            onShowInfo = { pendingInfoMedia = video },
+                            onDelete = { pendingDeleteMedia = video },
                           )
                         }
                         if (recentList.isNotEmpty()) {
@@ -662,6 +776,10 @@ fun PlayerLibraryHubDialog(
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
               onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
+              onRename = { chosen -> pendingRenameMedia = chosen },
+              onShowInfo = { chosen -> pendingInfoMedia = chosen },
+              onResetProgress = { chosen -> resetMediaProgress(chosen) },
+              onDelete = { chosen -> pendingDeleteMedia = chosen },
             )
           }
 
@@ -675,6 +793,10 @@ fun PlayerLibraryHubDialog(
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
               onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
+              onRename = { chosen -> pendingRenameMedia = chosen },
+              onShowInfo = { chosen -> pendingInfoMedia = chosen },
+              onResetProgress = { chosen -> resetMediaProgress(chosen) },
+              onDelete = { chosen -> pendingDeleteMedia = chosen },
             )
           }
 
@@ -690,6 +812,10 @@ fun PlayerLibraryHubDialog(
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
               onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
+              onRename = { chosen -> pendingRenameMedia = chosen },
+              onShowInfo = { chosen -> pendingInfoMedia = chosen },
+              onResetProgress = { chosen -> resetMediaProgress(chosen) },
+              onDelete = { chosen -> pendingDeleteMedia = chosen },
             )
           }
 
@@ -719,6 +845,10 @@ fun PlayerLibraryHubDialog(
                 },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
               onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
+              onRename = { chosen -> pendingRenameMedia = chosen },
+              onShowInfo = { chosen -> pendingInfoMedia = chosen },
+              onResetProgress = { chosen -> resetMediaProgress(chosen) },
+              onDelete = { chosen -> pendingDeleteMedia = chosen },
             )
           }
         }
@@ -856,6 +986,35 @@ fun PlayerLibraryHubDialog(
           pendingRenamePlaylist = null
         },
         onDismiss = { pendingRenamePlaylist = null },
+      )
+    }
+
+    pendingDeleteMedia?.let { target ->
+      MediaFileDeleteConfirmDialog(
+        item = target,
+        onConfirm = {
+          pendingDeleteMedia = null
+          requestDeleteMedia(target)
+        },
+        onDismiss = { pendingDeleteMedia = null },
+      )
+    }
+
+    pendingRenameMedia?.let { target ->
+      MediaFileRenameDialog(
+        item = target,
+        onConfirm = { newName ->
+          pendingRenameMedia = null
+          requestRenameMedia(target, newName)
+        },
+        onDismiss = { pendingRenameMedia = null },
+      )
+    }
+
+    pendingInfoMedia?.let { target ->
+      MediaFileInfoDialog(
+        item = target,
+        onDismiss = { pendingInfoMedia = null },
       )
     }
 

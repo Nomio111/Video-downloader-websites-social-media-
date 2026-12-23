@@ -156,6 +156,7 @@ import com.example.videodownloader.data.BrowserSearchEngine
 import com.example.videodownloader.data.BrowserUserAgentProfile
 import com.example.videodownloader.data.CONCURRENT_FRAGMENT_OPTIONS
 import com.example.videodownloader.data.DownloadFolderHelper
+import com.example.videodownloader.data.DownloadFormatOverride
 import com.example.videodownloader.data.DownloadPathHelper
 import com.example.videodownloader.data.DownloadScheduleConfig
 import com.example.videodownloader.data.DownloadedItem
@@ -248,6 +249,8 @@ internal fun MainScreenContent(
   onClearQueue: () -> Unit = {},
   onMoveQueuedTaskToTop: (String) -> Unit = {},
   onRetryLastFailed: () -> Unit = {},
+  onFormatOverrideSelected: (DownloadFormatOverride) -> Unit = {},
+  onRetryLastFailedWithOverride: (DownloadFormatOverride) -> Unit = {},
   onRemoveSponsorsChanged: (Boolean) -> Unit = {},
   onEmbedAudioMetadataChanged: (Boolean) -> Unit = {},
   onEmbedLyricsChanged: (Boolean) -> Unit = {},
@@ -352,6 +355,7 @@ internal fun MainScreenContent(
   }
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
   var moreQualitiesExpanded by rememberSaveable { mutableStateOf(false) }
+  var formatModeExpanded by rememberSaveable { mutableStateOf(false) }
   var audioLangExpanded by rememberSaveable { mutableStateOf(false) }
   var subLangExpanded by rememberSaveable { mutableStateOf(false) }
   var historySearchExpanded by rememberSaveable { mutableStateOf(false) }
@@ -772,6 +776,40 @@ internal fun MainScreenContent(
               contentDescription =
                 if (moreQualitiesExpanded) "Hide video qualities" else "Show video qualities",
             )
+            val formatModeLabel =
+              when (state.formatOverride) {
+                DownloadFormatOverride.AUTO -> stringResource(R.string.format_mode_auto)
+                DownloadFormatOverride.FORCE_GIF -> stringResource(R.string.format_mode_force_gif)
+                DownloadFormatOverride.FORCE_VIDEO -> stringResource(R.string.format_mode_force_video)
+                DownloadFormatOverride.FORCE_AUDIO -> stringResource(R.string.format_mode_force_audio)
+                DownloadFormatOverride.FORCE_RAW -> stringResource(R.string.format_mode_force_raw)
+              }
+            ExpandableToggleChip(
+              label = stringResource(R.string.format_mode_chip, formatModeLabel),
+              selected = state.formatOverride != DownloadFormatOverride.AUTO,
+              expanded = formatModeExpanded,
+              onClick = { formatModeExpanded = !formatModeExpanded },
+              contentDescription = "Select manual download mode",
+            )
+          }
+
+          ExpandableOptionsFlowRow(visible = formatModeExpanded) {
+            listOf(
+              DownloadFormatOverride.AUTO to R.string.format_mode_auto,
+              DownloadFormatOverride.FORCE_GIF to R.string.format_mode_force_gif,
+              DownloadFormatOverride.FORCE_VIDEO to R.string.format_mode_force_video,
+              DownloadFormatOverride.FORCE_AUDIO to R.string.format_mode_force_audio,
+              DownloadFormatOverride.FORCE_RAW to R.string.format_mode_force_raw,
+            ).forEach { (override, labelRes) ->
+              FilterChip(
+                selected = state.formatOverride == override,
+                onClick = {
+                  onFormatOverrideSelected(override)
+                  formatModeExpanded = false
+                },
+                label = { Text(stringResource(labelRes), maxLines = 1, softWrap = false) },
+              )
+            }
           }
 
           if (selectedApproxBytes != null && selectedApproxBytes > 0L) {
@@ -1222,6 +1260,27 @@ internal fun MainScreenContent(
                   )
                   Spacer(modifier = Modifier.width(6.dp))
                   Text(stringResource(R.string.action_retry_download))
+                }
+                FlowRow(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  OutlinedButton(
+                    onClick = { onRetryLastFailedWithOverride(DownloadFormatOverride.FORCE_GIF) },
+                  ) {
+                    Text(stringResource(R.string.retry_as_gif), maxLines = 1, softWrap = false)
+                  }
+                  OutlinedButton(
+                    onClick = { onRetryLastFailedWithOverride(DownloadFormatOverride.FORCE_VIDEO) },
+                  ) {
+                    Text(stringResource(R.string.retry_as_video), maxLines = 1, softWrap = false)
+                  }
+                  OutlinedButton(
+                    onClick = { onRetryLastFailedWithOverride(DownloadFormatOverride.FORCE_RAW) },
+                  ) {
+                    Text(stringResource(R.string.retry_direct_raw), maxLines = 1, softWrap = false)
+                  }
                 }
               }
               state.lastFailedUrl?.let { failedUrl ->

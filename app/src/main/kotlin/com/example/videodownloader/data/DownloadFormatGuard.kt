@@ -17,8 +17,83 @@ object DownloadFormatGuard {
   private val documentExtensions = setOf("pdf", "epub", "fb2", "cbz", "torrent")
   private val audioExtensions = setOf("mp3", "m4a", "m4b", "ogg", "oga", "opus", "flac", "aac", "wav")
   private val gifExtensions = setOf("gif")
+  private val gifPageExtensions = setOf("gifv")
   private val directVideoExtensions = setOf("mp4", "m4v", "webm", "mov", "mkv", "flv", "3gp")
   private val manifestExtensions = setOf("m3u8", "m3u", "mpd")
+  private val knownGifHostSuffixes =
+    setOf(
+      "tenor.com",
+      "giphy.com",
+      "gph.is",
+      "gfycat.com",
+      "redgifs.com",
+      "gifer.com",
+      "makeagif.com",
+      "gifbin.com",
+      "picmix.com",
+      "animatedimages.org",
+    )
+  private val knownVideoWatchHostSuffixes =
+    setOf(
+      "youtube.com",
+      "youtu.be",
+      "youtube-nocookie.com",
+      "vk.com",
+      "vkvideo.ru",
+      "rutube.ru",
+      "vimeo.com",
+      "dailymotion.com",
+      "dai.ly",
+      "twitch.tv",
+      "tiktok.com",
+      "instagram.com",
+      "facebook.com",
+      "fb.watch",
+      "bilibili.com",
+      "ok.ru",
+      "dzen.ru",
+      "rumble.com",
+      "odysee.com",
+      "kick.com",
+    )
+
+  /** True when the URL likely represents a GIF file, GIF page, or silent looping GIF-MP4. */
+  fun isLikelyGifUrl(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return false
+    if (MediaSniffer.isDirectGifUrl(trimmed)) return true
+    val ext = extractPathExtension(trimmed)
+    if (ext in gifExtensions || ext in gifPageExtensions) return true
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase(Locale.US)?.trimEnd('.') ?: return false
+    if (knownGifHostSuffixes.any { host == it || host.endsWith(".$it") }) return true
+    val pathLow = uri.path.orEmpty().lowercase(Locale.US)
+    if (
+      pathLow.contains("/gifs/") ||
+        pathLow.contains("/gif/") ||
+        pathLow.contains("/tweet_video/") ||
+        pathLow.contains("-gif-")
+    ) {
+      return true
+    }
+    return false
+  }
+
+  private fun isKnownVideoWatchUrl(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return false
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase(Locale.US)?.trimEnd('.') ?: return false
+    if (host == "vk.com" || host.endsWith(".vk.com")) {
+      val pathLow = uri.path.orEmpty().lowercase(Locale.US)
+      val queryLow = uri.rawQuery.orEmpty().lowercase(Locale.US)
+      return pathLow.startsWith("/video") ||
+        pathLow.startsWith("/clip") ||
+        queryLow.contains("z=video") ||
+        queryLow.contains("z=clip")
+    }
+    return knownVideoWatchHostSuffixes.any { host == it || host.endsWith(".$it") }
+  }
 
   fun extractPathExtension(rawUrl: String): String? {
     val clean = rawUrl.trim().substringBefore('#').substringBefore('?')
@@ -64,24 +139,85 @@ object DownloadFormatGuard {
     url: String,
     quality: VideoQuality,
     hasTimeRange: Boolean = false,
+    formatOverride: DownloadFormatOverride = DownloadFormatOverride.AUTO,
   ): Boolean {
+    if (formatOverride != DownloadFormatOverride.AUTO) return false
     if (quality != VideoQuality.GIF || hasTimeRange) return false
     val trimmed = url.trim()
     if (trimmed.isEmpty()) return false
     val urlExt = extractPathExtension(trimmed)
-    if (urlExt in documentExtensions || urlExt in audioExtensions || urlExt in gifExtensions) {
+    if (urlExt in documentExtensions || urlExt in audioExtensions || urlExt in gifExtensions || urlExt in gifPageExtensions) {
       return false
     }
-    if (MediaSniffer.isDirectGifUrl(trimmed)) {
+    // Never auto-switch known GIF pages/CDNs, direct GIFs, or unknown extensionless URLs
+    // (which may serve Content-Type: image/gif). Only switch clear full-video sources.
+    if (isLikelyGifUrl(trimmed)) {
       return false
     }
-    return true
+    return isDirectVideoStreamUrl(trimmed) || isKnownVideoWatchUrl(trimmed)
+  }
+
+  /** Applies a manual user override, bypassing automatic format detection and switching. */
+  fun applyManualOverride(
+    options: DownloadRequestOptions,
+    override: DownloadFormatOverride,
+    fallbackVideoQuality: VideoQuality = defaultNonGifVideoQuality,
+  ): DownloadRequestOptions {
+    val safeFallbackVideoQuality =
+      fallbackVideoQuality.takeUnless { it.isAudioOnly || it.isGif } ?: defaultNonGifVideoQuality
+    val urlExt = extractPathExtension(options.url)
+    return when (override) {
+      DownloadFormatOverride.AUTO -> options.copy(formatOverride = DownloadFormatOverride.AUTO)
+      DownloadFormatOverride.FORCE_GIF ->
+        options.copy(
+          quality = VideoQuality.GIF,
+          formatOverride = DownloadFormatOverride.FORCE_GIF,
+          isDirectGifFile = false,
+          isDirectAudioFile = false,
+          documentExtension = null,
+          includeSubtitles = false,
+          removeSponsors = false,
+          embedAudioMetadata = false,
+          embedLyrics = false,
+          allowDirectFallback = true,
+        )
+      DownloadFormatOverride.FORCE_VIDEO ->
+        options.copy(
+          quality = options.quality.takeUnless { it.isAudioOnly || it.isGif } ?: safeFallbackVideoQuality,
+          formatOverride = DownloadFormatOverride.FORCE_VIDEO,
+          isDirectGifFile = false,
+          isDirectAudioFile = false,
+          documentExtension = null,
+          allowDirectFallback = options.allowDirectFallback || urlExt in directVideoExtensions,
+        )
+      DownloadFormatOverride.FORCE_AUDIO ->
+        options.copy(
+          quality = VideoQuality.AUDIO,
+          formatOverride = DownloadFormatOverride.FORCE_AUDIO,
+          isDirectGifFile = false,
+          isDirectAudioFile = options.isDirectAudioFile || urlExt in audioExtensions,
+          documentExtension = null,
+          includeSubtitles = false,
+          removeSponsors = false,
+          allowDirectFallback = options.allowDirectFallback || urlExt in audioExtensions,
+        )
+      DownloadFormatOverride.FORCE_RAW ->
+        options.copy(
+          formatOverride = DownloadFormatOverride.FORCE_RAW,
+          documentExtension = null,
+          allowDirectFallback = true,
+        )
+    }
   }
 
   fun normalizeAndVerify(
     options: DownloadRequestOptions,
     fallbackVideoQuality: VideoQuality = defaultNonGifVideoQuality,
   ): FormatCheckResult {
+    if (options.formatOverride != DownloadFormatOverride.AUTO) {
+      val overridden = applyManualOverride(options, options.formatOverride, fallbackVideoQuality)
+      return FormatCheckResult(options = overridden, autoCorrected = false)
+    }
     val safeFallbackVideoQuality =
       fallbackVideoQuality.takeUnless { it.isAudioOnly || it.isGif } ?: defaultNonGifVideoQuality
     val urlExt = extractPathExtension(options.url)

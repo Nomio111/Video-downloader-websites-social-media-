@@ -80,6 +80,18 @@
             </intent-filter>
         </activity-alias>
 
+        <activity
+            android:name=".StandalonePlayerActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+            android:exported="true"
+            android:icon="@drawable/ic_player_shortcut"
+            android:label="@string/player_shortcut_label"
+            android:launchMode="singleTask"
+            android:roundIcon="@drawable/ic_player_shortcut"
+            android:supportsPictureInPicture="true"
+            android:taskAffinity="com.example.videodownloader.player"
+            android:theme="@style/Theme.VideoDownloader.Player" />
+
         <activity-alias
             android:name=".VideoPlayerLauncherAlias"
             android:enabled="false"
@@ -87,7 +99,7 @@
             android:icon="@drawable/ic_player_shortcut"
             android:label="@string/player_shortcut_label"
             android:roundIcon="@drawable/ic_player_shortcut"
-            android:targetActivity=".MainActivity">
+            android:targetActivity=".StandalonePlayerActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

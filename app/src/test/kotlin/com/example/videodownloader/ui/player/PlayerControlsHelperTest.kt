@@ -86,4 +86,17 @@ class PlayerControlsHelperTest {
     assertEquals("Japanese", PlayerTimerAndTrackHelper.formatTrackLabel(null, "ja", "Audio", 0, Locale.US))
     assertEquals("Subtitle 2", PlayerTimerAndTrackHelper.formatTrackLabel(null, "und", "Subtitle", 1, Locale.US))
   }
+
+  @Test
+  fun isInsideGestureZone_ignoresTopAndBottomBarsAndAllowsMiddle() {
+    val h = 1000f
+    assertTrue(!PlayerGestureHelper.isInsideGestureZone(startY = 50f, surfaceHeightPx = h))
+    assertTrue(!PlayerGestureHelper.isInsideGestureZone(startY = 159f, surfaceHeightPx = h))
+    assertTrue(PlayerGestureHelper.isInsideGestureZone(startY = 160f, surfaceHeightPx = h))
+    assertTrue(PlayerGestureHelper.isInsideGestureZone(startY = 500f, surfaceHeightPx = h))
+    assertTrue(PlayerGestureHelper.isInsideGestureZone(startY = 820f, surfaceHeightPx = h))
+    assertTrue(!PlayerGestureHelper.isInsideGestureZone(startY = 821f, surfaceHeightPx = h))
+    assertTrue(!PlayerGestureHelper.isInsideGestureZone(startY = 980f, surfaceHeightPx = h))
+    assertTrue(PlayerGestureHelper.isInsideGestureZone(startY = 0f, surfaceHeightPx = 0f))
+  }
 }

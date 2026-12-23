@@ -100,14 +100,29 @@ class YoutubeDlVideoRepository(
             null
           }
 
+        val manualOverride = effectiveOptions.formatOverride
+        val isForceRaw = manualOverride == DownloadFormatOverride.FORCE_RAW
+        val isForceVideo = manualOverride == DownloadFormatOverride.FORCE_VIDEO
+        val isForceGif = manualOverride == DownloadFormatOverride.FORCE_GIF
         val isBookDownload =
-          BookJsonParser.isBookOrMangaTarget(effectiveOptions.url, effectiveOptions.documentExtension)
+          manualOverride == DownloadFormatOverride.AUTO &&
+            BookJsonParser.isBookOrMangaTarget(effectiveOptions.url, effectiveOptions.documentExtension)
+        val isForcedRealGif =
+          isForceGif &&
+            (MediaSniffer.isDirectGifUrl(effectiveOptions.url) ||
+              DirectMediaDownloader.isGifContentType(effectiveOptions.url, effectiveOptions.headers))
         val isDirectGifDownload =
           !isBookDownload &&
-            (effectiveOptions.isDirectGifFile || MediaSniffer.isDirectGifUrl(effectiveOptions.url))
+            !isForceVideo &&
+            !isForceRaw &&
+            (isForcedRealGif ||
+              (manualOverride == DownloadFormatOverride.AUTO &&
+                (effectiveOptions.isDirectGifFile || MediaSniffer.isDirectGifUrl(effectiveOptions.url))))
         val isDirectAudioDownload =
           !isBookDownload &&
             !isDirectGifDownload &&
+            !isForceVideo &&
+            !isForceRaw &&
             effectiveOptions.isDirectAudioFile &&
             effectiveOptions.timeRange == null
         val baseDirectOptions =
@@ -123,7 +138,7 @@ class YoutubeDlVideoRepository(
             effectiveOptions
           }
         val enrichedDirectOptions =
-          if ((isBookDownload || isDirectAudioDownload || isDirectGifDownload) &&
+          if ((isBookDownload || isDirectAudioDownload || isDirectGifDownload || isForceRaw) &&
             baseDirectOptions.headers?.cookiesByUrl.isNullOrEmpty() &&
             settingsStore?.isUseBrowserCookiesEnabled() != false
           ) {
@@ -145,7 +160,7 @@ class YoutubeDlVideoRepository(
             jobCookiesFile = jobCookiesFile,
           )
         val rawOutputFile =
-          if (isBookDownload || isDirectAudioDownload || isDirectGifDownload) {
+          if (isBookDownload || isDirectAudioDownload || isDirectGifDownload || isForceRaw) {
             try {
               if (isBookDownload) {
                 BookDocumentDownloader.download(
@@ -323,6 +338,7 @@ class YoutubeDlVideoRepository(
             !isBookDownload &&
             !isDirectAudioDownload &&
             !isDirectGifDownload &&
+            !isForceRaw &&
             !rawOutputFile.extension.equals("gif", ignoreCase = true)
           ) {
             try {

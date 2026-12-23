@@ -1,5 +1,6 @@
 package com.example.videodownloader.data
 
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -79,27 +80,6 @@ object DirectMediaDownloader {
         }
 
         val canAppend = (code == 206 && existingPartFile != null && existingBytes > 0L)
-        val partFile =
-          if (canAppend) {
-            existingPartFile
-          } else {
-            existingBytes = 0L
-            val resolvedName =
-              resolveFileName(
-                finalUrl = currentUrl,
-                conn = nextConn,
-                customTitle = options.customTitle,
-                contentType = contentType,
-                isDirectAudioFile = options.isDirectAudioFile,
-                isDirectGifFile = options.isDirectGifFile,
-              )
-            val newPart = File(outputDir, "$resolvedName$PART_SUFFIX")
-            if (existingPartFile != null && existingPartFile != newPart) {
-              runCatching { existingPartFile.delete() }
-            }
-            newPart
-          }
-
         val totalBytes =
           if (canAppend) {
             parseContentRangeTotal(nextConn.getHeaderField("Content-Range"))
@@ -127,69 +107,98 @@ object DirectMediaDownloader {
           )
         }
 
-        try {
-          nextConn.inputStream.use { input ->
-            FileOutputStream(partFile, canAppend).use { output ->
-              val buffer = ByteArray(64 * 1024)
-              while (true) {
-                checkPauseOrCancel(isPaused, isCancelled)
-                val read = input.read(buffer)
-                if (read < 0) break
-                output.write(buffer, 0, read)
-                sessionDownloadedBytes += read
-                currentTotalDownloaded += read
-                throttleWindowBytes += read
-
-                val limitBytesPerSec = SpeedLimitParser.globalLimitBytesPerSecond
-                if (limitBytesPerSec != null && limitBytesPerSec > 0L) {
-                  val expectedElapsedMs = (throttleWindowBytes * 1000L) / limitBytesPerSec
-                  val actualElapsedMs = System.currentTimeMillis() - throttleWindowStartMs
-                  var sleepMs = expectedElapsedMs - actualElapsedMs
-                  while (sleepMs > 0L) {
-                    checkPauseOrCancel(isPaused, isCancelled)
-                    val chunk = sleepMs.coerceAtMost(100L)
-                    Thread.sleep(chunk)
-                    sleepMs -= chunk
+        val partFile =
+          try {
+            BufferedInputStream(nextConn.inputStream, 64 * 1024).use { input ->
+              val sniffedExt =
+                if (!canAppend && shouldSniffMagicBytes(contentType)) {
+                  peekExtensionFromStream(input)
+                } else {
+                  null
+                }
+              val resolvedPartFile =
+                if (canAppend) {
+                  existingPartFile
+                } else {
+                  existingBytes = 0L
+                  val resolvedName =
+                    resolveFileName(
+                      finalUrl = currentUrl,
+                      conn = nextConn,
+                      customTitle = options.customTitle,
+                      contentType = contentType,
+                      isDirectAudioFile = options.isDirectAudioFile,
+                      isDirectGifFile = options.isDirectGifFile,
+                      sniffedExtension = sniffedExt,
+                    )
+                  val newPart = File(outputDir, "$resolvedName$PART_SUFFIX")
+                  if (existingPartFile != null && existingPartFile != newPart) {
+                    runCatching { existingPartFile.delete() }
                   }
-                  if (System.currentTimeMillis() - throttleWindowStartMs >= 1_000L) {
-                    throttleWindowStartMs = System.currentTimeMillis()
+                  newPart
+                }
+              FileOutputStream(resolvedPartFile, canAppend).use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                  checkPauseOrCancel(isPaused, isCancelled)
+                  val read = input.read(buffer)
+                  if (read < 0) break
+                  output.write(buffer, 0, read)
+                  sessionDownloadedBytes += read
+                  currentTotalDownloaded += read
+                  throttleWindowBytes += read
+
+                  val limitBytesPerSec = SpeedLimitParser.globalLimitBytesPerSecond
+                  if (limitBytesPerSec != null && limitBytesPerSec > 0L) {
+                    val expectedElapsedMs = (throttleWindowBytes * 1000L) / limitBytesPerSec
+                    val actualElapsedMs = System.currentTimeMillis() - throttleWindowStartMs
+                    var sleepMs = expectedElapsedMs - actualElapsedMs
+                    while (sleepMs > 0L) {
+                      checkPauseOrCancel(isPaused, isCancelled)
+                      val chunk = sleepMs.coerceAtMost(100L)
+                      Thread.sleep(chunk)
+                      sleepMs -= chunk
+                    }
+                    if (System.currentTimeMillis() - throttleWindowStartMs >= 1_000L) {
+                      throttleWindowStartMs = System.currentTimeMillis()
+                      throttleWindowBytes = 0L
+                    }
+                  } else if (throttleWindowBytes > 0L) {
                     throttleWindowBytes = 0L
+                    throttleWindowStartMs = System.currentTimeMillis()
                   }
-                } else if (throttleWindowBytes > 0L) {
-                  throttleWindowBytes = 0L
-                  throttleWindowStartMs = System.currentTimeMillis()
-                }
 
-                val now = System.currentTimeMillis()
-                if (now - lastEmitMs >= 200L) {
-                  lastEmitMs = now
-                  val percent =
-                    if (totalBytes > 0L) {
-                      (currentTotalDownloaded * 100f / totalBytes).coerceIn(0f, 100f)
-                    } else {
-                      0f
-                    }
-                  val elapsedSec = ((now - startedAtMs) / 1000.0).coerceAtLeast(0.2)
-                  val bytesPerSec = sessionDownloadedBytes / elapsedSec
-                  val eta =
-                    if (totalBytes > 0L && bytesPerSec > 1.0) {
-                      ((totalBytes - currentTotalDownloaded) / bytesPerSec).toLong().coerceAtLeast(0L)
-                    } else {
-                      -1L
-                    }
-                  val statusLine =
-                    if (totalBytes > 0L) {
-                      "Direct download: ${formatFileSize(currentTotalDownloaded)} / ${formatFileSize(totalBytes)}"
-                    } else {
-                      "Direct download: ${formatFileSize(currentTotalDownloaded)}"
-                    }
-                  onProgress(DownloadProgress(percent = percent, etaSeconds = eta, statusLine = statusLine))
+                  val now = System.currentTimeMillis()
+                  if (now - lastEmitMs >= 200L) {
+                    lastEmitMs = now
+                    val percent =
+                      if (totalBytes > 0L) {
+                        (currentTotalDownloaded * 100f / totalBytes).coerceIn(0f, 100f)
+                      } else {
+                        0f
+                      }
+                    val elapsedSec = ((now - startedAtMs) / 1000.0).coerceAtLeast(0.2)
+                    val bytesPerSec = sessionDownloadedBytes / elapsedSec
+                    val eta =
+                      if (totalBytes > 0L && bytesPerSec > 1.0) {
+                        ((totalBytes - currentTotalDownloaded) / bytesPerSec).toLong().coerceAtLeast(0L)
+                      } else {
+                        -1L
+                      }
+                    val statusLine =
+                      if (totalBytes > 0L) {
+                        "Direct download: ${formatFileSize(currentTotalDownloaded)} / ${formatFileSize(totalBytes)}"
+                      } else {
+                        "Direct download: ${formatFileSize(currentTotalDownloaded)}"
+                      }
+                    onProgress(DownloadProgress(percent = percent, etaSeconds = eta, statusLine = statusLine))
+                  }
                 }
+                output.flush()
               }
-              output.flush()
+              resolvedPartFile
             }
-          }
-        } catch (io: IOException) {
+          } catch (io: IOException) {
           checkPauseOrCancel(isPaused, isCancelled)
           throw io
         }
@@ -295,7 +304,32 @@ object DirectMediaDownloader {
           }
           if (code !in 200..299) return false
           val contentType = conn.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-          return contentType == "image/gif" || contentType.contains("image/gif")
+          if (contentType == "image/gif" || contentType.contains("image/gif")) return true
+          if (
+            contentType.isBlank() ||
+              contentType == "application/octet-stream" ||
+              contentType == "binary/octet-stream" ||
+              contentType.startsWith("image/")
+          ) {
+            val magic = ByteArray(6)
+            val read =
+              runCatching {
+                conn.inputStream.use { stream ->
+                  var total = 0
+                  while (total < magic.size) {
+                    val n = stream.read(magic, total, magic.size - total)
+                    if (n <= 0) break
+                    total += n
+                  }
+                  total
+                }
+              }.getOrDefault(0)
+            if (read >= 6) {
+              val sig = String(magic, Charsets.US_ASCII)
+              return sig == "GIF87a" || sig == "GIF89a"
+            }
+          }
+          return false
         } finally {
           conn.disconnect()
         }
@@ -313,6 +347,63 @@ object DirectMediaDownloader {
       contentType.contains("dash+xml")
   }
 
+  private fun shouldSniffMagicBytes(contentType: String): Boolean =
+    contentType.isBlank() ||
+      contentType == "application/octet-stream" ||
+      contentType == "binary/octet-stream" ||
+      contentType.startsWith("image/")
+
+  private fun peekExtensionFromStream(input: BufferedInputStream): String? {
+    input.mark(16)
+    return try {
+      val header = ByteArray(12)
+      var total = 0
+      while (total < header.size) {
+        val n = input.read(header, total, header.size - total)
+        if (n <= 0) break
+        total += n
+      }
+      sniffExtensionFromBytes(header, total)
+    } finally {
+      runCatching { input.reset() }
+    }
+  }
+
+  internal fun sniffExtensionFromBytes(bytes: ByteArray, length: Int = bytes.size): String? {
+    if (length >= 6) {
+      val sig6 = String(bytes, 0, 6, Charsets.US_ASCII)
+      if (sig6 == "GIF87a" || sig6 == "GIF89a") return "gif"
+    }
+    if (length >= 8 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp") return "mp4"
+    if (
+      length >= 4 &&
+        (bytes[0].toInt() and 0xFF) == 0x1A &&
+        (bytes[1].toInt() and 0xFF) == 0x45 &&
+        (bytes[2].toInt() and 0xFF) == 0xDF &&
+        (bytes[3].toInt() and 0xFF) == 0xA3
+    ) {
+      return "webm"
+    }
+    if (length >= 4 && String(bytes, 0, 4, Charsets.US_ASCII) == "fLaC") return "flac"
+    if (length >= 4 && String(bytes, 0, 4, Charsets.US_ASCII) == "OggS") return "ogg"
+    if (
+      length >= 12 &&
+        String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+        String(bytes, 8, 4, Charsets.US_ASCII) == "WAVE"
+    ) {
+      return "wav"
+    }
+    if (length >= 3 && String(bytes, 0, 3, Charsets.US_ASCII) == "ID3") return "mp3"
+    if (
+      length >= 2 &&
+        (bytes[0].toInt() and 0xFF) == 0xFF &&
+        ((bytes[1].toInt() and 0xE0) == 0xE0)
+    ) {
+      return "mp3"
+    }
+    return null
+  }
+
   private fun resolveFileName(
     finalUrl: String,
     conn: HttpURLConnection,
@@ -320,6 +411,7 @@ object DirectMediaDownloader {
     contentType: String,
     isDirectAudioFile: Boolean = false,
     isDirectGifFile: Boolean = false,
+    sniffedExtension: String? = null,
   ): String {
     val disposition = conn.getHeaderField("Content-Disposition").orEmpty()
     val dispName =
@@ -344,6 +436,8 @@ object DirectMediaDownloader {
       }
     val ext =
       extFromUrl
+        ?: sniffedExtension?.takeIf { it != "mp4" || !isDirectAudioFile }
+        ?: (if (sniffedExtension == "mp4" && isDirectAudioFile) "m4a" else null)
         ?: when {
           contentType.contains("gif") -> "gif"
           contentType.contains("mpeg") -> "mp3"

@@ -36,10 +36,13 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
@@ -130,6 +133,9 @@ internal fun ContinueWatchingCard(
   onResetProgress: () -> Unit,
   onAddToPlaylist: () -> Unit,
   onShare: () -> Unit,
+  onRename: () -> Unit,
+  onShowInfo: () -> Unit,
+  onDelete: () -> Unit,
 ) {
   val context = LocalContext.current
   var thumb by remember(item.contentUri) { mutableStateOf<Bitmap?>(null) }
@@ -274,6 +280,31 @@ internal fun ContinueWatchingCard(
           onShare()
         },
       )
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.player_hub_rename)) },
+        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+        onClick = {
+          showMenu = false
+          onRename()
+        },
+      )
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.player_hub_info)) },
+        leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+        onClick = {
+          showMenu = false
+          onShowInfo()
+        },
+      )
+      HorizontalDivider()
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.action_delete_file), color = HubNewRed) },
+        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = HubNewRed) },
+        onClick = {
+          showMenu = false
+          onDelete()
+        },
+      )
     }
   }
 }
@@ -367,6 +398,10 @@ internal fun MediaItemsListView(
   onRemoveFromPlaylist: ((DeviceMediaItem) -> Unit)? = null,
   onShare: (DeviceMediaItem) -> Unit,
   onOpenExternal: (DeviceMediaItem) -> Unit,
+  onRename: (DeviceMediaItem) -> Unit,
+  onShowInfo: (DeviceMediaItem) -> Unit,
+  onResetProgress: (DeviceMediaItem) -> Unit,
+  onDelete: (DeviceMediaItem) -> Unit,
 ) {
   if (items.isEmpty()) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -495,7 +530,34 @@ internal fun MediaItemsListView(
               )
             }
             DropdownMenuItem(
+              text = { Text(stringResource(R.string.player_hub_rename)) },
+              leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+              onClick = {
+                showMenu = false
+                onRename(media)
+              },
+            )
+            if (savedPos > 0L) {
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.player_hub_reset_progress)) },
+                leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                onClick = {
+                  showMenu = false
+                  onResetProgress(media)
+                },
+              )
+            }
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.player_hub_info)) },
+              leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+              onClick = {
+                showMenu = false
+                onShowInfo(media)
+              },
+            )
+            DropdownMenuItem(
               text = { Text(stringResource(R.string.action_share)) },
+              leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
               onClick = {
                 showMenu = false
                 onShare(media)
@@ -503,9 +565,19 @@ internal fun MediaItemsListView(
             )
             DropdownMenuItem(
               text = { Text(stringResource(R.string.action_open_external_player)) },
+              leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
               onClick = {
                 showMenu = false
                 onOpenExternal(media)
+              },
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_delete_file), color = HubNewRed) },
+              leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = HubNewRed) },
+              onClick = {
+                showMenu = false
+                onDelete(media)
               },
             )
           }

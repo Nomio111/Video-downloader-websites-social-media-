@@ -165,6 +165,7 @@ import com.example.videodownloader.data.resolveBrowserUserAgent
 import com.example.videodownloader.data.DetectedMedia
 import com.example.videodownloader.data.DetectedMediaType
 import com.example.videodownloader.data.DownloadFormatGuard
+import com.example.videodownloader.data.DownloadFormatOverride
 import com.example.videodownloader.data.DownloadHttpHeaders
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
@@ -894,6 +895,27 @@ fun BrowserScreen(
         val checked = DownloadFormatGuard.normalizeAndVerify(rawOptions)
         checked.correctionReason?.let { onShowMessage(it) }
         onEnqueueDownload(checked.options)
+        showDetectedSheet = false
+      },
+      onDownloadDetectedWithOverride = { media, timeRange, override ->
+        val rawOptions =
+          buildDetectedDownloadOptions(
+            media = media,
+            fallbackTitle = state.pageTitle,
+            fallbackUserAgent = webViewHolder.effectiveUserAgent(state.isDesktopMode),
+            quality = selectedQuality,
+            audioFormat = selectedAudioFormat,
+            audioBitrate = selectedAudioBitrate,
+            includeSubtitles = includeSubtitles,
+            audioLanguage = selectedAudioLanguage,
+            subtitleLanguage = selectedSubtitleLanguage,
+            timeRange = timeRange,
+            removeSponsors = removeSponsors,
+            embedAudioMetadata = embedAudioMetadata,
+            embedLyrics = embedLyrics,
+          )
+        val overridden = DownloadFormatGuard.applyManualOverride(rawOptions, override)
+        onEnqueueDownload(overridden)
         showDetectedSheet = false
       },
       onDownloadAllAudio = { audioItems ->

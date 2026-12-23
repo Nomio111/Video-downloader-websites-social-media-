@@ -46,6 +46,18 @@ class PlayerShortcutHelperTest {
         componentClassName = PlayerShortcutHelper.PLAYER_LAUNCHER_ALIAS_CLASS,
       )
     )
+    assertTrue(
+      PlayerShortcutHelper.isPlayerShortcutIntent(
+        action = Intent.ACTION_MAIN,
+        componentClassName = PlayerShortcutHelper.PLAYER_ACTIVITY_CLASS,
+      )
+    )
+    assertFalse(
+      PlayerShortcutHelper.isMainDownloaderLaunchIntent(
+        action = Intent.ACTION_MAIN,
+        componentClassName = PlayerShortcutHelper.PLAYER_ACTIVITY_CLASS,
+      )
+    )
   }
 
   @Test

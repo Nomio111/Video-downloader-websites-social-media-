@@ -19,6 +19,7 @@ import com.example.videodownloader.data.BrowserUserAgentProfile
 import com.example.videodownloader.data.DEFAULT_CONCURRENT_FRAGMENTS
 import com.example.videodownloader.data.DownloadArchiveHelper
 import com.example.videodownloader.data.DownloadFormatGuard
+import com.example.videodownloader.data.DownloadFormatOverride
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.normalizeConcurrentFragments
 import com.example.videodownloader.data.DownloadPathHelper
@@ -208,6 +209,7 @@ class MainScreenViewModel(
       clipboardSuggestionUrl = local.clipboardSuggestionUrl,
       selectedQuality = local.selectedQuality,
       lastVideoQuality = local.lastVideoQuality,
+      formatOverride = local.formatOverride,
       selectedAudioFormat = local.selectedAudioFormat,
       selectedAudioBitrate = local.selectedAudioBitrate,
       includeSubtitles = local.includeSubtitles,
@@ -523,10 +525,12 @@ class MainScreenViewModel(
     immediatePreview: Boolean = false,
   ) {
     val previousUrl = localState.value.urlInput
+    val urlChanged = previousUrl != newValue
     localState.update {
       it.copy(
         urlInput = newValue,
-        customDownloadTitleInput = if (it.urlInput != newValue) "" else it.customDownloadTitleInput,
+        formatOverride = if (urlChanged) DownloadFormatOverride.AUTO else it.formatOverride,
+        customDownloadTitleInput = if (urlChanged) "" else it.customDownloadTitleInput,
         localErrorMessage = null,
         clipboardSuggestionUrl =
           if (it.clipboardSuggestionUrl == newValue) null else it.clipboardSuggestionUrl,
@@ -557,7 +561,12 @@ class MainScreenViewModel(
     val suggested = localState.value.clipboardSuggestionUrl ?: return
     dismissedClipboardUrl = suggested
     localState.update {
-      it.copy(urlInput = suggested, clipboardSuggestionUrl = null, localErrorMessage = null)
+      it.copy(
+        urlInput = suggested,
+        formatOverride = if (it.urlInput != suggested) DownloadFormatOverride.AUTO else it.formatOverride,
+        clipboardSuggestionUrl = null,
+        localErrorMessage = null,
+      )
     }
     autoSwitchFromGifIfNeeded(suggested)
     if (startImmediately) {
@@ -577,6 +586,7 @@ class MainScreenViewModel(
     localState.update {
       it.copy(
         urlInput = extracted,
+        formatOverride = if (it.urlInput != extracted) DownloadFormatOverride.AUTO else it.formatOverride,
         clipboardSuggestionUrl = null,
         localErrorMessage = null,
         localStatusMessage = "Link pasted from Share menu",
@@ -701,6 +711,49 @@ class MainScreenViewModel(
       localState.update { it.copy(selectedQuality = quality, lastVideoQuality = quality) }
     } else {
       localState.update { it.copy(selectedQuality = quality) }
+    }
+  }
+
+  fun onFormatOverrideSelected(override: DownloadFormatOverride) {
+    val current = localState.value
+    val nextQuality =
+      when (override) {
+        DownloadFormatOverride.FORCE_GIF -> VideoQuality.GIF
+        DownloadFormatOverride.FORCE_AUDIO -> VideoQuality.AUDIO
+        DownloadFormatOverride.FORCE_VIDEO ->
+          current.selectedQuality.takeUnless { it.isAudioOnly || it.isGif }
+            ?: current.lastVideoQuality.takeUnless { it.isAudioOnly || it.isGif }
+            ?: DownloadFormatGuard.defaultNonGifVideoQuality
+        DownloadFormatOverride.AUTO, DownloadFormatOverride.FORCE_RAW -> current.selectedQuality
+      }
+    settings.setSelectedQuality(nextQuality)
+    if (!nextQuality.isAudioOnly && !nextQuality.isGif) {
+      settings.setLastVideoQuality(nextQuality)
+      localState.update {
+        it.copy(
+          formatOverride = override,
+          selectedQuality = nextQuality,
+          lastVideoQuality = nextQuality,
+        )
+      }
+    } else {
+      localState.update {
+        it.copy(
+          formatOverride = override,
+          selectedQuality = nextQuality,
+        )
+      }
+    }
+  }
+
+  fun keepGifForceForCurrentUrl() {
+    settings.setSelectedQuality(VideoQuality.GIF)
+    localState.update {
+      it.copy(
+        selectedQuality = VideoQuality.GIF,
+        formatOverride = DownloadFormatOverride.FORCE_GIF,
+        localErrorMessage = null,
+      )
     }
   }
 
@@ -1610,7 +1663,8 @@ class MainScreenViewModel(
         null
       }
 
-    if (!isDirectGif && timeRange == null) {
+    val activeOverride = local.formatOverride
+    if (activeOverride == DownloadFormatOverride.AUTO && !isDirectGif && timeRange == null) {
       autoSwitchFromGifIfNeeded(url, ignoreCutSection = true)
     }
     val effectiveQuality = localState.value.selectedQuality
@@ -1627,17 +1681,18 @@ class MainScreenViewModel(
     enqueueDownloadRequest(
       DownloadRequestOptions(
         url = url,
-        quality = if (isDirectGif) VideoQuality.GIF else effectiveQuality,
+        quality = if (isDirectGif && activeOverride == DownloadFormatOverride.AUTO) VideoQuality.GIF else effectiveQuality,
         audioFormat = local.selectedAudioFormat,
-        includeSubtitles = if (isDirectGif) false else local.includeSubtitles,
-        isDirectGifFile = isDirectGif,
-        allowDirectFallback = isDirectGif,
+        includeSubtitles = if (isDirectGif && activeOverride == DownloadFormatOverride.AUTO) false else local.includeSubtitles,
+        isDirectGifFile = isDirectGif && activeOverride == DownloadFormatOverride.AUTO,
+        allowDirectFallback = isDirectGif || activeOverride == DownloadFormatOverride.FORCE_RAW || activeOverride == DownloadFormatOverride.FORCE_GIF,
+        formatOverride = activeOverride,
         customTitle = resolvedTitle,
         timeRange = timeRange,
-        removeSponsors = if (isDirectGif) false else local.removeSponsors,
-        embedAudioMetadata = if (isDirectGif) false else local.embedAudioMetadata,
+        removeSponsors = if (isDirectGif && activeOverride == DownloadFormatOverride.AUTO) false else local.removeSponsors,
+        embedAudioMetadata = if (isDirectGif && activeOverride == DownloadFormatOverride.AUTO) false else local.embedAudioMetadata,
         audioBitrate = local.selectedAudioBitrate,
-        embedLyrics = if (isDirectGif) false else local.embedLyrics,
+        embedLyrics = if (isDirectGif && activeOverride == DownloadFormatOverride.AUTO) false else local.embedLyrics,
         audioLanguage = local.selectedAudioLanguage,
         subtitleLanguage = local.selectedSubtitleLanguage,
         customSubfolder = resolvedSubfolder,
@@ -1868,6 +1923,7 @@ class MainScreenViewModel(
     ignoreCutSection: Boolean = false,
   ): Boolean {
     val local = localState.value
+    if (local.formatOverride != DownloadFormatOverride.AUTO) return false
     val hasTimeRange = !ignoreCutSection && local.isCutSectionEnabled
     val shouldSwitch =
       urls.any { url ->
@@ -1875,6 +1931,7 @@ class MainScreenViewModel(
           url = url,
           quality = local.selectedQuality,
           hasTimeRange = hasTimeRange,
+          formatOverride = local.formatOverride,
         )
       }
     if (!shouldSwitch) return false
@@ -1900,7 +1957,8 @@ class MainScreenViewModel(
     val checkResult = DownloadFormatGuard.normalizeAndVerify(options, fallbackVideoQuality = fallbackQuality)
     val normalizedOptions = checkResult.options
     if (
-      options.quality == VideoQuality.GIF &&
+      options.formatOverride == DownloadFormatOverride.AUTO &&
+        options.quality == VideoQuality.GIF &&
         normalizedOptions.quality == fallbackQuality
     ) {
       if (localState.value.selectedQuality == VideoQuality.GIF) {
@@ -1973,6 +2031,16 @@ class MainScreenViewModel(
     if (initState is EngineInitState.Initializing || initState is EngineInitState.Error) return
     localState.update { it.copy(localErrorMessage = null) }
     queueManager.retryLastFailed()
+  }
+
+  fun retryLastFailedWithOverride(override: DownloadFormatOverride) {
+    val initState = engineState.value
+    if (initState is EngineInitState.Initializing || initState is EngineInitState.Error) return
+    val fallbackQuality =
+      localState.value.lastVideoQuality.takeUnless { it.isAudioOnly || it.isGif }
+        ?: DownloadFormatGuard.defaultNonGifVideoQuality
+    localState.update { it.copy(localErrorMessage = null) }
+    queueManager.retryLastFailedWithOverride(override, fallbackQuality)
   }
 
   fun pauseDownload() {

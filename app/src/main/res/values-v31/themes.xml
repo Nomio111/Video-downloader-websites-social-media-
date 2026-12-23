@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VideoDownloader.Player" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/player_splash_bg</item>
+        <item name="android:statusBarColor">@color/player_splash_bg</item>
+        <item name="android:navigationBarColor">@color/player_splash_bg</item>
+        <item name="android:windowSplashScreenBackground">@color/player_splash_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_player_shortcut</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/player_splash_bg</item>
+    </style>
+</resources>

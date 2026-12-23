@@ -246,9 +246,19 @@ class DownloadFormatGuardTest {
   fun shouldAutoSwitchFromGif_ignoresDirectGifAudioAndDocuments() {
     assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://media.example.com/cat.gif", VideoQuality.GIF))
     assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://cdn.example.com/media?format=gif", VideoQuality.GIF))
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://tenor.com/view/funny-cat-gif-123456", VideoQuality.GIF))
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://media.tenor.com/abc/cat.mp4", VideoQuality.GIF))
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://giphy.com/gifs/funny-cat-xyz", VideoQuality.GIF))
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://i.imgur.com/abc123.gifv", VideoQuality.GIF))
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://video.twimg.com/tweet_video/abc123.mp4", VideoQuality.GIF))
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://cdn.example.com/uploads/99887766", VideoQuality.GIF))
     assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://cdn.example.com/song.mp3", VideoQuality.GIF))
     assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://example.com/book.pdf", VideoQuality.GIF))
+    assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://vk.com/doc12345_67890?hash=abc", VideoQuality.GIF))
     assertFalse(DownloadFormatGuard.shouldAutoSwitchFromGif("https://www.youtube.com/watch?v=abc", VideoQuality.P720))
+    assertTrue(DownloadFormatGuard.shouldAutoSwitchFromGif("https://www.youtube.com/watch?v=abc", VideoQuality.GIF))
+    assertTrue(DownloadFormatGuard.shouldAutoSwitchFromGif("https://vk.com/video-123_456", VideoQuality.GIF))
+    assertTrue(DownloadFormatGuard.shouldAutoSwitchFromGif("https://vkvideo.ru/video-123_456", VideoQuality.GIF))
   }
 
   @Test
@@ -293,5 +303,70 @@ class DownloadFormatGuardTest {
     assertTrue(DownloadFormatGuard.isDirectVideoStreamUrl("https://cdn.example.com/dash/manifest.mpd"))
     assertFalse(DownloadFormatGuard.isDirectVideoStreamUrl("https://player.example.com/embed/123"))
     assertFalse(DownloadFormatGuard.isDirectVideoStreamUrl("https://example.com/book.pdf"))
+  }
+
+  @Test
+  fun manualOverride_bypassesAutoSwitchAndNormalizesFlags() {
+    val videoUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    assertFalse(
+      DownloadFormatGuard.shouldAutoSwitchFromGif(
+        url = videoUrl,
+        quality = VideoQuality.GIF,
+        hasTimeRange = false,
+        formatOverride = DownloadFormatOverride.FORCE_GIF,
+      ),
+    )
+
+    val forceGif =
+      DownloadFormatGuard.normalizeAndVerify(
+        DownloadRequestOptions(
+          url = videoUrl,
+          quality = VideoQuality.P720,
+          formatOverride = DownloadFormatOverride.FORCE_GIF,
+          isDirectGifFile = true,
+        ),
+      )
+    assertFalse(forceGif.autoCorrected)
+    assertEquals(VideoQuality.GIF, forceGif.options.quality)
+    assertEquals(DownloadFormatOverride.FORCE_GIF, forceGif.options.formatOverride)
+    assertFalse("Must not mark non-GIF URL as raw direct GIF file", forceGif.options.isDirectGifFile)
+    assertTrue(forceGif.options.allowDirectFallback)
+
+    val forceVideo =
+      DownloadFormatGuard.normalizeAndVerify(
+        DownloadRequestOptions(
+          url = "https://media.example.com/cat.gif",
+          quality = VideoQuality.GIF,
+          isDirectGifFile = true,
+          formatOverride = DownloadFormatOverride.FORCE_VIDEO,
+        ),
+        fallbackVideoQuality = VideoQuality.P1080,
+      )
+    assertFalse(forceVideo.autoCorrected)
+    assertEquals(VideoQuality.P1080, forceVideo.options.quality)
+    assertFalse(forceVideo.options.isDirectGifFile)
+
+    val forceAudio =
+      DownloadFormatGuard.normalizeAndVerify(
+        DownloadRequestOptions(
+          url = "https://example.com/video.mp4",
+          quality = VideoQuality.P720,
+          formatOverride = DownloadFormatOverride.FORCE_AUDIO,
+        ),
+      )
+    assertEquals(VideoQuality.AUDIO, forceAudio.options.quality)
+    assertFalse(forceAudio.options.includeSubtitles)
+
+    val forceRaw =
+      DownloadFormatGuard.normalizeAndVerify(
+        DownloadRequestOptions(
+          url = "https://cdn.example.com/blob/999",
+          quality = VideoQuality.P720,
+          documentExtension = "pdf",
+          formatOverride = DownloadFormatOverride.FORCE_RAW,
+        ),
+      )
+    assertTrue(forceRaw.options.allowDirectFallback)
+    assertNull(forceRaw.options.documentExtension)
   }
 }

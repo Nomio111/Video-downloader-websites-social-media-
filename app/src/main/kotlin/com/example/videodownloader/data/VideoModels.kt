@@ -368,6 +368,14 @@ enum class DownloadOrigin {
   BROWSER,
 }
 
+enum class DownloadFormatOverride {
+  AUTO,
+  FORCE_GIF,
+  FORCE_VIDEO,
+  FORCE_AUDIO,
+  FORCE_RAW,
+}
+
 data class DownloadRequestOptions(
   val url: String,
   val quality: VideoQuality,
@@ -388,6 +396,7 @@ data class DownloadRequestOptions(
   val documentExtension: String? = null,
   val isDirectAudioFile: Boolean = false,
   val isDirectGifFile: Boolean = false,
+  val formatOverride: DownloadFormatOverride = DownloadFormatOverride.AUTO,
   val origin: DownloadOrigin = DownloadOrigin.DOWNLOADER,
   val audioLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,
   val subtitleLanguage: MediaLanguagePreference = MediaLanguagePreference.AUTO,

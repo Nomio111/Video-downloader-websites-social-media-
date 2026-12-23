@@ -11,6 +11,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.example.videodownloader.MainActivity
 import com.example.videodownloader.R
+import com.example.videodownloader.StandalonePlayerActivity
 
 enum class PinPlayerShortcutResult {
   REQUESTED,
@@ -28,7 +29,9 @@ object PlayerShortcutHelper {
   const val ACTION_OPEN_PLAYER = "com.example.videodownloader.ACTION_OPEN_PLAYER"
   const val PLAYER_SHORTCUT_ID = "video_player_standalone"
   const val PLAYER_LAUNCHER_ALIAS_CLASS = "com.example.videodownloader.VideoPlayerLauncherAlias"
+  const val PLAYER_ACTIVITY_CLASS = "com.example.videodownloader.StandalonePlayerActivity"
   private const val ALIAS_SUFFIX = ".VideoPlayerLauncherAlias"
+  private const val PLAYER_ACTIVITY_SUFFIX = ".StandalonePlayerActivity"
 
   fun isPlayerShortcutIntent(intent: Intent?): Boolean =
     isPlayerShortcutIntent(
@@ -39,7 +42,9 @@ object PlayerShortcutHelper {
   fun isPlayerShortcutIntent(action: String?, componentClassName: String?): Boolean {
     if (action == ACTION_OPEN_PLAYER) return true
     if (componentClassName == PLAYER_LAUNCHER_ALIAS_CLASS) return true
+    if (componentClassName == PLAYER_ACTIVITY_CLASS) return true
     if (componentClassName?.endsWith(ALIAS_SUFFIX) == true) return true
+    if (componentClassName?.endsWith(PLAYER_ACTIVITY_SUFFIX) == true) return true
     return false
   }
 
@@ -59,7 +64,7 @@ object PlayerShortcutHelper {
   }
 
   fun createOpenPlayerIntent(context: Context): Intent =
-    Intent(context, MainActivity::class.java).apply {
+    Intent(context, StandalonePlayerActivity::class.java).apply {
       action = ACTION_OPEN_PLAYER
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }

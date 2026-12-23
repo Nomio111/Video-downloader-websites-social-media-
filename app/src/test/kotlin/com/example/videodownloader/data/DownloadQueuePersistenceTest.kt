@@ -137,4 +137,26 @@ class DownloadQueuePersistenceTest {
     store.save(PersistedDownloadQueueState())
     assertFalse(file.exists())
   }
+
+  @Test
+  fun codecRoundTripsManualFormatOverride() {
+    val state =
+      PersistedDownloadQueueState(
+        queuedTasks =
+          listOf(
+            QueuedDownloadTask(
+              id = "override-1",
+              options =
+                DownloadRequestOptions(
+                  url = "https://cdn.example.com/blob/42",
+                  quality = VideoQuality.GIF,
+                  formatOverride = DownloadFormatOverride.FORCE_RAW,
+                ),
+            ),
+          ),
+      )
+    val encoded = DownloadQueueCodec.encode(state)
+    val decoded = DownloadQueueCodec.decode(encoded)
+    assertEquals(DownloadFormatOverride.FORCE_RAW, decoded?.queuedTasks?.single()?.options?.formatOverride)
+  }
 }

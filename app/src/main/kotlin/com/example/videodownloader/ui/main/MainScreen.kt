@@ -410,11 +410,16 @@ fun MainScreen(
           else -> newQuality.label
         }
       snackbarHostState.currentSnackbarData?.dismiss()
-      snackbarHostState.showSnackbar(
-        message = context.getString(R.string.snackbar_auto_switched_from_gif, qualityLabel),
-        withDismissAction = true,
-        duration = SnackbarDuration.Short,
-      )
+      val result =
+        snackbarHostState.showSnackbar(
+          message = context.getString(R.string.snackbar_auto_switched_from_gif, qualityLabel),
+          actionLabel = context.getString(R.string.action_keep_gif),
+          withDismissAction = true,
+          duration = SnackbarDuration.Long,
+        )
+      if (result == SnackbarResult.ActionPerformed) {
+        viewModel.keepGifForceForCurrentUrl()
+      }
     }
   }
 
@@ -610,6 +615,8 @@ fun MainScreen(
     onRemoveFromQueue = viewModel::removeFromQueue,
     onMoveQueuedTaskToTop = viewModel::moveQueuedTaskToTop,
     onRetryLastFailed = viewModel::retryLastFailedDownload,
+    onFormatOverrideSelected = viewModel::onFormatOverrideSelected,
+    onRetryLastFailedWithOverride = viewModel::retryLastFailedWithOverride,
     onDismissCompletedBanner = viewModel::dismissCompletedBanner,
     onAttachCookiesClicked = { cookiesPickerLauncher.launch(arrayOf("text/plain", "*/*")) },
     onClearCookiesClicked = viewModel::onClearCookies,

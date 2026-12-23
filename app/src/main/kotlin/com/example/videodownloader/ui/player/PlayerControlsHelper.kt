@@ -33,6 +33,25 @@ enum class PlayerGestureMode {
 
 /** Pure Kotlin helper for brightness/volume/seek swipe calculations. */
 object PlayerGestureHelper {
+  const val TOP_DEAD_ZONE_RATIO = 0.16f
+  const val BOTTOM_DEAD_ZONE_RATIO = 0.18f
+
+  /**
+   * Returns true when a gesture starting at [startY] is inside the interactive middle area
+   * (excluding the top toolbar/status zone and the bottom seekbar/actions zone).
+   */
+  fun isInsideGestureZone(
+    startY: Float,
+    surfaceHeightPx: Float,
+    topRatio: Float = TOP_DEAD_ZONE_RATIO,
+    bottomRatio: Float = BOTTOM_DEAD_ZONE_RATIO,
+  ): Boolean {
+    if (surfaceHeightPx <= 0f) return true
+    val minY = surfaceHeightPx * topRatio.coerceIn(0f, 0.4f)
+    val maxY = surfaceHeightPx * (1f - bottomRatio.coerceIn(0f, 0.4f))
+    return startY in minY..maxY
+  }
+
   fun classifyGesture(
     dragX: Float,
     dragY: Float,

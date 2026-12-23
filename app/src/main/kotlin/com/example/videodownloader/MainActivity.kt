@@ -40,17 +40,39 @@ private class LocalizedActivityContext(
   override fun getResources(): Resources = localizedResources
 }
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
+  protected open val forceStandalonePlayerMode: Boolean = false
   private var incomingSharedText by mutableStateOf<String?>(null)
   private var incomingExternalMedia by mutableStateOf<IncomingExternalMedia?>(null)
   private var launchState by mutableStateOf(MainActivityLaunchState())
 
+  protected open fun applyLocalizedTaskDescription(label: String) = Unit
+
+  protected open fun onSwitchToDownloaderFromStandalone() {
+    launchState = launchState.switchToDownloader()
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    if (!forceStandalonePlayerMode && savedInstanceState == null && PlayerShortcutHelper.isPlayerShortcutIntent(intent)) {
+      forwardToStandalonePlayer(intent)
+      finish()
+      return
+    }
     if (savedInstanceState == null) {
+      if (forceStandalonePlayerMode) {
+        launchState =
+          MainActivityLaunchState(
+            launchStandalonePlayer = true,
+            pendingOpenPlayerHub = true,
+          )
+      }
       handleShareIntent(intent, isWarmLaunch = false)
     } else {
       launchState = MainActivityLaunchState.restoreFromBundle(savedInstanceState)
+      if (forceStandalonePlayerMode && !launchState.launchStandalonePlayer) {
+        launchState = launchState.copy(launchStandalonePlayer = true)
+      }
     }
 
     enableEdgeToEdge()
@@ -77,6 +99,9 @@ class MainActivity : ComponentActivity() {
 
       LaunchedEffect(localizedContext) {
         PlayerShortcutHelper.syncDynamicPlayerShortcut(localizedContext)
+        if (forceStandalonePlayerMode) {
+          applyLocalizedTaskDescription(localizedContext.getString(R.string.player_shortcut_label))
+        }
       }
 
       CompositionLocalProvider(
@@ -112,7 +137,7 @@ class MainActivity : ComponentActivity() {
                 }
               },
               onSwitchFromStandaloneToDownloader = {
-                launchState = launchState.switchToDownloader()
+                onSwitchToDownloaderFromStandalone()
               },
             )
           }
@@ -128,8 +153,23 @@ class MainActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    if (!forceStandalonePlayerMode && PlayerShortcutHelper.isPlayerShortcutIntent(intent)) {
+      forwardToStandalonePlayer(intent)
+      return
+    }
     setIntent(intent)
     handleShareIntent(intent, isWarmLaunch = true)
+  }
+
+  private fun forwardToStandalonePlayer(source: Intent?) {
+    val target =
+      Intent(this, StandalonePlayerActivity::class.java).apply {
+        action = PlayerShortcutHelper.ACTION_OPEN_PLAYER
+        data = source?.data
+        source?.extras?.let { putExtras(it) }
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+      }
+    startActivity(target)
   }
 
   private fun handleShareIntent(intent: Intent?, isWarmLaunch: Boolean) {

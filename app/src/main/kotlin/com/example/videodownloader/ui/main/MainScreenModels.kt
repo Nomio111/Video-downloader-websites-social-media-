@@ -17,6 +17,7 @@ import com.example.videodownloader.data.BrowserSearchEngine
 import com.example.videodownloader.data.BrowserUserAgentProfile
 import com.example.videodownloader.data.DEFAULT_CONCURRENT_FRAGMENTS
 import com.example.videodownloader.data.DownloadArchiveHelper
+import com.example.videodownloader.data.DownloadFormatOverride
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.normalizeConcurrentFragments
 import com.example.videodownloader.data.DownloadPathHelper
@@ -118,6 +119,7 @@ data class MainUiState(
   val clipboardSuggestionUrl: String? = null,
   val selectedQuality: VideoQuality = VideoQuality.P720,
   val lastVideoQuality: VideoQuality = VideoQuality.P720,
+  val formatOverride: DownloadFormatOverride = DownloadFormatOverride.AUTO,
   val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
   val selectedAudioBitrate: AudioBitrate = AudioBitrate.AUTO,
   val includeSubtitles: Boolean = false,
@@ -241,6 +243,7 @@ internal data class LocalScreenState(
   val clipboardSuggestionUrl: String? = null,
   val selectedQuality: VideoQuality = VideoQuality.P720,
   val lastVideoQuality: VideoQuality = VideoQuality.P720,
+  val formatOverride: DownloadFormatOverride = DownloadFormatOverride.AUTO,
   val selectedAudioFormat: AudioFormat = AudioFormat.M4A,
   val selectedAudioBitrate: AudioBitrate = AudioBitrate.AUTO,
   val includeSubtitles: Boolean = false,

@@ -4,6 +4,7 @@ import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.ChargingStatusMonitor
 import com.example.videodownloader.data.DownloadEvent
 import com.example.videodownloader.data.DownloadFormatGuard
+import com.example.videodownloader.data.DownloadFormatOverride
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadPausedException
 import com.example.videodownloader.data.DownloadQueueStore
@@ -17,6 +18,7 @@ import com.example.videodownloader.data.PausedDownloadTask
 import com.example.videodownloader.data.PersistedDownloadQueueState
 import com.example.videodownloader.data.QueuedDownloadTask
 import com.example.videodownloader.data.ScheduleBlockReason
+import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.VideoRepository
 import com.example.videodownloader.data.defaultRetryBackoffDelayMs
 import com.example.videodownloader.data.formatDownloadError
@@ -264,6 +266,16 @@ class DownloadQueueManager(
   fun retryLastFailed(): Boolean {
     val failedOptions = _state.value.lastFailedOptions ?: return false
     enqueue(failedOptions)
+    return true
+  }
+
+  fun retryLastFailedWithOverride(
+    override: DownloadFormatOverride,
+    fallbackVideoQuality: VideoQuality = DownloadFormatGuard.defaultNonGifVideoQuality,
+  ): Boolean {
+    val failedOptions = _state.value.lastFailedOptions ?: return false
+    val overridden = DownloadFormatGuard.applyManualOverride(failedOptions, override, fallbackVideoQuality)
+    enqueue(overridden)
     return true
   }
 

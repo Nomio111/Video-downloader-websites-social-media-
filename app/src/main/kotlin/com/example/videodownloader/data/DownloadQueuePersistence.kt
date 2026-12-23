@@ -173,6 +173,10 @@ object DownloadQueueCodec {
     val documentExtension = map["documentExtension"] as? String
     val isDirectAudioFile = (map["isDirectAudioFile"] as? Boolean) ?: false
     val isDirectGifFile = (map["isDirectGifFile"] as? Boolean) ?: false
+    val formatOverrideName = map["formatOverride"] as? String
+    val formatOverride =
+      DownloadFormatOverride.entries.firstOrNull { it.name == formatOverrideName }
+        ?: DownloadFormatOverride.AUTO
     val originName = map["origin"] as? String
     val origin = DownloadOrigin.entries.firstOrNull { it.name == originName } ?: DownloadOrigin.DOWNLOADER
     val audioLangName = map["audioLanguage"] as? String
@@ -205,6 +209,7 @@ object DownloadQueueCodec {
       documentExtension = documentExtension,
       isDirectAudioFile = isDirectAudioFile,
       isDirectGifFile = isDirectGifFile,
+      formatOverride = formatOverride,
       origin = origin,
       audioLanguage = audioLanguage,
       subtitleLanguage = subtitleLanguage,
@@ -318,6 +323,7 @@ object DownloadQueueCodec {
     appendNullableStringField("documentExtension", options.documentExtension)
     appendBooleanField("isDirectAudioFile", options.isDirectAudioFile)
     appendBooleanField("isDirectGifFile", options.isDirectGifFile)
+    appendStringField("formatOverride", options.formatOverride.name)
     appendStringField("origin", options.origin.name)
     appendStringField("audioLanguage", options.audioLanguage.name)
     appendStringField("subtitleLanguage", options.subtitleLanguage.name)

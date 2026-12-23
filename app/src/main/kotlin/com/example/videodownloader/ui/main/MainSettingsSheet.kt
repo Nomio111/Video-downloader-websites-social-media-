@@ -612,7 +612,7 @@ internal fun EngineSettingsSheet(
                 playerLauncherIconEnabled = enabled
                 val msgRes =
                   if (enabled) {
-                    R.string.player_launcher_icon_enabled
+                    R.string.player_launcher_icon_enabled_no_badge
                   } else {
                     R.string.player_launcher_icon_disabled
                   }

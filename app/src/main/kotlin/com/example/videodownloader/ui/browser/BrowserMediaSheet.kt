@@ -165,6 +165,7 @@ import com.example.videodownloader.data.resolveBrowserUserAgent
 import com.example.videodownloader.data.DetectedMedia
 import com.example.videodownloader.data.DetectedMediaType
 import com.example.videodownloader.data.DownloadFormatGuard
+import com.example.videodownloader.data.DownloadFormatOverride
 import com.example.videodownloader.data.DownloadHttpHeaders
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
@@ -253,6 +254,7 @@ internal fun DetectedVideosSheet(
   onOpenEmbedFrame: (String) -> Unit,
   onPlayDetected: (DetectedMedia) -> Unit = {},
   onDownloadDetected: (DetectedMedia, DownloadTimeRange?) -> Unit,
+  onDownloadDetectedWithOverride: (DetectedMedia, DownloadTimeRange?, DownloadFormatOverride) -> Unit = { media, range, _ -> onDownloadDetected(media, range) },
   onDownloadAllAudio: (List<DetectedMedia>) -> Unit,
   onDownloadAllGifs: (List<DetectedMedia>) -> Unit,
   onDownloadPageWithYtDlp: (String, DownloadTimeRange?) -> Unit,
@@ -569,6 +571,10 @@ internal fun DetectedVideosSheet(
                 val (valid, range) = resolveTimeRange()
                 if (valid) onDownloadDetected(media, range)
               },
+              onDownloadWithOverride = { override ->
+                val (valid, range) = resolveTimeRange()
+                if (valid) onDownloadDetectedWithOverride(media, range, override)
+              },
               onCopy = { onCopyUrl(media.url) },
             )
           }
@@ -621,6 +627,10 @@ internal fun DetectedVideosSheet(
                 onDownload = {
                   val (valid, range) = resolveTimeRange()
                   if (valid) onDownloadDetected(suspected.media, range)
+                },
+                onDownloadWithOverride = { override ->
+                  val (valid, range) = resolveTimeRange()
+                  if (valid) onDownloadDetectedWithOverride(suspected.media, range, override)
                 },
                 onCopy = { onCopyUrl(suspected.media.url) },
               )
@@ -731,8 +741,10 @@ internal fun DetectedMediaCard(
   warningReasons: List<String>,
   onPlay: (() -> Unit)? = null,
   onDownload: () -> Unit,
+  onDownloadWithOverride: (DownloadFormatOverride) -> Unit = {},
   onCopy: () -> Unit,
 ) {
+  var overrideMenuExpanded by remember { mutableStateOf(false) }
   val qualityNotice = remember(media, selectedQuality) {
     QualityAdvisor.evaluate(media, selectedQuality)
   }
@@ -893,6 +905,47 @@ internal fun DetectedMediaCard(
             contentDescription = "Copy link",
             modifier = Modifier.size(18.dp),
           )
+        }
+        Box {
+          IconButton(onClick = { overrideMenuExpanded = true }) {
+            Icon(
+              Icons.Default.MoreVert,
+              contentDescription = "More download modes",
+            )
+          }
+          DropdownMenu(
+            expanded = overrideMenuExpanded,
+            onDismissRequest = { overrideMenuExpanded = false },
+          ) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.browser_download_as_gif)) },
+              onClick = {
+                overrideMenuExpanded = false
+                onDownloadWithOverride(DownloadFormatOverride.FORCE_GIF)
+              },
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.browser_download_as_video)) },
+              onClick = {
+                overrideMenuExpanded = false
+                onDownloadWithOverride(DownloadFormatOverride.FORCE_VIDEO)
+              },
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.browser_download_as_audio)) },
+              onClick = {
+                overrideMenuExpanded = false
+                onDownloadWithOverride(DownloadFormatOverride.FORCE_AUDIO)
+              },
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.browser_download_direct_raw)) },
+              onClick = {
+                overrideMenuExpanded = false
+                onDownloadWithOverride(DownloadFormatOverride.FORCE_RAW)
+              },
+            )
+          }
         }
       }
     }

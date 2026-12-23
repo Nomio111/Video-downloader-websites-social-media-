@@ -53,10 +53,77 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.videodownloader.R
 import com.example.videodownloader.data.DownloadedItem
+
+@Composable
+internal fun PlayerGestureHintStrip(
+  allowBrightness: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier = modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    if (allowBrightness) {
+      GestureHintPill(
+        icon = Icons.Default.BrightnessMedium,
+        label = stringResource(R.string.player_gesture_hint_brightness),
+      )
+    } else {
+      Spacer(modifier = Modifier.width(1.dp))
+    }
+    Text(
+      text = stringResource(R.string.player_gesture_hint_seek),
+      color = Color.White.copy(alpha = 0.56f),
+      fontSize = 11.sp,
+      fontWeight = FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier =
+        Modifier
+          .background(Color.Black.copy(alpha = 0.30f), RoundedCornerShape(10.dp))
+          .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+    GestureHintPill(
+      icon = Icons.AutoMirrored.Filled.VolumeUp,
+      label = stringResource(R.string.player_gesture_hint_volume),
+    )
+  }
+}
+
+@Composable
+private fun GestureHintPill(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  label: String,
+) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    modifier =
+      Modifier
+        .background(Color.Black.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
+        .padding(horizontal = 8.dp, vertical = 3.dp),
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = Color.White.copy(alpha = 0.62f),
+      modifier = Modifier.size(12.dp),
+    )
+    Text(
+      text = label,
+      color = Color.White.copy(alpha = 0.62f),
+      fontSize = 11.sp,
+      fontWeight = FontWeight.Medium,
+      maxLines = 1,
+    )
+  }
+}
 
 @Composable
 internal fun PlayerGestureHud(

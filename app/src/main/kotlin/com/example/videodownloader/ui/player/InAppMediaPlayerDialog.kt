@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -72,6 +73,9 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -224,6 +228,7 @@ fun InAppMediaPlayerDialog(
   var subtitlesDisabled by remember { mutableStateOf(false) }
   var showTracksDialog by remember { mutableStateOf(false) }
   var showPlaylistSheet by remember { mutableStateOf(false) }
+  var showTopOverflowMenu by remember { mutableStateOf(false) }
   var showSpeedDialog by remember { mutableStateOf(false) }
   var showSleepTimerDialog by remember { mutableStateOf(false) }
   var showAbCutDialog by remember { mutableStateOf(false) }
@@ -283,6 +288,7 @@ fun InAppMediaPlayerDialog(
   var gestureMode by remember { mutableStateOf(PlayerGestureMode.NONE) }
   var gestureLevelPercent by remember { mutableIntStateOf(0) }
   var gestureSeekPreview by remember { mutableStateOf("") }
+  var gestureIgnored by remember { mutableStateOf(false) }
   var gestureSeekTargetMs by remember { mutableLongStateOf(0L) }
   var gestureStartPosMs by remember { mutableLongStateOf(0L) }
   var gestureStartLevel by remember { mutableFloatStateOf(0.5f) }
@@ -640,8 +646,8 @@ fun InAppMediaPlayerDialog(
   }
 
   // Auto-hide controls after 3.5 seconds of video playback.
-  LaunchedEffect(controlsVisible, isPlaying, isAudioOnly, hasError, isSeeking) {
-    if (controlsVisible && isPlaying && !isAudioOnly && !hasError && !isSeeking) {
+  LaunchedEffect(controlsVisible, isPlaying, isAudioOnly, hasError, isSeeking, showTopOverflowMenu) {
+    if (controlsVisible && isPlaying && !isAudioOnly && !hasError && !isSeeking && !showTopOverflowMenu) {
       delay(3_500L)
       controlsVisible = false
     }
@@ -765,6 +771,7 @@ fun InAppMediaPlayerDialog(
             detectTapGestures(
               onTap = { controlsVisible = !controlsVisible },
               onDoubleTap = { offset ->
+                if (!PlayerGestureHelper.isInsideGestureZone(offset.y, size.height.toFloat())) return@detectTapGestures
                 val isLeft = offset.x < size.width / 2f
                 val delta = if (isLeft) -10_000L else 10_000L
                 val maxDur = exoPlayer.duration.coerceAtLeast(0L)
@@ -795,7 +802,10 @@ fun InAppMediaPlayerDialog(
             if (hasError) return@pointerInput
             detectDragGestures(
               onDragStart = { offset ->
-                if (latestIsSpeedBoostActive) {
+                gestureIgnored =
+                  latestIsSpeedBoostActive ||
+                    !PlayerGestureHelper.isInsideGestureZone(offset.y, size.height.toFloat())
+                if (gestureIgnored) {
                   gestureMode = PlayerGestureMode.NONE
                   return@detectDragGestures
                 }
@@ -807,7 +817,7 @@ fun InAppMediaPlayerDialog(
                 gestureSeekTargetMs = gestureStartPosMs
               },
               onDrag = { change, dragAmount ->
-                if (latestIsSpeedBoostActive) return@detectDragGestures
+                if (latestIsSpeedBoostActive || gestureIgnored) return@detectDragGestures
                 gestureTotalX += dragAmount.x
                 gestureTotalY += dragAmount.y
                 if (gestureMode == PlayerGestureMode.NONE) {
@@ -855,12 +865,14 @@ fun InAppMediaPlayerDialog(
                   currentPositionMs = gestureSeekTargetMs
                   isSeeking = false
                 }
+                gestureIgnored = false
                 gestureMode = PlayerGestureMode.NONE
               },
               onDragCancel = {
                 if (gestureMode == PlayerGestureMode.SEEK_HORIZONTAL) {
                   isSeeking = false
                 }
+                gestureIgnored = false
                 gestureMode = PlayerGestureMode.NONE
               },
             )
@@ -1072,71 +1084,19 @@ fun InAppMediaPlayerDialog(
                   text = subtitleMeta,
                   color = Color.White.copy(alpha = 0.72f),
                   style = MaterialTheme.typography.labelSmall,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
               }
             }
             if (!isAudioOnly || audioTrackItems.size > 1 || subtitleTrackItems.isNotEmpty()) {
-              IconButton(onClick = { showTracksDialog = true }, modifier = Modifier.size(34.dp)) {
+              IconButton(onClick = { showTracksDialog = true }, modifier = Modifier.size(38.dp)) {
                 Icon(
                   Icons.Default.Subtitles,
                   contentDescription = stringResource(R.string.player_tracks_title),
                   tint = if (subtitleTrackItems.isNotEmpty() || externalSubtitle != null || audioTrackItems.size > 1) MaterialTheme.colorScheme.primary else Color.White,
-                  modifier = Modifier.size(20.dp),
+                  modifier = Modifier.size(21.dp),
                 )
-              }
-            }
-            if (playlist.size > 1 || recentExternals.isNotEmpty()) {
-              IconButton(onClick = { showPlaylistSheet = true }, modifier = Modifier.size(34.dp)) {
-                Icon(
-                  Icons.AutoMirrored.Filled.QueueMusic,
-                  contentDescription = stringResource(R.string.player_playlist_title, playlist.size),
-                  tint = Color.White,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-            }
-            if (!isAudioOnly) {
-              IconButton(
-                onClick = {
-                  val next = !backgroundVideoAudioEnabled
-                  backgroundVideoAudioEnabled = next
-                  prefsStore.saveBackgroundVideoAudioEnabled(next)
-                  val msgRes =
-                    if (next) {
-                      R.string.player_background_audio_on
-                    } else {
-                      R.string.player_background_audio_off
-                    }
-                  Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.size(34.dp),
-              ) {
-                Icon(
-                  Icons.Default.Headphones,
-                  contentDescription = stringResource(R.string.player_background_audio),
-                  tint = if (backgroundVideoAudioEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-            }
-            if (!isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
-              IconButton(
-                onClick = {
-                  val ratio =
-                    exoPlayer.videoSize.let { vs ->
-                      if (vs.width > 0 && vs.height > 0) {
-                        val r = vs.width.toFloat() / vs.height.toFloat()
-                        if (r in 0.42f..2.38f) Rational(vs.width, vs.height) else Rational(16, 9)
-                      } else {
-                        Rational(16, 9)
-                      }
-                    }
-                  val params = PictureInPictureParams.Builder().setAspectRatio(ratio).build()
-                  runCatching { activity.enterPictureInPictureMode(params) }
-                },
-                modifier = Modifier.size(38.dp),
-              ) {
-                Icon(Icons.Default.PictureInPictureAlt, contentDescription = stringResource(R.string.player_pip), tint = Color.White)
               }
             }
             if (!isAudioOnly && activity != null) {
@@ -1152,36 +1112,130 @@ fun InAppMediaPlayerDialog(
                 },
                 modifier = Modifier.size(38.dp),
               ) {
-                Icon(Icons.Default.ScreenRotation, contentDescription = stringResource(R.string.player_rotate), tint = Color.White)
-              }
-            }
-            if (onOpenDeviceFile != null) {
-              IconButton(onClick = onOpenDeviceFile, modifier = Modifier.size(34.dp)) {
                 Icon(
-                  Icons.Default.FolderOpen,
-                  contentDescription = stringResource(R.string.player_open_device_file),
+                  Icons.Default.ScreenRotation,
+                  contentDescription = stringResource(R.string.player_rotate),
                   tint = Color.White,
-                  modifier = Modifier.size(20.dp),
+                  modifier = Modifier.size(21.dp),
                 )
               }
             }
-            IconButton(onClick = onShare, modifier = Modifier.size(34.dp)) {
-              Icon(Icons.Default.Share, contentDescription = stringResource(R.string.action_share), tint = Color.White)
-            }
-            IconButton(
-              onClick = {
-                onDismiss()
-                onOpenExternal()
-              },
-              modifier = Modifier.size(38.dp),
-            ) {
-              Icon(
-                Icons.AutoMirrored.Filled.OpenInNew,
-                contentDescription = stringResource(R.string.action_open_external_player),
-                tint = Color.White,
-              )
+            Box {
+              IconButton(onClick = { showTopOverflowMenu = true }, modifier = Modifier.size(38.dp)) {
+                Icon(
+                  Icons.Default.MoreVert,
+                  contentDescription = stringResource(R.string.action_more),
+                  tint = Color.White,
+                  modifier = Modifier.size(22.dp),
+                )
+              }
+              DropdownMenu(
+                expanded = showTopOverflowMenu,
+                onDismissRequest = { showTopOverflowMenu = false },
+              ) {
+                if (playlist.size > 1 || recentExternals.isNotEmpty()) {
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.player_playlist_title, playlist.size)) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
+                    onClick = {
+                      showTopOverflowMenu = false
+                      showPlaylistSheet = true
+                    },
+                  )
+                }
+                if (!isAudioOnly) {
+                  DropdownMenuItem(
+                    text = {
+                      val stateText =
+                        if (backgroundVideoAudioEnabled) {
+                          stringResource(R.string.player_background_audio_on)
+                        } else {
+                          stringResource(R.string.player_background_audio_off)
+                        }
+                      Text(stateText)
+                    },
+                    leadingIcon = {
+                      Icon(
+                        Icons.Default.Headphones,
+                        contentDescription = null,
+                        tint = if (backgroundVideoAudioEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                      )
+                    },
+                    onClick = {
+                      showTopOverflowMenu = false
+                      val next = !backgroundVideoAudioEnabled
+                      backgroundVideoAudioEnabled = next
+                      prefsStore.saveBackgroundVideoAudioEnabled(next)
+                      val msgRes =
+                        if (next) {
+                          R.string.player_background_audio_on
+                        } else {
+                          R.string.player_background_audio_off
+                        }
+                      Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+                    },
+                  )
+                }
+                if (!isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.player_pip)) },
+                    leadingIcon = { Icon(Icons.Default.PictureInPictureAlt, contentDescription = null) },
+                    onClick = {
+                      showTopOverflowMenu = false
+                      val ratio =
+                        exoPlayer.videoSize.let { vs ->
+                          if (vs.width > 0 && vs.height > 0) {
+                            val r = vs.width.toFloat() / vs.height.toFloat()
+                            if (r in 0.42f..2.38f) Rational(vs.width, vs.height) else Rational(16, 9)
+                          } else {
+                            Rational(16, 9)
+                          }
+                        }
+                      val params = PictureInPictureParams.Builder().setAspectRatio(ratio).build()
+                      runCatching { activity.enterPictureInPictureMode(params) }
+                    },
+                  )
+                }
+                if (onOpenDeviceFile != null) {
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.player_open_device_file)) },
+                    leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                    onClick = {
+                      showTopOverflowMenu = false
+                      onOpenDeviceFile()
+                    },
+                  )
+                }
+                HorizontalDivider()
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.action_share)) },
+                  leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                  onClick = {
+                    showTopOverflowMenu = false
+                    onShare()
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.action_open_external_player)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+                  onClick = {
+                    showTopOverflowMenu = false
+                    onDismiss()
+                    onOpenExternal()
+                  },
+                )
+              }
             }
           }
+
+          // Subtle gesture zone hints shown while controls are visible
+          PlayerGestureHintStrip(
+            allowBrightness = !isAudioOnly,
+            modifier =
+              Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 56.dp, start = 14.dp, end = 14.dp),
+          )
 
           // Center playback controls
           Row(

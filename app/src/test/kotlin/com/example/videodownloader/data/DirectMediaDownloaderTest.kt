@@ -161,6 +161,22 @@ class DirectMediaDownloaderTest {
   }
 
   @Test
+  fun sniffExtensionFromBytes_detectsCommonMediaFormats() {
+    assertEquals("gif", DirectMediaDownloader.sniffExtensionFromBytes("GIF89a\u0001\u0000".toByteArray(Charsets.US_ASCII)))
+    assertEquals("gif", DirectMediaDownloader.sniffExtensionFromBytes("GIF87a\u0001\u0000".toByteArray(Charsets.US_ASCII)))
+    assertEquals(
+      "mp4",
+      DirectMediaDownloader.sniffExtensionFromBytes(byteArrayOf(0, 0, 0, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte())),
+    )
+    assertEquals("webm", DirectMediaDownloader.sniffExtensionFromBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())))
+    assertEquals("flac", DirectMediaDownloader.sniffExtensionFromBytes("fLaC\u0000\u0000\u0000\u0022".toByteArray(Charsets.US_ASCII)))
+    assertEquals("ogg", DirectMediaDownloader.sniffExtensionFromBytes("OggS\u0000\u0002".toByteArray(Charsets.US_ASCII)))
+    assertEquals("mp3", DirectMediaDownloader.sniffExtensionFromBytes("ID3\u0004\u0000".toByteArray(Charsets.US_ASCII)))
+    assertEquals("wav", DirectMediaDownloader.sniffExtensionFromBytes("RIFF\u0000\u0000\u0000\u0000WAVE".toByteArray(Charsets.US_ASCII)))
+    assertEquals(null, DirectMediaDownloader.sniffExtensionFromBytes(byteArrayOf(0x01, 0x02, 0x03, 0x04)))
+  }
+
+  @Test
   fun downloadsDirectGifPreservingGifExtension() {
     val url = "http://127.0.0.1:${server.address.port}/anim"
     val options =

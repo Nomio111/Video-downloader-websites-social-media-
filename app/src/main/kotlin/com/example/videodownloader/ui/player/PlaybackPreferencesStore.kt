@@ -40,6 +40,8 @@ data class SavedPlayerSettings(
   val preferSoftwareDecoder: Boolean = false,
   val subtitleFontSize: SubtitleFontSize = SubtitleFontSize.NORMAL,
   val backgroundVideoAudioEnabled: Boolean = true,
+  val autoPlayNextEnabled: Boolean = true,
+  val volumeBoostPercent: Int = 100,
 ) {
   companion object {
     const val RESIZE_FIT = 0
@@ -143,11 +145,113 @@ class PlaybackPreferencesStore(context: Context) {
       preferSoftwareDecoder = prefs.getBoolean(KEY_SOFTWARE_DECODER, false),
       subtitleFontSize = SubtitleFontSize.fromCode(prefs.getInt(KEY_SUBTITLE_SIZE, SubtitleFontSize.NORMAL.code)),
       backgroundVideoAudioEnabled = prefs.getBoolean(KEY_BACKGROUND_VIDEO_AUDIO, true),
+      autoPlayNextEnabled = prefs.getBoolean(KEY_AUTO_PLAY_NEXT, true),
+      volumeBoostPercent = VolumeBoostHelper.sanitizePercent(prefs.getInt(KEY_VOLUME_BOOST_PERCENT, 100)),
     )
   }
 
   fun saveBackgroundVideoAudioEnabled(enabled: Boolean) {
     prefs.edit().putBoolean(KEY_BACKGROUND_VIDEO_AUDIO, enabled).apply()
+  }
+
+  fun saveAutoPlayNextEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_AUTO_PLAY_NEXT, enabled).apply()
+  }
+
+  fun saveVolumeBoostPercent(percent: Int) {
+    prefs.edit().putInt(KEY_VOLUME_BOOST_PERCENT, VolumeBoostHelper.sanitizePercent(percent)).apply()
+  }
+
+  fun loadBookmarks(key: String): List<VideoBookmark> {
+    if (key.isBlank()) return emptyList()
+    val raw = prefs.getString(KEY_BOOKMARKS_JSON, null) ?: return emptyList()
+    return runCatching {
+      val root = JSONObject(raw)
+      val arr = root.optJSONArray(key) ?: return@runCatching emptyList()
+      buildList {
+        for (i in 0 until arr.length()) {
+          val obj = arr.optJSONObject(i) ?: continue
+          val id = obj.optString("id", "").trim()
+          if (id.isEmpty()) continue
+          add(
+            VideoBookmark(
+              id = id,
+              positionMs = obj.optLong("pos", 0L).coerceAtLeast(0L),
+              label = obj.optString("label", ""),
+              createdAtMs = obj.optLong("ts", 0L),
+            ),
+          )
+        }
+      }.sortedBy { it.positionMs }
+    }.getOrDefault(emptyList())
+  }
+
+  fun saveBookmarks(key: String, bookmarks: List<VideoBookmark>) {
+    if (key.isBlank()) return
+    synchronized(PREFS_LOCK) {
+      val raw = prefs.getString(KEY_BOOKMARKS_JSON, null)
+      val root = if (raw.isNullOrBlank()) JSONObject() else runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
+      if (bookmarks.isEmpty()) {
+        root.remove(key)
+      } else {
+        val arr = JSONArray()
+        bookmarks.forEach { bm ->
+          arr.put(
+            JSONObject()
+              .put("id", bm.id)
+              .put("pos", bm.positionMs)
+              .put("label", bm.label)
+              .put("ts", bm.createdAtMs),
+          )
+        }
+        root.put(key, arr)
+      }
+      prefs.edit().putString(KEY_BOOKMARKS_JSON, root.toString()).apply()
+    }
+  }
+
+  fun loadWatchedUris(): Set<String> {
+    val raw = prefs.getString(KEY_WATCHED_URIS_JSON, null) ?: return emptySet()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildSet {
+        for (i in 0 until arr.length()) {
+          val uri = arr.optString(i, "").trim()
+          if (uri.isNotEmpty()) add(uri)
+        }
+      }
+    }.getOrDefault(emptySet())
+  }
+
+  fun markWatched(uri: String) {
+    if (uri.isBlank()) return
+    synchronized(PREFS_LOCK) {
+      val current = loadWatchedUris()
+      if (uri in current) return
+      val updated = (listOf(uri) + current).take(MAX_WATCHED_URIS)
+      val arr = JSONArray()
+      updated.forEach { arr.put(it) }
+      prefs.edit().putString(KEY_WATCHED_URIS_JSON, arr.toString()).apply()
+    }
+  }
+
+  fun toggleWatched(uri: String): Boolean {
+    if (uri.isBlank()) return false
+    synchronized(PREFS_LOCK) {
+      val current = loadWatchedUris().toMutableList()
+      val nowWatched =
+        if (uri in current) {
+          current.removeAll { it == uri }
+          false
+        } else {
+          current.add(0, uri)
+          true
+        }
+      val arr = JSONArray()
+      current.take(MAX_WATCHED_URIS).forEach { arr.put(it) }
+      prefs.edit().putString(KEY_WATCHED_URIS_JSON, arr.toString()).apply()
+      return nowWatched
+    }
   }
 
   fun hasPromptedPlayerShortcut(): Boolean =
@@ -182,11 +286,13 @@ class PlaybackPreferencesStore(context: Context) {
 
   fun incrementPlayCount(key: String): Int {
     if (key.isBlank()) return 0
-    val updated = PlayerResumePolicy.incrementPlayCount(loadPlayCounts(), key)
-    val root = JSONObject()
-    updated.forEach { (k, v) -> root.put(k, v) }
-    prefs.edit().putString(KEY_PLAY_COUNTS_JSON, root.toString()).apply()
-    return updated[key] ?: 1
+    synchronized(PREFS_LOCK) {
+      val updated = PlayerResumePolicy.incrementPlayCount(loadPlayCounts(), key)
+      val root = JSONObject()
+      updated.forEach { (k, v) -> root.put(k, v) }
+      prefs.edit().putString(KEY_PLAY_COUNTS_JSON, root.toString()).apply()
+      return updated[key] ?: 1
+    }
   }
 
   fun loadRecentExternals(): List<DownloadedItem> =
@@ -194,16 +300,18 @@ class PlaybackPreferencesStore(context: Context) {
 
   fun recordRecentExternal(item: DownloadedItem, nowMs: Long = System.currentTimeMillis()) {
     if (item.contentUri.isBlank()) return
-    val entry =
-      RecentExternalMedia(
-        uri = item.contentUri,
-        fileName = item.fileName,
-        mimeType = item.mimeType,
-        sizeBytes = item.sizeBytes,
-        lastOpenedMs = nowMs,
-      )
-    val updated = PlayerResumePolicy.upsertRecentExternal(loadRecentExternalRecords(), entry)
-    persistRecentExternalRecords(updated)
+    synchronized(PREFS_LOCK) {
+      val entry =
+        RecentExternalMedia(
+          uri = item.contentUri,
+          fileName = item.fileName,
+          mimeType = item.mimeType,
+          sizeBytes = item.sizeBytes,
+          lastOpenedMs = nowMs,
+        )
+      val updated = PlayerResumePolicy.upsertRecentExternal(loadRecentExternalRecords(), entry)
+      persistRecentExternalRecords(updated)
+    }
   }
 
   fun clearRecentExternals() {
@@ -316,42 +424,46 @@ class PlaybackPreferencesStore(context: Context) {
 
   fun hideFromContinueWatching(uri: String) {
     if (uri.isBlank()) return
-    val updatedRecent = loadRecentWatchedUris().filterNot { it == uri }
-    val recentArr = JSONArray()
-    updatedRecent.forEach { recentArr.put(it) }
-    val updatedHidden =
-      (listOf(uri) + loadHiddenContinueUris().filterNot { it == uri })
-        .take(MAX_HIDDEN_CONTINUE_URIS)
-    val hiddenArr = JSONArray()
-    updatedHidden.forEach { hiddenArr.put(it) }
-    val editor =
-      prefs.edit()
-        .putString(KEY_RECENT_WATCHED_URIS_JSON, recentArr.toString())
-        .putString(KEY_HIDDEN_CONTINUE_URIS_JSON, hiddenArr.toString())
-    if (loadLastWatchedUri() == uri) {
-      editor.remove(KEY_LAST_WATCHED_URI)
+    synchronized(PREFS_LOCK) {
+      val updatedRecent = loadRecentWatchedUris().filterNot { it == uri }
+      val recentArr = JSONArray()
+      updatedRecent.forEach { recentArr.put(it) }
+      val updatedHidden =
+        (listOf(uri) + loadHiddenContinueUris().filterNot { it == uri })
+          .take(MAX_HIDDEN_CONTINUE_URIS)
+      val hiddenArr = JSONArray()
+      updatedHidden.forEach { hiddenArr.put(it) }
+      val editor =
+        prefs.edit()
+          .putString(KEY_RECENT_WATCHED_URIS_JSON, recentArr.toString())
+          .putString(KEY_HIDDEN_CONTINUE_URIS_JSON, hiddenArr.toString())
+      if (loadLastWatchedUri() == uri) {
+        editor.remove(KEY_LAST_WATCHED_URI)
+      }
+      editor.apply()
     }
-    editor.apply()
   }
 
   fun saveLastWatchedUri(uri: String) {
     if (uri.isBlank()) return
-    val updated =
-      (listOf(uri) + loadRecentWatchedUris().filterNot { it == uri })
-        .take(MAX_RECENT_WATCHED_URIS)
-    val arr = JSONArray()
-    updated.forEach { arr.put(it) }
-    val editor =
-      prefs.edit()
-        .putString(KEY_LAST_WATCHED_URI, uri)
-        .putString(KEY_RECENT_WATCHED_URIS_JSON, arr.toString())
-    val hidden = loadHiddenContinueUris()
-    if (uri in hidden) {
-      val hiddenArr = JSONArray()
-      hidden.filterNot { it == uri }.forEach { hiddenArr.put(it) }
-      editor.putString(KEY_HIDDEN_CONTINUE_URIS_JSON, hiddenArr.toString())
+    synchronized(PREFS_LOCK) {
+      val updated =
+        (listOf(uri) + loadRecentWatchedUris().filterNot { it == uri })
+          .take(MAX_RECENT_WATCHED_URIS)
+      val arr = JSONArray()
+      updated.forEach { arr.put(it) }
+      val editor =
+        prefs.edit()
+          .putString(KEY_LAST_WATCHED_URI, uri)
+          .putString(KEY_RECENT_WATCHED_URIS_JSON, arr.toString())
+      val hidden = loadHiddenContinueUris()
+      if (uri in hidden) {
+        val hiddenArr = JSONArray()
+        hidden.filterNot { it == uri }.forEach { hiddenArr.put(it) }
+        editor.putString(KEY_HIDDEN_CONTINUE_URIS_JSON, hiddenArr.toString())
+      }
+      editor.apply()
     }
-    editor.apply()
   }
 
   fun loadPlaylists(): List<UserMediaPlaylist> {
@@ -405,20 +517,24 @@ class PlaybackPreferencesStore(context: Context) {
 
   fun savePosition(key: String, positionMs: Long, durationMs: Long, nowMs: Long = System.currentTimeMillis()) {
     if (key.isBlank()) return
-    val current = loadAllPositions().toMutableMap()
-    if (PlayerResumePolicy.shouldSavePosition(positionMs, durationMs)) {
-      current[key] = SavedPlayerPosition(positionMs = positionMs, updatedAtMs = nowMs)
-      persistAllPositions(PlayerResumePolicy.prunePositions(current))
-    } else if (current.remove(key) != null) {
-      persistAllPositions(current)
+    synchronized(PREFS_LOCK) {
+      val current = loadAllPositions().toMutableMap()
+      if (PlayerResumePolicy.shouldSavePosition(positionMs, durationMs)) {
+        current[key] = SavedPlayerPosition(positionMs = positionMs, updatedAtMs = nowMs)
+        persistAllPositions(PlayerResumePolicy.prunePositions(current))
+      } else if (current.remove(key) != null) {
+        persistAllPositions(current)
+      }
     }
   }
 
   fun clearPosition(key: String) {
     if (key.isBlank()) return
-    val current = loadAllPositions().toMutableMap()
-    if (current.remove(key) != null) {
-      persistAllPositions(current)
+    synchronized(PREFS_LOCK) {
+      val current = loadAllPositions().toMutableMap()
+      if (current.remove(key) != null) {
+        persistAllPositions(current)
+      }
     }
   }
 
@@ -464,6 +580,11 @@ class PlaybackPreferencesStore(context: Context) {
     private const val KEY_SOFTWARE_DECODER = "prefer_software_decoder"
     private const val KEY_SUBTITLE_SIZE = "subtitle_font_size_code"
     private const val KEY_BACKGROUND_VIDEO_AUDIO = "background_video_audio_enabled"
+    private const val KEY_AUTO_PLAY_NEXT = "auto_play_next_enabled"
+    private const val KEY_VOLUME_BOOST_PERCENT = "volume_boost_percent"
+    private const val KEY_BOOKMARKS_JSON = "video_bookmarks_json"
+    private const val KEY_WATCHED_URIS_JSON = "watched_media_uris_json"
+    private const val MAX_WATCHED_URIS = 300
     private const val KEY_PLAYER_SHORTCUT_PROMPTED = "player_shortcut_prompted"
     private const val KEY_PLAY_COUNTS_JSON = "play_counts_json"
     private const val KEY_RECENT_EXTERNALS_JSON = "recent_externals_json"
@@ -474,6 +595,7 @@ class PlaybackPreferencesStore(context: Context) {
     private const val KEY_HIDDEN_CONTINUE_URIS_JSON = "hidden_continue_uris_json"
     private const val MAX_HIDDEN_CONTINUE_URIS = 50
     private const val KEY_USER_PLAYLISTS_JSON = "user_media_playlists_json"
+    private val PREFS_LOCK = Any()
 
     @OptIn(UnstableApi::class)
     fun resizeCodeToFrameMode(code: Int): Int =

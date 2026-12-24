@@ -1,16 +1,21 @@
 package com.example.videodownloader.ui.player
 
 import android.app.Activity
-import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Rational
 import android.view.ViewGroup
@@ -22,6 +27,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -29,6 +35,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -51,10 +60,14 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -103,8 +116,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -134,6 +149,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.videodownloader.R
+import com.example.videodownloader.StandalonePlayerActivity
 import com.example.videodownloader.data.DownloadTimeRange
 import com.example.videodownloader.data.DownloadedItem
 import kotlin.math.roundToInt
@@ -185,6 +201,10 @@ fun InAppMediaPlayerDialog(
   var preferSoftwareDecoder by remember { mutableStateOf(initialSettings.preferSoftwareDecoder) }
   var backgroundVideoAudioEnabled by remember { mutableStateOf(initialSettings.backgroundVideoAudioEnabled) }
   val latestBackgroundVideoAudioEnabled by rememberUpdatedState(backgroundVideoAudioEnabled)
+  var autoPlayNextEnabled by remember { mutableStateOf(initialSettings.autoPlayNextEnabled) }
+  val latestAutoPlayNextEnabled by rememberUpdatedState(autoPlayNextEnabled)
+  var volumeBoostPercent by remember { mutableIntStateOf(initialSettings.volumeBoostPercent) }
+  var currentAudioSessionId by remember { mutableIntStateOf(0) }
   var isInPipMode by remember { mutableStateOf(false) }
 
   val isStreamItem = StreamPlaybackHelper.isStreamItemId(item.id)
@@ -205,8 +225,12 @@ fun InAppMediaPlayerDialog(
   var hasError by remember { mutableStateOf(false) }
   var errorCategory by remember { mutableStateOf(PlayerErrorCategory.UNKNOWN) }
   var errorCodeName by remember { mutableStateOf("") }
+  var lastErrorCode by remember { mutableIntStateOf(0) }
   var lastErrorPositionMs by remember { mutableLongStateOf(0L) }
   var pendingRetrySeekMs by remember { mutableLongStateOf(-1L) }
+  var pendingRetryPlayWhenReady by remember { mutableStateOf<Boolean?>(null) }
+  var isControlsLocked by remember { mutableStateOf(false) }
+  var unlockHintVisible by remember { mutableStateOf(false) }
   var currentPositionMs by remember { mutableLongStateOf(0L) }
   var durationMs by remember { mutableLongStateOf(0L) }
   var isSeeking by remember { mutableStateOf(false) }
@@ -232,7 +256,21 @@ fun InAppMediaPlayerDialog(
   var showSpeedDialog by remember { mutableStateOf(false) }
   var showSleepTimerDialog by remember { mutableStateOf(false) }
   var showAbCutDialog by remember { mutableStateOf(false) }
+  var showVolumeBoostDialog by remember { mutableStateOf(false) }
+  var showBookmarksDialog by remember { mutableStateOf(false) }
+  var abLoopEnabled by remember { mutableStateOf(false) }
+  var subtitleOffsetMs by remember { mutableLongStateOf(0L) }
+  var zoomScale by remember { mutableFloatStateOf(1f) }
+  var panOffsetX by remember { mutableFloatStateOf(0f) }
+  var panOffsetY by remember { mutableFloatStateOf(0f) }
+  var bookmarks by remember(itemKey) { mutableStateOf(prefsStore.loadBookmarks(itemKey)) }
+  val doubleTapTracker = remember { PlayerDoubleTapTracker() }
+  var doubleTapSideLeft by remember { mutableStateOf<Boolean?>(null) }
+  var doubleTapTotalSec by remember { mutableIntStateOf(0) }
+  var doubleTapTick by remember { mutableIntStateOf(0) }
   var sleepTimerRemainingSec by remember { mutableStateOf<Int?>(null) }
+  var sleepTimerDeadlineElapsedMs by remember { mutableStateOf<Long?>(null) }
+  val latestSleepTimerDeadlineElapsedMs by rememberUpdatedState(sleepTimerDeadlineElapsedMs)
   var audioArtworkBitmap by remember { mutableStateOf<Bitmap?>(null) }
   var audioArtworkBytes by remember { mutableStateOf<ByteArray?>(null) }
   var subtitleFontSize by remember { mutableStateOf(initialSettings.subtitleFontSize) }
@@ -248,6 +286,7 @@ fun InAppMediaPlayerDialog(
   val screenshotFailedText = stringResource(R.string.player_screenshot_failed)
   val abStartedText = stringResource(R.string.player_ab_started)
   val externalSubLoadedFmt = stringResource(R.string.player_external_subtitle_loaded)
+  val autoSubLoadedFmt = stringResource(R.string.player_auto_sub_loaded)
 
   val openSubtitleLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { subUri ->
@@ -257,6 +296,7 @@ fun InAppMediaPlayerDialog(
         val mime = ExternalSubtitleHelper.resolveMimeType(displayName)
         val track = ExternalSubtitleTrack(uri = subUri, displayName = displayName, mimeType = mime)
         externalSubtitle = track
+        subtitleOffsetMs = 0L
         subtitlesDisabled = false
         val keepPos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val wasPlaying = exoPlayer.playWhenReady
@@ -269,6 +309,11 @@ fun InAppMediaPlayerDialog(
         val rebuiltItem =
           MediaItem.Builder()
             .setUri(Uri.parse(item.contentUri))
+            .apply {
+              if (StreamPlaybackHelper.isStreamItemId(item.id) && item.mimeType.isNotBlank()) {
+                setMimeType(item.mimeType)
+              }
+            }
             .setSubtitleConfigurations(listOf(subConfig))
             .build()
         exoPlayer.trackSelectionParameters =
@@ -278,6 +323,8 @@ fun InAppMediaPlayerDialog(
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .build()
         exoPlayer.setMediaItem(rebuiltItem, keepPos)
+        hasError = false
+        isBuffering = true
         exoPlayer.prepare()
         exoPlayer.playWhenReady = wasPlaying
         seekHintText = String.format(externalSubLoadedFmt, displayName)
@@ -301,6 +348,8 @@ fun InAppMediaPlayerDialog(
   val latestHasError by rememberUpdatedState(hasError)
   val latestIsTrackingReady by rememberUpdatedState(isPositionTrackingReady)
   val latestIsSpeedBoostActive by rememberUpdatedState(isSpeedBoostActive)
+  val latestIsControlsLocked by rememberUpdatedState(isControlsLocked)
+  val latestExternalSubtitle by rememberUpdatedState(externalSubtitle)
 
   val audioTrackFallbackPrefix = stringResource(R.string.player_audio_track_default)
   val subtitleTrackFallbackPrefix = stringResource(R.string.player_subtitle_track_default)
@@ -344,8 +393,15 @@ fun InAppMediaPlayerDialog(
   val activity = remember(context) { context.findActivity() }
   val initialOrientation = remember(activity) { activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
 
-  // Observe Picture-in-Picture mode changes on the host ComponentActivity.
+  // Restore original screen orientation only when leaving the player dialog (not on decoder switch).
   DisposableEffect(activity) {
+    onDispose {
+      activity?.requestedOrientation = initialOrientation
+    }
+  }
+
+  // Observe Picture-in-Picture mode changes and handle PiP RemoteAction controls.
+  DisposableEffect(activity, exoPlayer) {
     val componentActivity = activity as? ComponentActivity
     if (componentActivity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       isInPipMode = componentActivity.isInPictureInPictureMode
@@ -354,21 +410,78 @@ fun InAppMediaPlayerDialog(
           isInPipMode = info.isInPictureInPictureMode
           if (info.isInPictureInPictureMode) {
             controlsVisible = false
+            isControlsLocked = false
+            unlockHintVisible = false
             showTracksDialog = false
             showPlaylistSheet = false
             showSpeedDialog = false
             showSleepTimerDialog = false
+            showAbCutDialog = false
+            showTopOverflowMenu = false
             resumedFromMs = null
             isSpeedBoostActive = false
             gestureMode = PlayerGestureMode.NONE
           }
         }
+      val pipReceiver =
+        object : BroadcastReceiver() {
+          override fun onReceive(recvCtx: Context?, intent: Intent?) {
+            when (intent?.getIntExtra(PlayerPipActionsHelper.EXTRA_PIP_COMMAND, 0)) {
+              PlayerPipActionsHelper.CMD_REWIND_10 -> {
+                val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                exoPlayer.seekTo(target)
+                currentPositionMs = target
+              }
+              PlayerPipActionsHelper.CMD_TOGGLE_PLAY -> {
+                if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                  exoPlayer.seekTo(0L)
+                  exoPlayer.play()
+                } else if (exoPlayer.isPlaying) {
+                  exoPlayer.pause()
+                } else {
+                  exoPlayer.play()
+                }
+              }
+              PlayerPipActionsHelper.CMD_FORWARD_10 -> {
+                val maxDur = exoPlayer.duration.coerceAtLeast(0L)
+                val target =
+                  (exoPlayer.currentPosition + 10_000L).coerceAtMost(
+                    if (maxDur > 0L) maxDur else Long.MAX_VALUE,
+                  )
+                exoPlayer.seekTo(target)
+                currentPositionMs = target
+              }
+            }
+          }
+        }
       componentActivity.addOnPictureInPictureModeChangedListener(pipListener)
+      ContextCompat.registerReceiver(
+        componentActivity,
+        pipReceiver,
+        IntentFilter(PlayerPipActionsHelper.ACTION_PIP_CONTROL),
+        ContextCompat.RECEIVER_NOT_EXPORTED,
+      )
       onDispose {
         componentActivity.removeOnPictureInPictureModeChangedListener(pipListener)
+        runCatching { componentActivity.unregisterReceiver(pipReceiver) }
       }
     } else {
       onDispose {}
+    }
+  }
+
+  // Keep PiP Play/Pause RemoteAction icon synchronized with playback state.
+  LaunchedEffect(activity, isInPipMode, isPlaying, exoPlayer) {
+    if (isInPipMode && activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val vs = exoPlayer.videoSize
+      val params =
+        PlayerPipActionsHelper.buildPipParams(
+          context = context,
+          videoWidth = vs.width,
+          videoHeight = vs.height,
+          isPlaying = isPlaying,
+        )
+      runCatching { activity.setPictureInPictureParams(params) }
     }
   }
 
@@ -409,11 +522,15 @@ fun InAppMediaPlayerDialog(
 
   LaunchedEffect(exoPlayer, itemKey, item.contentUri) {
     val overridePos = pendingRetrySeekMs
+    val overridePlayWhenReady = pendingRetryPlayWhenReady
+    val preserveExternalSub = if (overridePos >= 0L) latestExternalSubtitle else null
     pendingRetrySeekMs = -1L
+    pendingRetryPlayWhenReady = null
     val savedPos = if (overridePos >= 0L) overridePos else prefsStore.loadPosition(itemKey)
     hasError = false
     errorCategory = PlayerErrorCategory.UNKNOWN
     errorCodeName = ""
+    lastErrorCode = 0
     isBuffering = true
     isPositionTrackingReady = false
     isSpeedBoostActive = false
@@ -422,10 +539,20 @@ fun InAppMediaPlayerDialog(
     currentPositionMs = savedPos
     durationMs = 0L
     currentTracks = Tracks.EMPTY
-    subtitlesDisabled = false
-    externalSubtitle = null
+    if (preserveExternalSub == null) {
+      subtitlesDisabled = false
+      externalSubtitle = null
+    } else {
+      subtitlesDisabled = false
+      externalSubtitle = preserveExternalSub
+    }
     markAMs = null
     markBMs = null
+    abLoopEnabled = false
+    subtitleOffsetMs = 0L
+    zoomScale = 1f
+    panOffsetX = 0f
+    panOffsetY = 0f
     countedPlayForKey = null
     if (!StreamPlaybackHelper.isStreamItemId(item.id)) {
       prefsStore.saveLastWatchedUri(item.contentUri)
@@ -449,6 +576,17 @@ fun InAppMediaPlayerDialog(
           if (StreamPlaybackHelper.isStreamItemId(item.id) && item.mimeType.isNotBlank()) {
             setMimeType(item.mimeType)
           }
+          if (preserveExternalSub != null) {
+            setSubtitleConfigurations(
+              listOf(
+                MediaItem.SubtitleConfiguration.Builder(preserveExternalSub.uri)
+                  .setMimeType(preserveExternalSub.mimeType)
+                  .setLabel(preserveExternalSub.displayName)
+                  .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                  .build(),
+              ),
+            )
+          }
         }
         .build()
     if (savedPos > 0L) {
@@ -460,7 +598,55 @@ fun InAppMediaPlayerDialog(
     exoPlayer.volume = if (isMuted) 0f else 1f
     exoPlayer.repeatMode = if (latestRepeatCycle == RepeatCycle.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     exoPlayer.prepare()
-    exoPlayer.playWhenReady = true
+    exoPlayer.playWhenReady = overridePlayWhenReady ?: true
+
+    // Auto-discover sibling .srt/.vtt/.ass/.ssa next to local video when no manual subtitle is active.
+    if (!isAudioOnly && preserveExternalSub == null && !StreamPlaybackHelper.isStreamItemId(item.id)) {
+      val autoSub = AdjacentSubtitleFinder.findAdjacentSubtitle(context, item.contentUri, item.fileName)
+      if (autoSub != null && latestExternalSubtitle == null) {
+        externalSubtitle = autoSub
+        subtitlesDisabled = false
+        val keepPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = exoPlayer.playWhenReady
+        val subCfg =
+          MediaItem.SubtitleConfiguration.Builder(autoSub.uri)
+            .setMimeType(autoSub.mimeType)
+            .setLabel(autoSub.displayName)
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+        val withSub =
+          MediaItem.Builder()
+            .setUri(Uri.parse(item.contentUri))
+            .setSubtitleConfigurations(listOf(subCfg))
+            .build()
+        exoPlayer.setMediaItem(withSub, keepPos)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = wasPlaying
+        seekHintText = String.format(autoSubLoadedFmt, autoSub.displayName)
+      }
+    }
+  }
+
+  // Attach Android LoudnessEnhancer to exoPlayer's audio session for 100%-200% Volume Boost.
+  DisposableEffect(exoPlayer) {
+    currentAudioSessionId = exoPlayer.audioSessionId
+    onDispose {}
+  }
+  DisposableEffect(currentAudioSessionId, volumeBoostPercent) {
+    val sessionId = currentAudioSessionId
+    if (sessionId <= 0 || volumeBoostPercent <= 100) {
+      return@DisposableEffect onDispose {}
+    }
+    val enhancer =
+      runCatching {
+        LoudnessEnhancer(sessionId).apply {
+          setTargetGain(VolumeBoostHelper.percentToGainMb(volumeBoostPercent))
+          enabled = true
+        }
+      }.getOrNull()
+    onDispose {
+      runCatching { enhancer?.release() }
+    }
   }
 
   // Save position when switching away from the current item or closing the dialog.
@@ -473,6 +659,10 @@ fun InAppMediaPlayerDialog(
   DisposableEffect(exoPlayer) {
     val listener =
       object : Player.Listener {
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+          currentAudioSessionId = audioSessionId
+        }
+
         override fun onIsPlayingChanged(playing: Boolean) {
           isPlaying = playing
           if (!playing && latestIsTrackingReady && !latestHasError && exoPlayer.playbackState != Player.STATE_ENDED) {
@@ -512,8 +702,11 @@ fun InAppMediaPlayerDialog(
           } else if (playbackState == Player.STATE_ENDED) {
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
             prefsStore.clearPosition(latestItemKey)
+            if (!StreamPlaybackHelper.isStreamItemId(item.id)) {
+              prefsStore.markWatched(item.contentUri)
+            }
             resumedFromMs = null
-            if (latestRepeatCycle != RepeatCycle.ONE) {
+            if (latestRepeatCycle != RepeatCycle.ONE && latestAutoPlayNextEnabled) {
               val targetIdx =
                 PlayerPlaylistHelper.nextIndex(
                   currentIndex = latestCurrentIndex,
@@ -539,6 +732,7 @@ fun InAppMediaPlayerDialog(
 
         override fun onPlayerError(error: PlaybackException) {
           hasError = true
+          lastErrorCode = error.errorCode
           errorCategory = PlayerErrorHelper.classifyErrorCode(error.errorCode)
           errorCodeName = error.errorCodeName
           lastErrorPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -552,7 +746,6 @@ fun InAppMediaPlayerDialog(
     onDispose {
       exoPlayer.removeListener(listener)
       exoPlayer.release()
-      activity?.requestedOrientation = initialOrientation
     }
   }
 
@@ -563,13 +756,21 @@ fun InAppMediaPlayerDialog(
           Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity?.isInPictureInPictureMode == true
         when (event) {
           Lifecycle.Event.ON_START -> {
-            if (BackgroundAudioBridge.isServiceRunning) {
+            if (BackgroundAudioBridge.hasActiveOrPendingSession()) {
               val snap = BackgroundAudioBridge.consumeSnapshotAndStop(context)
               if (snap != null) {
+                val restoredDeadline = snap.sleepTimerDeadlineElapsedMs?.takeIf { it > SystemClock.elapsedRealtime() }
+                sleepTimerDeadlineElapsedMs = restoredDeadline
+                sleepTimerRemainingSec =
+                  restoredDeadline?.let { ((it - SystemClock.elapsedRealtime()) / 1000L).toInt().coerceAtLeast(1) }
                 val matched = latestPlaylist.firstOrNull { it.id == snap.itemId }
                 if (matched != null && matched.id != item.id) {
                   pendingRetrySeekMs = snap.positionMs
+                  pendingRetryPlayWhenReady = snap.isPlaying
                   latestOnSelectItem(matched)
+                } else if (exoPlayer.mediaItemCount == 0 || !latestIsTrackingReady) {
+                  pendingRetrySeekMs = snap.positionMs
+                  pendingRetryPlayWhenReady = snap.isPlaying
                 } else {
                   exoPlayer.seekTo(snap.positionMs.coerceAtLeast(0L))
                   currentPositionMs = snap.positionMs.coerceAtLeast(0L)
@@ -579,6 +780,9 @@ fun InAppMediaPlayerDialog(
             }
           }
           Lifecycle.Event.ON_PAUSE -> {
+            isSpeedBoostActive = false
+            gestureMode = PlayerGestureMode.NONE
+            exoPlayer.setPlaybackSpeed(latestPlaybackSpeed)
             val keepPlayingInBackground = isAudioOnly || latestBackgroundVideoAudioEnabled
             if (!inPip && !keepPlayingInBackground) {
               saveCurrentPosition(latestItemKey)
@@ -609,6 +813,9 @@ fun InAppMediaPlayerDialog(
                     shuffleEnabled = latestShuffleEnabled,
                     artworkBytes = if (isAudioOnly) audioArtworkBytes else null,
                     disableVideoTrack = !isAudioOnly,
+                    returnToStandalonePlayer = activity is StandalonePlayerActivity,
+                    sleepTimerDeadlineElapsedMs =
+                      latestSleepTimerDeadlineElapsedMs?.takeIf { it > SystemClock.elapsedRealtime() },
                   ),
               )
               exoPlayer.pause()
@@ -633,23 +840,56 @@ fun InAppMediaPlayerDialog(
     }
   }
 
-  // Poll playback position smoothly while playing.
-  LaunchedEffect(exoPlayer, isPlaying, isSeeking) {
+  // Poll playback position smoothly while playing (and enforce A→B loop when active).
+  LaunchedEffect(exoPlayer, isPlaying, isSeeking, abLoopEnabled, markAMs, markBMs) {
     while (true) {
       if (!isSeeking) {
-        currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        currentPositionMs = pos
         val dur = exoPlayer.duration.coerceAtLeast(0L)
         if (dur > 0L) durationMs = dur
+        val a = markAMs
+        val b = markBMs
+        if (abLoopEnabled && a != null && b != null && b > a && pos >= b) {
+          exoPlayer.seekTo(a)
+          currentPositionMs = a
+        }
       }
-      delay(if (isPlaying) 250L else 600L)
+      delay(if (isPlaying) 200L else 600L)
     }
   }
 
-  // Auto-hide controls after 3.5 seconds of video playback.
-  LaunchedEffect(controlsVisible, isPlaying, isAudioOnly, hasError, isSeeking, showTopOverflowMenu) {
-    if (controlsVisible && isPlaying && !isAudioOnly && !hasError && !isSeeking && !showTopOverflowMenu) {
+  // Auto-hide serial double-tap seek indicator shortly after last tap.
+  LaunchedEffect(doubleTapTick) {
+    if (doubleTapTick > 0) {
+      delay(750L)
+      doubleTapSideLeft = null
+      doubleTapTotalSec = 0
+    }
+  }
+
+  // Auto-hide controls after 3.5 seconds of video playback when no overlay dialog is open.
+  val anyModalOpen =
+    showTopOverflowMenu ||
+      showTracksDialog ||
+      showPlaylistSheet ||
+      showSpeedDialog ||
+      showSleepTimerDialog ||
+      showAbCutDialog ||
+      showVolumeBoostDialog ||
+      showBookmarksDialog
+  LaunchedEffect(controlsVisible, isPlaying, isAudioOnly, hasError, isSeeking, anyModalOpen) {
+    if (controlsVisible && isPlaying && !isAudioOnly && !hasError && !isSeeking && !anyModalOpen) {
       delay(3_500L)
       controlsVisible = false
+    }
+  }
+
+  // Auto-hide floating unlock pill shortly after tapping a locked screen.
+  LaunchedEffect(unlockHintVisible, isControlsLocked) {
+    if (isControlsLocked && unlockHintVisible) {
+      delay(3_000L)
+      unlockHintVisible = false
     }
   }
 
@@ -669,22 +909,25 @@ fun InAppMediaPlayerDialog(
     }
   }
 
-  // Sleep timer countdown.
-  val isSleepTimerRunning = sleepTimerRemainingSec != null
-  LaunchedEffect(isSleepTimerRunning) {
-    if (!isSleepTimerRunning) return@LaunchedEffect
+  // Sleep timer driven by monotonic elapsedRealtime deadline so it stays accurate across locks & background.
+  LaunchedEffect(sleepTimerDeadlineElapsedMs) {
+    val deadline = sleepTimerDeadlineElapsedMs
+    if (deadline == null) {
+      sleepTimerRemainingSec = null
+      return@LaunchedEffect
+    }
     while (true) {
-      delay(1_000L)
-      val left = (sleepTimerRemainingSec ?: break) - 1
-      if (left <= 0) {
+      val remainingMs = deadline - SystemClock.elapsedRealtime()
+      if (remainingMs <= 0L) {
+        sleepTimerDeadlineElapsedMs = null
         sleepTimerRemainingSec = null
         saveCurrentPosition(latestItemKey)
         exoPlayer.pause()
         seekHintText = sleepTimerPausedMessage
         break
-      } else {
-        sleepTimerRemainingSec = left
       }
+      sleepTimerRemainingSec = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+      delay(minOf(1_000L, remainingMs))
     }
   }
 
@@ -697,6 +940,7 @@ fun InAppMediaPlayerDialog(
       DialogProperties(
         usePlatformDefaultWidth = false,
         decorFitsSystemWindows = false,
+        dismissOnClickOutside = false,
       ),
   ) {
     val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
@@ -705,15 +949,43 @@ fun InAppMediaPlayerDialog(
       remember(window) {
         window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
       }
-    DisposableEffect(window) {
+    val initialCutoutMode =
+      remember(window) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          window?.attributes?.layoutInDisplayCutoutMode
+            ?: WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        } else {
+          0
+        }
+      }
+    DisposableEffect(window, lifecycleOwner) {
       val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        window?.let { win ->
+          val lp = win.attributes
+          lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+          win.attributes = lp
+        }
+      }
       controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
       controller?.hide(WindowInsetsCompat.Type.systemBars())
+      val resumeObserver =
+        LifecycleEventObserver { _, event ->
+          if (event == Lifecycle.Event.ON_RESUME) {
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+          }
+        }
+      lifecycleOwner.lifecycle.addObserver(resumeObserver)
       onDispose {
+        lifecycleOwner.lifecycle.removeObserver(resumeObserver)
         controller?.show(WindowInsetsCompat.Type.systemBars())
         window?.let { win ->
           val lp = win.attributes
           lp.screenBrightness = initialBrightness
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lp.layoutInDisplayCutoutMode = initialCutoutMode
+          }
           win.attributes = lp
         }
       }
@@ -760,7 +1032,13 @@ fun InAppMediaPlayerDialog(
       audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
     }
 
-    BackHandler(onBack = onDismiss)
+    BackHandler {
+      if (isControlsLocked) {
+        unlockHintVisible = true
+      } else {
+        onDismiss()
+      }
+    }
 
     Box(
       modifier =
@@ -769,19 +1047,32 @@ fun InAppMediaPlayerDialog(
           .background(Color.Black)
           .pointerInput(isAudioOnly) {
             detectTapGestures(
-              onTap = { controlsVisible = !controlsVisible },
+              onTap = {
+                if (latestIsControlsLocked) {
+                  unlockHintVisible = !unlockHintVisible
+                } else {
+                  controlsVisible = !controlsVisible
+                }
+              },
               onDoubleTap = { offset ->
+                if (latestIsControlsLocked) {
+                  unlockHintVisible = true
+                  return@detectTapGestures
+                }
                 if (!PlayerGestureHelper.isInsideGestureZone(offset.y, size.height.toFloat())) return@detectTapGestures
                 val isLeft = offset.x < size.width / 2f
+                val tapRes = doubleTapTracker.registerTap(isLeft = isLeft, nowMs = SystemClock.elapsedRealtime())
                 val delta = if (isLeft) -10_000L else 10_000L
                 val maxDur = exoPlayer.duration.coerceAtLeast(0L)
                 val target = (exoPlayer.currentPosition + delta).coerceIn(0L, if (maxDur > 0L) maxDur else Long.MAX_VALUE)
                 exoPlayer.seekTo(target)
                 currentPositionMs = target
-                seekHintText = if (isLeft) rewindLabel else forwardLabel
+                doubleTapSideLeft = tapRes.isLeft
+                doubleTapTotalSec = tapRes.totalSeconds
+                doubleTapTick++
               },
               onLongPress = {
-                if (!latestHasError) {
+                if (!latestHasError && !latestIsControlsLocked) {
                   isSpeedBoostActive = true
                   exoPlayer.setPlaybackSpeed(2.0f)
                 }
@@ -799,11 +1090,47 @@ fun InAppMediaPlayerDialog(
             )
           }
           .pointerInput(isAudioOnly, hasError) {
+            if (isAudioOnly || hasError) return@pointerInput
+            awaitEachGesture {
+              while (true) {
+                val event = awaitPointerEvent()
+                if (latestIsControlsLocked) {
+                  if (event.changes.none { it.pressed }) break
+                  continue
+                }
+                val pressedCount = event.changes.count { it.pressed }
+                if (pressedCount >= 2 || (zoomScale > 1.02f && pressedCount == 1)) {
+                  val zoomChange = event.calculateZoom()
+                  val panChange = event.calculatePan()
+                  if (zoomChange != 1f || zoomScale > 1.02f) {
+                    val nextScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+                    zoomScale = nextScale
+                    if (nextScale <= 1.02f) {
+                      panOffsetX = 0f
+                      panOffsetY = 0f
+                    } else {
+                      val maxPanX = (size.width * (nextScale - 1f)) / 2f
+                      val maxPanY = (size.height * (nextScale - 1f)) / 2f
+                      panOffsetX = (panOffsetX + panChange.x).coerceIn(-maxPanX, maxPanX)
+                      panOffsetY = (panOffsetY + panChange.y).coerceIn(-maxPanY, maxPanY)
+                    }
+                    if (pressedCount >= 2) {
+                      event.changes.forEach { it.consume() }
+                    }
+                  }
+                }
+                if (event.changes.none { it.pressed }) break
+              }
+            }
+          }
+          .pointerInput(isAudioOnly, hasError) {
             if (hasError) return@pointerInput
             detectDragGestures(
               onDragStart = { offset ->
                 gestureIgnored =
-                  latestIsSpeedBoostActive ||
+                  latestIsControlsLocked ||
+                    latestIsSpeedBoostActive ||
+                    zoomScale > 1.02f ||
                     !PlayerGestureHelper.isInsideGestureZone(offset.y, size.height.toFloat())
                 if (gestureIgnored) {
                   gestureMode = PlayerGestureMode.NONE
@@ -937,8 +1264,52 @@ fun InAppMediaPlayerDialog(
             view.keepScreenOn = isPlaying && !isAudioOnly && !hasError
             view.subtitleView?.setFractionalTextSize(subtitleFontSize.fractionalSize)
           },
-          modifier = Modifier.fillMaxSize(),
+          modifier =
+            Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                scaleX = zoomScale
+                scaleY = zoomScale
+                translationX = panOffsetX
+                translationY = panOffsetY
+              },
         )
+      }
+
+      PlayerDoubleTapOverlay(
+        isLeft = if (doubleTapSideLeft == true) true else null,
+        totalSeconds = doubleTapTotalSec,
+        modifier = Modifier.align(Alignment.CenterStart),
+      )
+      PlayerDoubleTapOverlay(
+        isLeft = if (doubleTapSideLeft == false) false else null,
+        totalSeconds = doubleTapTotalSec,
+        modifier = Modifier.align(Alignment.CenterEnd),
+      )
+
+      if (!isAudioOnly && zoomScale > 1.05f && !isInPipMode && !isControlsLocked) {
+        Surface(
+          color = Color.Black.copy(alpha = 0.72f),
+          shape = RoundedCornerShape(16.dp),
+          onClick = {
+            zoomScale = 1f
+            panOffsetX = 0f
+            panOffsetY = 0f
+          },
+          modifier =
+            Modifier
+              .align(Alignment.TopCenter)
+              .safeDrawingPadding()
+              .padding(top = if (controlsVisible) 86.dp else 16.dp),
+        ) {
+          Text(
+            text = stringResource(R.string.player_zoom_reset, String.format(java.util.Locale.US, "%.1fx", zoomScale)),
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+          )
+        }
       }
 
       if (hasError && !isInPipMode) {
@@ -955,7 +1326,7 @@ fun InAppMediaPlayerDialog(
             PlayerErrorCategory.UNKNOWN ->
               stringResource(R.string.player_error_open_external)
           }
-        val showDecoderToggle = PlayerErrorHelper.shouldOfferDecoderToggle(errorCategory)
+        val showDecoderToggle = PlayerErrorHelper.shouldOfferDecoderToggle(errorCategory, lastErrorCode)
         Column(
           modifier =
             Modifier
@@ -1029,7 +1400,47 @@ fun InAppMediaPlayerDialog(
       }
 
       AnimatedVisibility(
-        visible = controlsVisible && !hasError && !isInPipMode,
+        visible = isControlsLocked && unlockHintVisible && !hasError && !isInPipMode,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier =
+          Modifier
+            .align(Alignment.CenterStart)
+            .safeDrawingPadding()
+            .padding(start = 18.dp),
+      ) {
+        Surface(
+          color = Color.Black.copy(alpha = 0.78f),
+          shape = RoundedCornerShape(24.dp),
+          onClick = {
+            isControlsLocked = false
+            unlockHintVisible = false
+            controlsVisible = true
+          },
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Default.LockOpen,
+              contentDescription = stringResource(R.string.player_unlock_controls),
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(20.dp),
+            )
+            Text(
+              text = stringResource(R.string.player_unlock_controls),
+              color = Color.White,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      }
+
+      AnimatedVisibility(
+        visible = controlsVisible && !isControlsLocked && !hasError && !isInPipMode,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = Modifier.fillMaxSize(),
@@ -1089,13 +1500,40 @@ fun InAppMediaPlayerDialog(
                 )
               }
             }
+            val isLandscapeOrientation = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+            if (isLandscapeOrientation && !isAudioOnly) {
+              PlayerClockBatteryBadge(modifier = Modifier.padding(end = 4.dp))
+            }
             if (!isAudioOnly || audioTrackItems.size > 1 || subtitleTrackItems.isNotEmpty()) {
-              IconButton(onClick = { showTracksDialog = true }, modifier = Modifier.size(38.dp)) {
+              IconButton(onClick = { showTracksDialog = true }, modifier = Modifier.size(34.dp)) {
                 Icon(
                   Icons.Default.Subtitles,
                   contentDescription = stringResource(R.string.player_tracks_title),
                   tint = if (subtitleTrackItems.isNotEmpty() || externalSubtitle != null || audioTrackItems.size > 1) MaterialTheme.colorScheme.primary else Color.White,
-                  modifier = Modifier.size(21.dp),
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
+            if (!isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+              IconButton(
+                onClick = {
+                  val vs = exoPlayer.videoSize
+                  val params =
+                    PlayerPipActionsHelper.buildPipParams(
+                      context = context,
+                      videoWidth = vs.width,
+                      videoHeight = vs.height,
+                      isPlaying = isPlaying,
+                    )
+                  runCatching { activity.enterPictureInPictureMode(params) }
+                },
+                modifier = Modifier.size(34.dp),
+              ) {
+                Icon(
+                  Icons.Default.PictureInPictureAlt,
+                  contentDescription = stringResource(R.string.player_pip),
+                  tint = Color.White,
+                  modifier = Modifier.size(20.dp),
                 )
               }
             }
@@ -1110,23 +1548,39 @@ fun InAppMediaPlayerDialog(
                       ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     }
                 },
-                modifier = Modifier.size(38.dp),
+                modifier = Modifier.size(34.dp),
               ) {
                 Icon(
                   Icons.Default.ScreenRotation,
                   contentDescription = stringResource(R.string.player_rotate),
                   tint = Color.White,
-                  modifier = Modifier.size(21.dp),
+                  modifier = Modifier.size(20.dp),
                 )
               }
             }
+            IconButton(
+              onClick = {
+                isControlsLocked = true
+                controlsVisible = false
+                unlockHintVisible = true
+                showTopOverflowMenu = false
+              },
+              modifier = Modifier.size(34.dp),
+            ) {
+              Icon(
+                Icons.Default.Lock,
+                contentDescription = stringResource(R.string.player_lock_controls),
+                tint = Color.White,
+                modifier = Modifier.size(19.dp),
+              )
+            }
             Box {
-              IconButton(onClick = { showTopOverflowMenu = true }, modifier = Modifier.size(38.dp)) {
+              IconButton(onClick = { showTopOverflowMenu = true }, modifier = Modifier.size(34.dp)) {
                 Icon(
                   Icons.Default.MoreVert,
                   contentDescription = stringResource(R.string.action_more),
                   tint = Color.White,
-                  modifier = Modifier.size(22.dp),
+                  modifier = Modifier.size(21.dp),
                 )
               }
               DropdownMenu(
@@ -1143,16 +1597,85 @@ fun InAppMediaPlayerDialog(
                     },
                   )
                 }
+                DropdownMenuItem(
+                  text = {
+                    val left = sleepTimerRemainingSec
+                    val label =
+                      if (left != null) {
+                        "${stringResource(R.string.player_sleep_timer)} (${PlayerTimerAndTrackHelper.formatSleepTimerRemaining(left)})"
+                      } else {
+                        stringResource(R.string.player_sleep_timer)
+                      }
+                    Text(label)
+                  },
+                  leadingIcon = {
+                    Icon(
+                      Icons.Default.Timer,
+                      contentDescription = null,
+                      tint = if (sleepTimerRemainingSec != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                  },
+                  onClick = {
+                    showTopOverflowMenu = false
+                    showSleepTimerDialog = true
+                  },
+                )
+                DropdownMenuItem(
+                  text = {
+                    val label =
+                      if (volumeBoostPercent > 100) {
+                        "${stringResource(R.string.player_volume_boost)} (${VolumeBoostHelper.formatPercentLabel(volumeBoostPercent)})"
+                      } else {
+                        stringResource(R.string.player_volume_boost)
+                      }
+                    Text(label)
+                  },
+                  leadingIcon = {
+                    Icon(
+                      Icons.Default.GraphicEq,
+                      contentDescription = null,
+                      tint = if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                  },
+                  onClick = {
+                    showTopOverflowMenu = false
+                    showVolumeBoostDialog = true
+                  },
+                )
+                DropdownMenuItem(
+                  text = {
+                    val label =
+                      if (bookmarks.isNotEmpty()) {
+                        "${stringResource(R.string.player_bookmarks_title)} (${bookmarks.size})"
+                      } else {
+                        stringResource(R.string.player_bookmarks_title)
+                      }
+                    Text(label)
+                  },
+                  leadingIcon = {
+                    Icon(
+                      Icons.Default.BookmarkAdd,
+                      contentDescription = null,
+                      tint = if (bookmarks.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                  },
+                  onClick = {
+                    showTopOverflowMenu = false
+                    showBookmarksDialog = true
+                  },
+                )
                 if (!isAudioOnly) {
                   DropdownMenuItem(
                     text = {
-                      val stateText =
-                        if (backgroundVideoAudioEnabled) {
-                          stringResource(R.string.player_background_audio_on)
-                        } else {
-                          stringResource(R.string.player_background_audio_off)
-                        }
-                      Text(stateText)
+                      Text(
+                        stringResource(
+                          if (backgroundVideoAudioEnabled) {
+                            R.string.player_background_audio_on
+                          } else {
+                            R.string.player_background_audio_off
+                          },
+                        ),
+                      )
                     },
                     leadingIcon = {
                       Icon(
@@ -1166,33 +1689,13 @@ fun InAppMediaPlayerDialog(
                       val next = !backgroundVideoAudioEnabled
                       backgroundVideoAudioEnabled = next
                       prefsStore.saveBackgroundVideoAudioEnabled(next)
-                      val msgRes =
-                        if (next) {
-                          R.string.player_background_audio_on
-                        } else {
-                          R.string.player_background_audio_off
-                        }
-                      Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
-                    },
-                  )
-                }
-                if (!isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
-                  DropdownMenuItem(
-                    text = { Text(stringResource(R.string.player_pip)) },
-                    leadingIcon = { Icon(Icons.Default.PictureInPictureAlt, contentDescription = null) },
-                    onClick = {
-                      showTopOverflowMenu = false
-                      val ratio =
-                        exoPlayer.videoSize.let { vs ->
-                          if (vs.width > 0 && vs.height > 0) {
-                            val r = vs.width.toFloat() / vs.height.toFloat()
-                            if (r in 0.42f..2.38f) Rational(vs.width, vs.height) else Rational(16, 9)
-                          } else {
-                            Rational(16, 9)
-                          }
-                        }
-                      val params = PictureInPictureParams.Builder().setAspectRatio(ratio).build()
-                      runCatching { activity.enterPictureInPictureMode(params) }
+                      Toast.makeText(
+                        context,
+                        context.getString(
+                          if (next) R.string.player_background_audio_on else R.string.player_background_audio_off,
+                        ),
+                        Toast.LENGTH_SHORT,
+                      ).show()
                     },
                   )
                 }
@@ -1277,7 +1780,14 @@ fun InAppMediaPlayerDialog(
               ) {
                 IconButton(
                   onClick = {
-                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                      exoPlayer.seekTo(0L)
+                      exoPlayer.play()
+                    } else if (exoPlayer.isPlaying) {
+                      exoPlayer.pause()
+                    } else {
+                      exoPlayer.play()
+                    }
                   },
                   modifier = Modifier.fillMaxSize(),
                 ) {
@@ -1412,6 +1922,13 @@ fun InAppMediaPlayerDialog(
             }
             val sliderPosition = if (isSeeking) seekSliderValue else currentPositionMs.toFloat()
             val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
+            if (isSeeking && !isAudioOnly && !StreamPlaybackHelper.isStreamItemId(item.id)) {
+              PlayerSeekThumbnailPopup(
+                contentUri = item.contentUri,
+                positionMs = seekSliderValue.toLong(),
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp),
+              )
+            }
             Slider(
               value = sliderPosition.coerceIn(0f, sliderMax),
               valueRange = 0f..sliderMax,
@@ -1512,17 +2029,6 @@ fun InAppMediaPlayerDialog(
                         RepeatCycle.ONE -> stringResource(R.string.player_repeat_one)
                       },
                     tint = if (repeatCycle != RepeatCycle.OFF) MaterialTheme.colorScheme.primary else Color.White,
-                    modifier = Modifier.size(20.dp),
-                  )
-                }
-                IconButton(
-                  onClick = { showSleepTimerDialog = true },
-                  modifier = Modifier.size(34.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Default.Timer,
-                    contentDescription = stringResource(R.string.player_sleep_timer),
-                    tint = if (sleepTimerRemainingSec != null) MaterialTheme.colorScheme.primary else Color.White,
                     modifier = Modifier.size(20.dp),
                   )
                 }
@@ -1653,6 +2159,37 @@ fun InAppMediaPlayerDialog(
           subtitlesDisabled = subtitlesDisabled,
           subtitleFontSize = subtitleFontSize,
           externalSubtitleName = externalSubtitle?.displayName,
+          subtitleOffsetMs = subtitleOffsetMs,
+          onSubtitleOffsetChange = { nextOffset ->
+            val activeSub = externalSubtitle ?: return@PlayerTracksDialog
+            subtitleOffsetMs = nextOffset
+            coroutineScope.launch {
+              val shiftedUri = AdjacentSubtitleFinder.createShiftedSubtitleUri(context, activeSub, nextOffset) ?: return@launch
+              val keepPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+              val wasPlaying = exoPlayer.playWhenReady
+              val subConfig =
+                MediaItem.SubtitleConfiguration.Builder(shiftedUri)
+                  .setMimeType(activeSub.mimeType)
+                  .setLabel(activeSub.displayName)
+                  .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                  .build()
+              val rebuilt =
+                MediaItem.Builder()
+                  .setUri(Uri.parse(item.contentUri))
+                  .apply {
+                    if (StreamPlaybackHelper.isStreamItemId(item.id) && item.mimeType.isNotBlank()) {
+                      setMimeType(item.mimeType)
+                    }
+                  }
+                  .setSubtitleConfigurations(listOf(subConfig))
+                  .build()
+              exoPlayer.setMediaItem(rebuilt, keepPos)
+              hasError = false
+              isBuffering = true
+              exoPlayer.prepare()
+              exoPlayer.playWhenReady = wasPlaying
+            }
+          },
           onSelectAudio = { selected ->
             val group = currentTracks.groups.getOrNull(selected.groupIndex) ?: return@PlayerTracksDialog
             exoPlayer.trackSelectionParameters =
@@ -1726,11 +2263,14 @@ fun InAppMediaPlayerDialog(
           durationMs = durationMs,
           markAMs = markAMs,
           markBMs = markBMs,
+          abLoopEnabled = abLoopEnabled,
+          onToggleAbLoop = { abLoopEnabled = !abLoopEnabled },
           onSetMarkA = { markAMs = it },
           onSetMarkB = { markBMs = it },
           onClearMarks = {
             markAMs = null
             markBMs = null
+            abLoopEnabled = false
           },
           onCutClip = { range ->
             onCutRange(item, range, false)
@@ -1744,10 +2284,45 @@ fun InAppMediaPlayerDialog(
         )
       }
 
+      if (showVolumeBoostDialog) {
+        PlayerVolumeBoostDialog(
+          currentPercent = volumeBoostPercent,
+          onPercentChange = { nextPercent ->
+            volumeBoostPercent = nextPercent
+            prefsStore.saveVolumeBoostPercent(nextPercent)
+          },
+          onDismiss = { showVolumeBoostDialog = false },
+        )
+      }
+
+      if (showBookmarksDialog) {
+        PlayerBookmarksDialog(
+          bookmarks = bookmarks,
+          currentPositionMs = currentPositionMs,
+          onAddBookmark = { posMs, label ->
+            val updated = VideoBookmarkHelper.addBookmark(bookmarks, posMs, label)
+            bookmarks = updated
+            prefsStore.saveBookmarks(itemKey, updated)
+          },
+          onJumpTo = { bm ->
+            exoPlayer.seekTo(bm.positionMs)
+            currentPositionMs = bm.positionMs
+          },
+          onDelete = { bm ->
+            val updated = VideoBookmarkHelper.removeBookmark(bookmarks, bm.id)
+            bookmarks = updated
+            prefsStore.saveBookmarks(itemKey, updated)
+          },
+          onDismiss = { showBookmarksDialog = false },
+        )
+      }
+
       if (showSleepTimerDialog) {
         PlayerSleepTimerDialog(
           remainingSeconds = sleepTimerRemainingSec,
           onSelectMinutes = { minutes ->
+            sleepTimerDeadlineElapsedMs =
+              minutes?.let { SystemClock.elapsedRealtime() + it * 60_000L }
             sleepTimerRemainingSec = minutes?.let { it * 60 }
           },
           onDismiss = { showSleepTimerDialog = false },

@@ -99,4 +99,14 @@ class PlayerControlsHelperTest {
     assertTrue(!PlayerGestureHelper.isInsideGestureZone(startY = 980f, surfaceHeightPx = h))
     assertTrue(PlayerGestureHelper.isInsideGestureZone(startY = 0f, surfaceHeightPx = 0f))
   }
+
+  @Test
+  fun pipAspectRatio_clampsOutOfRangeAndInvalidSizes() {
+    assertEquals(16 to 9, PlayerPipActionsHelper.computeSafeAspectRatio(0, 1080))
+    assertEquals(16 to 9, PlayerPipActionsHelper.computeSafeAspectRatio(1920, -1))
+    assertEquals(1920 to 1080, PlayerPipActionsHelper.computeSafeAspectRatio(1920, 1080))
+    assertEquals(1080 to 1920, PlayerPipActionsHelper.computeSafeAspectRatio(1080, 1920))
+    assertEquals(16 to 9, PlayerPipActionsHelper.computeSafeAspectRatio(3000, 500))
+    assertEquals(16 to 9, PlayerPipActionsHelper.computeSafeAspectRatio(300, 1200))
+  }
 }

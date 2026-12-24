@@ -112,6 +112,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -257,11 +258,17 @@ fun MainScreen(
     }
   }
 
-  var showPlayerHub by remember { mutableStateOf(standalonePlayerMode) }
+  var showPlayerHub by rememberSaveable { mutableStateOf(standalonePlayerMode) }
   var playerHubRefreshTick by remember { mutableIntStateOf(0) }
-  var activePlayerItem by remember { mutableStateOf<DownloadedItem?>(null) }
-  var activePlayerCustomPlaylist by remember { mutableStateOf<List<DownloadedItem>?>(null) }
-  var activeImageItem by remember { mutableStateOf<DownloadedItem?>(null) }
+  var activePlayerItem by rememberSaveable(stateSaver = NullableDownloadedItemSaver) {
+    mutableStateOf<DownloadedItem?>(null)
+  }
+  var activePlayerCustomPlaylist by rememberSaveable(stateSaver = NullableDownloadedItemListSaver) {
+    mutableStateOf<List<DownloadedItem>?>(null)
+  }
+  var activeImageItem by rememberSaveable(stateSaver = NullableDownloadedItemSaver) {
+    mutableStateOf<DownloadedItem?>(null)
+  }
 
   LaunchedEffect(pendingOpenPlayerHub) {
     if (pendingOpenPlayerHub) {
@@ -916,3 +923,56 @@ fun MainScreen(
     )
   }
 }
+
+private const val MAX_SAVED_PLAYLIST_ITEMS = 100
+private const val SAVER_FIELD_SEP = "\u001F"
+
+private fun encodeDownloadedItem(item: DownloadedItem): String =
+  listOf(
+    item.id,
+    item.fileName,
+    item.contentUri,
+    item.mimeType,
+    item.sizeBytes.toString(),
+    item.savedLocation,
+    item.dateAddedMs.toString(),
+  ).joinToString(SAVER_FIELD_SEP) { it.replace(SAVER_FIELD_SEP, " ") }
+
+private fun decodeDownloadedItem(encoded: String): DownloadedItem? {
+  val parts = encoded.split(SAVER_FIELD_SEP)
+  if (parts.size < 7) return null
+  return DownloadedItem(
+    id = parts[0],
+    fileName = parts[1],
+    contentUri = parts[2],
+    mimeType = parts[3],
+    sizeBytes = parts[4].toLongOrNull() ?: 0L,
+    savedLocation = parts[5],
+    dateAddedMs = parts[6].toLongOrNull() ?: 0L,
+  )
+}
+
+private val NullableDownloadedItemSaver: Saver<DownloadedItem?, Any> =
+  Saver(
+    save = { item -> item?.let(::encodeDownloadedItem) ?: "" },
+    restore = { raw ->
+      val str = raw as? String
+      if (str.isNullOrEmpty()) null else decodeDownloadedItem(str)
+    },
+  )
+
+private val NullableDownloadedItemListSaver: Saver<List<DownloadedItem>?, Any> =
+  Saver(
+    save = { list ->
+      if (list.isNullOrEmpty() || list.size > MAX_SAVED_PLAYLIST_ITEMS) {
+        ArrayList<String>()
+      } else {
+        ArrayList(list.map(::encodeDownloadedItem))
+      }
+    },
+    restore = { raw ->
+      @Suppress("UNCHECKED_CAST")
+      val strings = raw as? ArrayList<String> ?: return@Saver null
+      strings.mapNotNull(::decodeDownloadedItem).takeIf { it.isNotEmpty() }
+    },
+  )

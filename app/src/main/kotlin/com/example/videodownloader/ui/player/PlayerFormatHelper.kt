@@ -115,6 +115,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -204,7 +205,15 @@ internal fun buildExoPlayer(
         }
       }
     }
-  val builder = ExoPlayer.Builder(context, renderersFactory)
+  val audioAttrs =
+    AudioAttributes.Builder()
+      .setUsage(C.USAGE_MEDIA)
+      .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+      .build()
+  val builder =
+    ExoPlayer.Builder(context, renderersFactory)
+      .setAudioAttributes(audioAttrs, true)
+      .setHandleAudioBecomingNoisy(true)
   if (!streamUserAgent.isNullOrBlank() || streamHeaders.isNotEmpty()) {
     val httpFactory =
       DefaultHttpDataSource.Factory()

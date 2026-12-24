@@ -41,6 +41,8 @@ class PlayerErrorAndSpeedHelperTest {
 
     assertTrue(PlayerErrorHelper.shouldOfferDecoderToggle(PlayerErrorCategory.CODEC_DECODER))
     assertTrue(PlayerErrorHelper.shouldOfferDecoderToggle(PlayerErrorCategory.FORMAT_OR_CORRUPTED))
+    assertFalse(PlayerErrorHelper.shouldOfferDecoderToggle(PlayerErrorCategory.FORMAT_OR_CORRUPTED, errorCode = 3002))
+    assertFalse(PlayerErrorHelper.shouldOfferDecoderToggle(PlayerErrorCategory.FORMAT_OR_CORRUPTED, errorCode = 3004))
     assertFalse(PlayerErrorHelper.shouldOfferDecoderToggle(PlayerErrorCategory.FILE_OR_PERMISSION))
     assertFalse(PlayerErrorHelper.shouldOfferDecoderToggle(PlayerErrorCategory.AUDIO_OUTPUT))
   }

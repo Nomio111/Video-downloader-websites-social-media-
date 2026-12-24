@@ -51,9 +51,16 @@ sealed interface MediaFileOpResult {
 
 object DeviceMediaFileHelper {
   private val ILLEGAL_NAME_CHARS = Regex("""[/\\:*?"<>|\u0000-\u001F]""")
+  private val KNOWN_MEDIA_EXTENSIONS =
+    setOf(
+      "mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "flv", "ts",
+      "mp3", "m4a", "m4b", "aac", "ogg", "oga", "opus", "flac", "wav",
+      "gif", "webp", "png", "jpg", "jpeg",
+    )
 
   /**
    * Sanitizes a user-entered filename while preserving the original extension if omitted.
+   * Dots inside movie/show titles (e.g. "Spider-Man.2") do NOT suppress appending the extension.
    * Returns null when the result is empty or identical to [currentName].
    */
   fun sanitizeRenamedFileName(currentName: String, rawNewName: String): String? {
@@ -68,8 +75,15 @@ object DeviceMediaFileHelper {
     val curExt =
       curTrim.substringAfterLast('.', missingDelimiterValue = "")
         .takeIf { it.isNotEmpty() && it.length <= 10 && !it.contains(' ') }
+    val enteredExt =
+      cleanedInput.substringAfterLast('.', missingDelimiterValue = "")
+        .lowercase()
+        .takeIf { cleanedInput.contains('.') && it.isNotEmpty() && it.length <= 10 && !it.contains(' ') }
+    val hasKnownMediaExt =
+      enteredExt != null &&
+        (enteredExt in KNOWN_MEDIA_EXTENSIONS || (curExt != null && enteredExt.equals(curExt, ignoreCase = true)))
     val finalName =
-      if (curExt != null && !cleanedInput.contains('.')) {
+      if (curExt != null && !hasKnownMediaExt) {
         "$cleanedInput.$curExt"
       } else {
         cleanedInput
@@ -135,7 +149,8 @@ object DeviceMediaFileActions {
         val path = uri.path ?: return@withContext MediaFileOpResult.Failed
         val src = File(path)
         val dst = File(src.parentFile ?: return@withContext MediaFileOpResult.Failed, newFileName)
-        if (dst.exists()) return@withContext MediaFileOpResult.Failed
+        val isCaseOnlyRename = src.name.equals(newFileName, ignoreCase = true) && src.name != newFileName
+        if (dst.exists() && !isCaseOnlyRename) return@withContext MediaFileOpResult.Failed
         val ok = runCatching { src.renameTo(dst) }.getOrDefault(false)
         return@withContext if (ok) MediaFileOpResult.Success else MediaFileOpResult.Failed
       }

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -55,9 +56,13 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -389,10 +394,17 @@ internal fun FolderListRow(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MediaItemsListView(
   items: List<DeviceMediaItem>,
   savedPositions: Map<String, Long>,
+  watchedUris: Set<String> = emptySet(),
+  selectedFilter: HubMediaFilter = HubMediaFilter.ALL,
+  onFilterSelected: ((HubMediaFilter) -> Unit)? = null,
+  selectedUris: Set<String> = emptySet(),
+  onToggleSelect: ((DeviceMediaItem) -> Unit)? = null,
+  onToggleWatched: ((DeviceMediaItem) -> Unit)? = null,
   onPlay: (DeviceMediaItem) -> Unit,
   onAddToPlaylist: (DeviceMediaItem) -> Unit,
   onRemoveFromPlaylist: ((DeviceMediaItem) -> Unit)? = null,
@@ -403,28 +415,90 @@ internal fun MediaItemsListView(
   onResetProgress: (DeviceMediaItem) -> Unit,
   onDelete: (DeviceMediaItem) -> Unit,
 ) {
-  if (items.isEmpty()) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-      Text(stringResource(R.string.player_empty_library), color = HubMuted)
-    }
-    return
-  }
-  LazyColumn(
-    modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(vertical = 6.dp),
-  ) {
-    items(items, key = { it.contentUri }) { media ->
-      var showMenu by remember { mutableStateOf(false) }
-      val savedPos = savedPositions[media.contentUri] ?: 0L
-      val progress = DeviceMediaLibraryHelper.computeResumeProgressFraction(savedPos, media.durationMs)
+  val isSelectionMode = selectedUris.isNotEmpty()
+  Column(modifier = Modifier.fillMaxSize()) {
+    if (onFilterSelected != null) {
       Row(
         modifier =
           Modifier
             .fillMaxWidth()
-            .clickable { onPlay(media) }
-            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
+        HubMediaFilter.entries.forEach { filter ->
+          val labelRes =
+            when (filter) {
+              HubMediaFilter.ALL -> R.string.player_hub_filter_all
+              HubMediaFilter.NEW -> R.string.player_hub_filter_new
+              HubMediaFilter.UNWATCHED -> R.string.player_hub_filter_unwatched
+              HubMediaFilter.LONGEST -> R.string.player_hub_filter_longest
+              HubMediaFilter.SHORTEST -> R.string.player_hub_filter_shortest
+            }
+          FilterChip(
+            selected = selectedFilter == filter,
+            onClick = { onFilterSelected(filter) },
+            label = { Text(stringResource(labelRes), fontSize = 12.sp) },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                containerColor = HubChipBg,
+                labelColor = Color.White.copy(alpha = 0.85f),
+                selectedContainerColor = HubGreen.copy(alpha = 0.25f),
+                selectedLabelColor = HubGreen,
+              ),
+          )
+        }
+      }
+    }
+    if (items.isEmpty()) {
+      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(stringResource(R.string.player_empty_library), color = HubMuted)
+      }
+      return
+    }
+    LazyColumn(
+      modifier = Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(vertical = 6.dp),
+    ) {
+      items(items, key = { it.contentUri }) { media ->
+        var showMenu by remember { mutableStateOf(false) }
+        val savedPos = savedPositions[media.contentUri] ?: 0L
+        val progress = DeviceMediaLibraryHelper.computeResumeProgressFraction(savedPos, media.durationMs)
+        val isWatched = media.contentUri in watchedUris
+        val isSelected = media.contentUri in selectedUris
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .background(if (isSelected) HubGreen.copy(alpha = 0.14f) else Color.Transparent)
+              .combinedClickable(
+                onClick = {
+                  if (isSelectionMode && onToggleSelect != null) {
+                    onToggleSelect(media)
+                  } else {
+                    onPlay(media)
+                  }
+                },
+                onLongClick = {
+                  onToggleSelect?.invoke(media)
+                },
+              )
+              .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          if (isSelectionMode) {
+            Checkbox(
+              checked = isSelected,
+              onCheckedChange = { onToggleSelect?.invoke(media) },
+              colors =
+                CheckboxDefaults.colors(
+                  checkedColor = HubGreen,
+                  uncheckedColor = HubMuted,
+                  checkmarkColor = Color.Black,
+                ),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+          }
         if (media.isAudio) {
           Surface(
             color = HubCardBg,
@@ -504,8 +578,34 @@ internal fun MediaItemsListView(
               if (media.sizeBytes > 0L) formatFileSize(media.sizeBytes) else null,
               media.folderName.takeIf { it.isNotBlank() },
             ).joinToString(" • ")
-          if (meta.isNotEmpty()) {
-            Text(text = meta, color = HubMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            if (meta.isNotEmpty()) {
+              Text(
+                text = meta,
+                color = HubMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+              )
+            }
+            if (isWatched) {
+              Surface(
+                color = HubGreen.copy(alpha = 0.2f),
+                shape = RoundedCornerShape(4.dp),
+              ) {
+                Text(
+                  text = stringResource(R.string.player_hub_watched_badge),
+                  color = HubGreen,
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+              }
+            }
           }
         }
         Box {
@@ -537,6 +637,22 @@ internal fun MediaItemsListView(
                 onRename(media)
               },
             )
+            if (onToggleWatched != null) {
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    stringResource(
+                      if (isWatched) R.string.player_hub_mark_unwatched else R.string.player_hub_mark_watched,
+                    ),
+                  )
+                },
+                leadingIcon = { Icon(Icons.Default.CheckCircle, contentDescription = null) },
+                onClick = {
+                  showMenu = false
+                  onToggleWatched(media)
+                },
+              )
+            }
             if (savedPos > 0L) {
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.player_hub_reset_progress)) },
@@ -584,6 +700,7 @@ internal fun MediaItemsListView(
         }
       }
     }
+  }
   }
 }
 

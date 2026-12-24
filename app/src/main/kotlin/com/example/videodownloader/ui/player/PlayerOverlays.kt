@@ -199,6 +199,8 @@ internal fun PlayerTracksDialog(
   subtitlesDisabled: Boolean,
   subtitleFontSize: SubtitleFontSize,
   externalSubtitleName: String?,
+  subtitleOffsetMs: Long = 0L,
+  onSubtitleOffsetChange: (Long) -> Unit = {},
   onSelectAudio: (PlayerTrackItem) -> Unit,
   onSelectSubtitle: (PlayerTrackItem) -> Unit,
   onDisableSubtitles: () -> Unit,
@@ -343,6 +345,33 @@ internal fun PlayerTracksDialog(
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(
+                    text = stringResource(R.string.player_sub_sync_label, SubtitleOffsetRewriter.formatOffsetLabel(subtitleOffsetMs)),
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.weight(1f),
+                  )
+                  OutlinedButton(
+                    onClick = { onSubtitleOffsetChange((subtitleOffsetMs - 500L).coerceIn(-5_000L, 5_000L)) },
+                  ) {
+                    Text("-0.5s", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                  }
+                  OutlinedButton(
+                    onClick = { onSubtitleOffsetChange(0L) },
+                  ) {
+                    Text("0", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                  }
+                  OutlinedButton(
+                    onClick = { onSubtitleOffsetChange((subtitleOffsetMs + 500L).coerceIn(-5_000L, 5_000L)) },
+                  ) {
+                    Text("+0.5s", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                  }
+                }
               }
               Text(
                 text = stringResource(R.string.player_subtitle_size),

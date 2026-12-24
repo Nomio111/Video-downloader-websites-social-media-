@@ -183,6 +183,7 @@ fun InAppImageViewerDialog(
       DialogProperties(
         usePlatformDefaultWidth = false,
         decorFitsSystemWindows = false,
+        dismissOnClickOutside = false,
       ),
   ) {
     val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window

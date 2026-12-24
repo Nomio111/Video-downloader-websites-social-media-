@@ -39,9 +39,11 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
@@ -49,7 +51,9 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
@@ -74,6 +78,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -117,6 +123,7 @@ private sealed interface PlayerHubView {
   data class AllItems(val isAudio: Boolean) : PlayerHubView
   data class RecentItems(val isAudio: Boolean) : PlayerHubView
   data class FolderDetail(val folderKey: String, val folderName: String, val isAudio: Boolean) : PlayerHubView
+  data class SeriesDetail(val seriesKey: String, val displayTitle: String) : PlayerHubView
   data class PlaylistDetail(val title: String, val playlistId: String?, val items: List<DeviceMediaItem>) : PlayerHubView
 }
 
@@ -142,13 +149,26 @@ fun PlayerLibraryHubDialog(
   val prefsStore = remember(context) { PlaybackPreferencesStore(context) }
   val scope = rememberCoroutineScope()
 
-  var selectedTab by remember { mutableStateOf(PlayerHubTab.VIDEO) }
-  var activeView by remember { mutableStateOf<PlayerHubView>(PlayerHubView.Root) }
-  var sortOrder by remember { mutableStateOf(PlayerFolderSortOrder.NAME_ASC) }
+  var selectedTab by rememberSaveable { mutableStateOf(PlayerHubTab.VIDEO) }
+  var activeView by rememberSaveable(stateSaver = PlayerHubViewSaver) {
+    mutableStateOf<PlayerHubView>(PlayerHubView.Root)
+  }
+  var sortOrder by rememberSaveable { mutableStateOf(PlayerFolderSortOrder.NAME_ASC) }
   var isSearchVisible by remember { mutableStateOf(false) }
   var searchQuery by remember { mutableStateOf("") }
   var refreshTick by remember { mutableIntStateOf(0) }
   var showTopMenu by remember { mutableStateOf(false) }
+  var backgroundVideoAudioEnabled by remember {
+    mutableStateOf(prefsStore.loadSettings().backgroundVideoAudioEnabled)
+  }
+  var autoPlayNextEnabled by remember {
+    mutableStateOf(prefsStore.loadSettings().autoPlayNextEnabled)
+  }
+  var showBgAudioConfirmDialog by remember { mutableStateOf(false) }
+  var watchedUris by remember { mutableStateOf(prefsStore.loadWatchedUris()) }
+  var activeFilter by remember { mutableStateOf(HubMediaFilter.ALL) }
+  var selectedMediaUris by remember { mutableStateOf(emptySet<String>()) }
+  var showBulkDeleteConfirm by remember { mutableStateOf(false) }
 
   var hasVideoPermission by remember { mutableStateOf(DeviceMediaLibraryScanner.hasVideoReadPermission(context)) }
   var hasAudioPermission by remember { mutableStateOf(DeviceMediaLibraryScanner.hasAudioReadPermission(context)) }
@@ -290,6 +310,10 @@ fun PlayerLibraryHubDialog(
     recentWatchedUris = prefsStore.loadRecentWatchedUris()
     hiddenContinueUris = prefsStore.loadHiddenContinueUris()
     recentExternals = prefsStore.loadRecentExternals()
+    watchedUris = prefsStore.loadWatchedUris()
+    val refreshedSettings = prefsStore.loadSettings()
+    backgroundVideoAudioEnabled = refreshedSettings.backgroundVideoAudioEnabled
+    autoPlayNextEnabled = refreshedSettings.autoPlayNextEnabled
     isScanning = false
   }
 
@@ -308,6 +332,22 @@ fun PlayerLibraryHubDialog(
   }
   val allMediaByUri = remember(allVideos, allAudio) {
     (allVideos + allAudio).associateBy { it.contentUri }
+  }
+  val seriesGroups = remember(allVideos, watchedUris) {
+    SeriesGrouper.groupSeries(allVideos, watchedUris)
+  }
+  val isSelectionMode = selectedMediaUris.isNotEmpty()
+  val toggleSelection: (DeviceMediaItem) -> Unit = { media ->
+    selectedMediaUris =
+      if (media.contentUri in selectedMediaUris) {
+        selectedMediaUris - media.contentUri
+      } else {
+        selectedMediaUris + media.contentUri
+      }
+  }
+  val toggleWatchedState: (DeviceMediaItem) -> Unit = { media ->
+    val nowWatched = prefsStore.toggleWatched(media.contentUri)
+    watchedUris = if (nowWatched) watchedUris + media.contentUri else watchedUris - media.contentUri
   }
 
   val continueWatchingVideos =
@@ -334,10 +374,13 @@ fun PlayerLibraryHubDialog(
       DialogProperties(
         usePlatformDefaultWidth = false,
         decorFitsSystemWindows = false,
+        dismissOnClickOutside = false,
       ),
   ) {
     BackHandler {
-      if (isSearchVisible) {
+      if (isSelectionMode) {
+        selectedMediaUris = emptySet()
+      } else if (isSearchVisible) {
         isSearchVisible = false
         searchQuery = ""
       } else if (activeView !is PlayerHubView.Root) {
@@ -361,7 +404,9 @@ fun PlayerLibraryHubDialog(
       ) {
         IconButton(
           onClick = {
-            if (activeView !is PlayerHubView.Root) {
+            if (isSelectionMode) {
+              selectedMediaUris = emptySet()
+            } else if (activeView !is PlayerHubView.Root) {
               activeView = PlayerHubView.Root
             } else {
               onDismiss()
@@ -374,7 +419,72 @@ fun PlayerLibraryHubDialog(
             tint = Color.White,
           )
         }
-        if (isSearchVisible) {
+        if (isSelectionMode) {
+          Text(
+            text = stringResource(R.string.player_hub_selected_count, selectedMediaUris.size),
+            color = Color.White,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f).padding(start = 4.dp),
+          )
+          IconButton(
+            onClick = {
+              val currentList =
+                when (val v = activeView) {
+                  is PlayerHubView.AllItems -> if (v.isAudio) allAudio else allVideos
+                  is PlayerHubView.RecentItems -> if (v.isAudio) recentAudio else recentVideos
+                  is PlayerHubView.FolderDetail -> (if (v.isAudio) allAudio else allVideos).filter { it.folderKey == v.folderKey }
+                  is PlayerHubView.SeriesDetail -> seriesGroups.firstOrNull { it.seriesKey == v.seriesKey }?.episodes.orEmpty()
+                  is PlayerHubView.PlaylistDetail -> {
+                    val pl = v.playlistId?.let { id -> userPlaylists.firstOrNull { it.id == id } }
+                    pl?.itemUris?.mapNotNull { allMediaByUri[it] } ?: v.items
+                  }
+                  PlayerHubView.Root -> emptyList()
+                }
+              selectedMediaUris = currentList.mapTo(LinkedHashSet()) { it.contentUri }
+            },
+          ) {
+            Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.player_hub_select_all), tint = Color.White)
+          }
+          IconButton(
+            onClick = {
+              val uris = selectedMediaUris.toList()
+              selectedMediaUris = emptySet()
+              if (uris.isNotEmpty()) pendingAddUrisToPlaylist = uris
+            },
+          ) {
+            Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = stringResource(R.string.player_hub_add_to_playlist), tint = Color.White)
+          }
+          IconButton(
+            onClick = {
+              val selected = selectedMediaUris.mapNotNull { allMediaByUri[it] }
+              selectedMediaUris = emptySet()
+              if (selected.size == 1) {
+                onShareItem(selected.first().toDownloadedItem())
+              } else if (selected.size > 1) {
+                val uris = ArrayList(selected.mapNotNull { runCatching { android.net.Uri.parse(it.contentUri) }.getOrNull() })
+                if (uris.isNotEmpty()) {
+                  val shareIntent =
+                    android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
+                      type = "*/*"
+                      putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
+                      addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                  runCatching {
+                    context.startActivity(
+                      android.content.Intent.createChooser(shareIntent, context.getString(R.string.action_share)),
+                    )
+                  }
+                }
+              }
+            },
+          ) {
+            Icon(Icons.Default.Share, contentDescription = stringResource(R.string.action_share), tint = Color.White)
+          }
+          IconButton(onClick = { showBulkDeleteConfirm = true }) {
+            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.action_delete_file), tint = HubNewRed)
+          }
+        } else if (isSearchVisible) {
           OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -411,6 +521,7 @@ fun PlayerLibraryHubDialog(
                 if (v.isAudio) stringResource(R.string.player_hub_all_music) else stringResource(R.string.player_hub_all_videos)
               is PlayerHubView.RecentItems -> stringResource(R.string.player_hub_recent)
               is PlayerHubView.FolderDetail -> v.folderName
+              is PlayerHubView.SeriesDetail -> v.displayTitle
               is PlayerHubView.PlaylistDetail -> v.title
             }
           Text(
@@ -450,6 +561,66 @@ fun PlayerLibraryHubDialog(
                 onClick = {
                   showTopMenu = false
                   showCreatePlaylistDialog = true
+                },
+              )
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    stringResource(
+                      if (autoPlayNextEnabled) {
+                        R.string.player_auto_next_on
+                      } else {
+                        R.string.player_auto_next_off
+                      },
+                    ),
+                  )
+                },
+                leadingIcon = {
+                  Icon(
+                    Icons.Default.SkipNext,
+                    contentDescription = null,
+                    tint = if (autoPlayNextEnabled) HubGreen else MaterialTheme.colorScheme.onSurface,
+                  )
+                },
+                onClick = {
+                  showTopMenu = false
+                  val next = !autoPlayNextEnabled
+                  autoPlayNextEnabled = next
+                  prefsStore.saveAutoPlayNextEnabled(next)
+                  Toast.makeText(
+                    context,
+                    context.getString(if (next) R.string.player_auto_next_on else R.string.player_auto_next_off),
+                    Toast.LENGTH_SHORT,
+                  ).show()
+                },
+              )
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    stringResource(
+                      if (backgroundVideoAudioEnabled) {
+                        R.string.player_background_audio_on
+                      } else {
+                        R.string.player_background_audio_off
+                      },
+                    ),
+                  )
+                },
+                leadingIcon = {
+                  Icon(
+                    Icons.Default.Headphones,
+                    contentDescription = null,
+                    tint =
+                      if (backgroundVideoAudioEnabled) {
+                        MaterialTheme.colorScheme.primary
+                      } else {
+                        MaterialTheme.colorScheme.onSurface
+                      },
+                  )
+                },
+                onClick = {
+                  showTopMenu = false
+                  showBgAudioConfirmDialog = true
                 },
               )
               DropdownMenuItem(
@@ -622,6 +793,66 @@ fun PlayerLibraryHubDialog(
                     }
                   }
 
+                  // Auto-grouped Series section (Video tab only)
+                  if (!isAudioTab && seriesGroups.isNotEmpty() && searchQuery.isBlank()) {
+                    item(key = "series_header") {
+                      Text(
+                        text = stringResource(R.string.player_hub_series_section, seriesGroups.size),
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.6.sp,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+                      )
+                    }
+                    items(seriesGroups, key = { "series_${it.seriesKey}" }) { series ->
+                      Surface(
+                        color = HubCardBg,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier =
+                          Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .clickable {
+                              activeView = PlayerHubView.SeriesDetail(series.seriesKey, series.displayTitle)
+                            },
+                      ) {
+                        Row(
+                          modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                          Icon(
+                            imageVector = Icons.Default.Movie,
+                            contentDescription = null,
+                            tint = HubGreen,
+                            modifier = Modifier.size(28.dp),
+                          )
+                          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                              text = series.displayTitle,
+                              color = Color.White,
+                              fontSize = 15.sp,
+                              fontWeight = FontWeight.Medium,
+                              maxLines = 1,
+                              overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                              text = stringResource(R.string.player_hub_series_progress, series.watchedCount, series.totalCount),
+                              color = HubMuted,
+                              fontSize = 12.sp,
+                            )
+                          }
+                          Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = HubMuted,
+                          )
+                        }
+                      }
+                    }
+                  }
+
                   // Folder Header ("10 ПАПКИ" + Sort icon)
                   item(key = "folders_header") {
                     Row(
@@ -768,10 +999,39 @@ fun PlayerLibraryHubDialog(
 
           is PlayerHubView.AllItems -> {
             val source = if (view.isAudio) allAudio else allVideos
-            val filtered = filterItemsByQuery(source, searchQuery)
+            val filtered = SeriesGrouper.applyFilter(filterItemsByQuery(source, searchQuery), activeFilter, watchedUris)
             MediaItemsListView(
               items = filtered,
               savedPositions = savedPositions,
+              watchedUris = watchedUris,
+              selectedFilter = activeFilter,
+              onFilterSelected = { activeFilter = it },
+              selectedUris = selectedMediaUris,
+              onToggleSelect = toggleSelection,
+              onToggleWatched = toggleWatchedState,
+              onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
+              onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
+              onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
+              onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
+              onRename = { chosen -> pendingRenameMedia = chosen },
+              onShowInfo = { chosen -> pendingInfoMedia = chosen },
+              onResetProgress = { chosen -> resetMediaProgress(chosen) },
+              onDelete = { chosen -> pendingDeleteMedia = chosen },
+            )
+          }
+
+          is PlayerHubView.SeriesDetail -> {
+            val episodes = seriesGroups.firstOrNull { it.seriesKey == view.seriesKey }?.episodes.orEmpty()
+            val filtered = SeriesGrouper.applyFilter(filterItemsByQuery(episodes, searchQuery), activeFilter, watchedUris)
+            MediaItemsListView(
+              items = filtered,
+              savedPositions = savedPositions,
+              watchedUris = watchedUris,
+              selectedFilter = activeFilter,
+              onFilterSelected = { activeFilter = it },
+              selectedUris = selectedMediaUris,
+              onToggleSelect = toggleSelection,
+              onToggleWatched = toggleWatchedState,
               onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
@@ -785,10 +1045,16 @@ fun PlayerLibraryHubDialog(
 
           is PlayerHubView.RecentItems -> {
             val source = if (view.isAudio) recentAudio else recentVideos
-            val filtered = filterItemsByQuery(source, searchQuery)
+            val filtered = SeriesGrouper.applyFilter(filterItemsByQuery(source, searchQuery), activeFilter, watchedUris)
             MediaItemsListView(
               items = filtered,
               savedPositions = savedPositions,
+              watchedUris = watchedUris,
+              selectedFilter = activeFilter,
+              onFilterSelected = { activeFilter = it },
+              selectedUris = selectedMediaUris,
+              onToggleSelect = toggleSelection,
+              onToggleWatched = toggleWatchedState,
               onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
@@ -804,10 +1070,16 @@ fun PlayerLibraryHubDialog(
             val source =
               (if (view.isAudio) allAudio else allVideos)
                 .filter { it.folderKey == view.folderKey }
-            val filtered = filterItemsByQuery(source, searchQuery)
+            val filtered = SeriesGrouper.applyFilter(filterItemsByQuery(source, searchQuery), activeFilter, watchedUris)
             MediaItemsListView(
               items = filtered,
               savedPositions = savedPositions,
+              watchedUris = watchedUris,
+              selectedFilter = activeFilter,
+              onFilterSelected = { activeFilter = it },
+              selectedUris = selectedMediaUris,
+              onToggleSelect = toggleSelection,
+              onToggleWatched = toggleWatchedState,
               onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
@@ -831,6 +1103,10 @@ fun PlayerLibraryHubDialog(
             MediaItemsListView(
               items = filtered,
               savedPositions = savedPositions,
+              watchedUris = watchedUris,
+              selectedUris = selectedMediaUris,
+              onToggleSelect = toggleSelection,
+              onToggleWatched = toggleWatchedState,
               onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onRemoveFromPlaylist =
@@ -1018,6 +1294,109 @@ fun PlayerLibraryHubDialog(
       )
     }
 
+    if (showBulkDeleteConfirm) {
+      val targets = selectedMediaUris.mapNotNull { allMediaByUri[it] }
+      AlertDialog(
+        onDismissRequest = { showBulkDeleteConfirm = false },
+        containerColor = HubBarBg,
+        titleContentColor = Color.White,
+        textContentColor = Color(0xFFD1D5DB),
+        title = { Text(stringResource(R.string.player_hub_bulk_delete_title, targets.size)) },
+        confirmButton = {
+          TextButton(
+            onClick = {
+              showBulkDeleteConfirm = false
+              selectedMediaUris = emptySet()
+              scope.launch {
+                var deletedCount = 0
+                targets.forEach { target ->
+                  if (DeviceMediaFileActions.deleteMediaFile(context, target) is MediaFileOpResult.Success) {
+                    onMediaDeletedSuccess(target)
+                    deletedCount++
+                  }
+                }
+                if (deletedCount > 0) {
+                  Toast.makeText(
+                    context,
+                    context.getString(R.string.player_hub_bulk_deleted_toast, deletedCount),
+                    Toast.LENGTH_SHORT,
+                  ).show()
+                }
+              }
+            },
+          ) {
+            Text(stringResource(R.string.action_delete_file), color = HubNewRed)
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { showBulkDeleteConfirm = false }) {
+            Text(stringResource(R.string.action_cancel))
+          }
+        },
+      )
+    }
+
+    if (showBgAudioConfirmDialog) {
+      val disabling = backgroundVideoAudioEnabled
+      AlertDialog(
+        onDismissRequest = { showBgAudioConfirmDialog = false },
+        title = {
+          Text(
+            stringResource(
+              if (disabling) {
+                R.string.player_bg_confirm_disable_title
+              } else {
+                R.string.player_bg_confirm_enable_title
+              },
+            ),
+          )
+        },
+        text = {
+          Text(
+            stringResource(
+              if (disabling) {
+                R.string.player_bg_confirm_disable_message
+              } else {
+                R.string.player_bg_confirm_enable_message
+              },
+            ),
+          )
+        },
+        confirmButton = {
+          TextButton(
+            onClick = {
+              val next = !backgroundVideoAudioEnabled
+              backgroundVideoAudioEnabled = next
+              prefsStore.saveBackgroundVideoAudioEnabled(next)
+              showBgAudioConfirmDialog = false
+              Toast.makeText(
+                context,
+                context.getString(
+                  if (next) R.string.player_background_audio_on else R.string.player_background_audio_off,
+                ),
+                Toast.LENGTH_SHORT,
+              ).show()
+            },
+          ) {
+            Text(
+              stringResource(
+                if (disabling) {
+                  R.string.player_bg_confirm_disable_action
+                } else {
+                  R.string.player_bg_confirm_enable_action
+                },
+              ),
+            )
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { showBgAudioConfirmDialog = false }) {
+            Text(stringResource(R.string.action_cancel))
+          }
+        },
+      )
+    }
+
     pendingAddUrisToPlaylist?.let { urisToAdd ->
       AddToPlaylistDialog(
         playlists = userPlaylists,
@@ -1045,3 +1424,49 @@ fun PlayerLibraryHubDialog(
     }
   }
 }
+
+private const val HUB_VIEW_SEP = "\u001F"
+
+private val PlayerHubViewSaver: Saver<PlayerHubView, String> =
+  Saver(
+    save = { view ->
+      when (view) {
+        PlayerHubView.Root -> "ROOT"
+        is PlayerHubView.AllItems -> "ALL${HUB_VIEW_SEP}${view.isAudio}"
+        is PlayerHubView.RecentItems -> "RECENT${HUB_VIEW_SEP}${view.isAudio}"
+        is PlayerHubView.FolderDetail ->
+          listOf(
+            "FOLDER",
+            view.folderKey.replace(HUB_VIEW_SEP, " "),
+            view.folderName.replace(HUB_VIEW_SEP, " "),
+            view.isAudio.toString(),
+          ).joinToString(HUB_VIEW_SEP)
+        is PlayerHubView.SeriesDetail ->
+          listOf(
+            "SERIES",
+            view.seriesKey.replace(HUB_VIEW_SEP, " "),
+            view.displayTitle.replace(HUB_VIEW_SEP, " "),
+          ).joinToString(HUB_VIEW_SEP)
+        is PlayerHubView.PlaylistDetail -> "ROOT"
+      }
+    },
+    restore = { raw ->
+      val parts = raw.split(HUB_VIEW_SEP)
+      when (parts.firstOrNull()) {
+        "ALL" -> PlayerHubView.AllItems(isAudio = parts.getOrNull(1)?.toBooleanStrictOrNull() ?: false)
+        "RECENT" -> PlayerHubView.RecentItems(isAudio = parts.getOrNull(1)?.toBooleanStrictOrNull() ?: false)
+        "FOLDER" -> {
+          val key = parts.getOrNull(1)
+          val name = parts.getOrNull(2)
+          val isAudio = parts.getOrNull(3)?.toBooleanStrictOrNull() ?: false
+          if (key != null && name != null) PlayerHubView.FolderDetail(key, name, isAudio) else PlayerHubView.Root
+        }
+        "SERIES" -> {
+          val key = parts.getOrNull(1)
+          val title = parts.getOrNull(2)
+          if (key != null && title != null) PlayerHubView.SeriesDetail(key, title) else PlayerHubView.Root
+        }
+        else -> PlayerHubView.Root
+      }
+    },
+  )

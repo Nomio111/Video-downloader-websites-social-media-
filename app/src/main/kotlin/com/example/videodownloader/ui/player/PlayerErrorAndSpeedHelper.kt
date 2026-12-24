@@ -98,8 +98,15 @@ object PlayerErrorHelper {
       else -> PlayerErrorCategory.UNKNOWN
     }
 
-  fun shouldOfferDecoderToggle(category: PlayerErrorCategory): Boolean =
-    category == PlayerErrorCategory.CODEC_DECODER || category == PlayerErrorCategory.FORMAT_OR_CORRUPTED
+  fun shouldOfferDecoderToggle(
+    category: PlayerErrorCategory,
+    errorCode: Int = 0,
+  ): Boolean {
+    if (errorCode == PARSING_MANIFEST_MALFORMED || errorCode == PARSING_MANIFEST_UNSUPPORTED) {
+      return false
+    }
+    return category == PlayerErrorCategory.CODEC_DECODER || category == PlayerErrorCategory.FORMAT_OR_CORRUPTED
+  }
 
   fun isSoftwareCodecName(name: String): Boolean {
     val lower = name.lowercase(Locale.US)

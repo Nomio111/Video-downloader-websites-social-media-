@@ -103,8 +103,9 @@ object AbRangeHelper {
     val maxMs = if (durationMs > 0L) durationMs else Long.MAX_VALUE
     val lowMs = minOf(a, b).coerceIn(0L, maxMs)
     val highMs = maxOf(a, b).coerceIn(0L, maxMs)
+    if (highMs - lowMs < 1_000L) return null
     val startSec = lowMs / 1000L
-    val endSec = highMs / 1000L
+    val endSec = (highMs / 1000L).coerceAtLeast(startSec + 1L)
     if (endSec <= startSec) return null
     return DownloadTimeRange(startSeconds = startSec, endSeconds = endSec)
   }
@@ -192,6 +193,8 @@ internal fun PlayerAbCutDialog(
   durationMs: Long,
   markAMs: Long?,
   markBMs: Long?,
+  abLoopEnabled: Boolean = false,
+  onToggleAbLoop: () -> Unit = {},
   onSetMarkA: (Long) -> Unit,
   onSetMarkB: (Long) -> Unit,
   onClearMarks: () -> Unit,
@@ -256,6 +259,18 @@ internal fun PlayerAbCutDialog(
             style = MaterialTheme.typography.bodySmall,
           )
         } else {
+          OutlinedButton(
+            onClick = onToggleAbLoop,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text =
+                stringResource(
+                  if (abLoopEnabled) R.string.player_ab_loop_on else R.string.player_ab_loop_off,
+                ),
+              color = if (abLoopEnabled) MaterialTheme.colorScheme.primary else Color.White,
+            )
+          }
           Spacer(modifier = Modifier.height(2.dp))
           Row(
             modifier = Modifier.fillMaxWidth(),

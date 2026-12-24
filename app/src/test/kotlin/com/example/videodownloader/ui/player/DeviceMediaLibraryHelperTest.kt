@@ -189,6 +189,8 @@ class DeviceMediaLibraryHelperTest {
     assertEquals("MyClip.mp4", DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "My/Clip"))
     assertEquals("My Clip.mp4", DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "My Clip"))
     assertEquals("Custom.mkv", DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "Custom.mkv"))
+    assertEquals("Spider-Man.2.mp4", DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "Spider-Man.2"))
+    assertEquals("Dr.House.mp4", DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "Dr.House"))
     assertEquals(null, DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "VID_001.mp4"))
     assertEquals(null, DeviceMediaFileHelper.sanitizeRenamedFileName("VID_001.mp4", "   ///:*?   "))
     assertEquals("VID_001", DeviceMediaFileHelper.baseNameWithoutExtension("VID_001.mp4"))

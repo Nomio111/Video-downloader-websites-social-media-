@@ -117,8 +117,12 @@ class PlayerControlsHelperTest {
       PlayerPipActionsHelper.resolveActionCommands(maxActions = 5, hasPlaylist = true, preferredMode = PipControlMode.SEEK),
     )
     assertEquals(
-      listOf(PlayerPipActionsHelper.CMD_PREV, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_NEXT, PlayerPipActionsHelper.CMD_TOGGLE_MUTE),
+      listOf(PlayerPipActionsHelper.CMD_REWIND_10, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_FORWARD_10, PlayerPipActionsHelper.CMD_TOGGLE_MUTE),
       PlayerPipActionsHelper.resolveActionCommands(maxActions = 4, hasPlaylist = true, preferredMode = PipControlMode.SEEK),
+    )
+    assertEquals(
+      listOf(PlayerPipActionsHelper.CMD_PREV, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_NEXT, PlayerPipActionsHelper.CMD_TOGGLE_MUTE),
+      PlayerPipActionsHelper.resolveActionCommands(maxActions = 4, hasPlaylist = true, preferredMode = PipControlMode.PLAYLIST),
     )
     assertEquals(
       listOf(PlayerPipActionsHelper.CMD_REWIND_10, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_FORWARD_10, PlayerPipActionsHelper.CMD_TOGGLE_MUTE),
@@ -136,5 +140,22 @@ class PlayerControlsHelperTest {
       listOf(PlayerPipActionsHelper.CMD_REWIND_10, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_FORWARD_10),
       PlayerPipActionsHelper.resolveActionCommands(maxActions = 3, hasPlaylist = false, preferredMode = PipControlMode.PLAYLIST),
     )
+  }
+
+  @Test
+  fun pipFittedRectBounds_computesLetterboxAndPillarboxCorrectly() {
+    // 16:9 video inside 1000x2000 portrait container -> letterboxed vertically
+    val portrait = PlayerPipActionsHelper.computeFittedRectBounds(0, 0, 1000, 2000, 1920, 1080)!!
+    assertEquals(0, portrait[0])
+    assertEquals(1000, portrait[2])
+    assertEquals(562, portrait[3] - portrait[1])
+    assertEquals(719, portrait[1])
+
+    // 9:16 video inside 2000x1000 landscape container -> pillarboxed horizontally
+    val landscape = PlayerPipActionsHelper.computeFittedRectBounds(0, 0, 2000, 1000, 1080, 1920)!!
+    assertEquals(0, landscape[1])
+    assertEquals(1000, landscape[3])
+    assertEquals(562, landscape[2] - landscape[0])
+    assertEquals(719, landscape[0])
   }
 }

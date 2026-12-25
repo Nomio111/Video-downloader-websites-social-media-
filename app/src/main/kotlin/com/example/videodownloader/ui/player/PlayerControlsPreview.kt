@@ -152,7 +152,7 @@ private fun PlayerOverlayPreviewScaffold(
             Icon(Icons.Default.Subtitles, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
           }
           IconButton(onClick = {}, modifier = Modifier.size(38.dp)) {
-            Icon(Icons.Default.PictureInPictureAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
+            Icon(Icons.Default.AspectRatio, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
           }
           IconButton(onClick = {}, modifier = Modifier.size(38.dp)) {
             Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
@@ -360,7 +360,7 @@ private fun PlayerOverlayPreviewScaffold(
             Icon(Icons.Default.SkipNext, contentDescription = null, tint = Color.White, modifier = Modifier.size(navIconSize))
           }
           IconButton(onClick = {}, modifier = Modifier.size(sideBtnSize)) {
-            Icon(Icons.Default.AspectRatio, contentDescription = null, tint = Color.White, modifier = Modifier.size(sideIconSize))
+            Icon(Icons.Default.PictureInPictureAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(sideIconSize))
           }
         }
       }

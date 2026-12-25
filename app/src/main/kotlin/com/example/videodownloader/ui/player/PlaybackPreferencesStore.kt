@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.example.videodownloader.data.DownloadedItem
+import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -603,6 +604,13 @@ class PlaybackPreferencesStore(context: Context) {
     prefs.edit().putString(KEY_USER_PLAYLISTS_JSON, arr.toString()).apply()
   }
 
+  fun savePositionAsync(key: String, positionMs: Long, durationMs: Long, nowMs: Long = System.currentTimeMillis()) {
+    if (key.isBlank()) return
+    SAVE_EXECUTOR.execute {
+      savePosition(key = key, positionMs = positionMs, durationMs = durationMs, nowMs = nowMs)
+    }
+  }
+
   fun savePosition(key: String, positionMs: Long, durationMs: Long, nowMs: Long = System.currentTimeMillis()) {
     if (key.isBlank()) return
     synchronized(PREFS_LOCK) {
@@ -659,6 +667,7 @@ class PlaybackPreferencesStore(context: Context) {
   }
 
   companion object {
+    private val SAVE_EXECUTOR = Executors.newSingleThreadExecutor()
     private const val PREFS_NAME = "in_app_player_prefs"
     private const val KEY_SPEED = "playback_speed"
     private const val KEY_LOOPING = "is_looping"

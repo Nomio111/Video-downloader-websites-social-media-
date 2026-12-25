@@ -138,4 +138,14 @@ class PlayerFeaturesTest {
     val fracs = computeNormalizedMarkerFractions(listOf(-500L, 25_000L, 120_000L), durationMs = 100_000L)
     assertEquals(listOf(0f, 0.25f, 1f), fracs)
   }
+
+  @Test
+  fun twoFingerTapHelper_acceptsQuickStationaryTwoFingerTapOnly() {
+    assertTrue(TwoFingerTapHelper.isValidTap(maxPointers = 2, durationMs = 150L, totalMovePx = 6f, maxZoomDelta = 0.01f))
+    org.junit.Assert.assertFalse(TwoFingerTapHelper.isValidTap(maxPointers = 1, durationMs = 150L, totalMovePx = 0f, maxZoomDelta = 0f))
+    org.junit.Assert.assertFalse(TwoFingerTapHelper.isValidTap(maxPointers = 3, durationMs = 150L, totalMovePx = 0f, maxZoomDelta = 0f))
+    org.junit.Assert.assertFalse(TwoFingerTapHelper.isValidTap(maxPointers = 2, durationMs = 450L, totalMovePx = 4f, maxZoomDelta = 0f))
+    org.junit.Assert.assertFalse(TwoFingerTapHelper.isValidTap(maxPointers = 2, durationMs = 120L, totalMovePx = 40f, maxZoomDelta = 0f))
+    org.junit.Assert.assertFalse(TwoFingerTapHelper.isValidTap(maxPointers = 2, durationMs = 120L, totalMovePx = 4f, maxZoomDelta = 0.15f))
+  }
 }

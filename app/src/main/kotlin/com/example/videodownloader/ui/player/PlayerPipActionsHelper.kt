@@ -6,6 +6,7 @@ import android.app.PictureInPictureParams
 import android.app.RemoteAction
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.util.Rational
@@ -51,6 +52,55 @@ internal object PlayerPipActionsHelper {
   }
 
   /**
+   * Computes the letterboxed/pillarboxed video rectangle inside a container rect so Android's
+   * PiP transition morphs smoothly from the visible video frame instead of the black bars.
+   */
+  fun computeFittedRectBounds(
+    left: Int,
+    top: Int,
+    right: Int,
+    bottom: Int,
+    videoWidth: Int,
+    videoHeight: Int,
+  ): IntArray? {
+    val cw = right - left
+    val ch = bottom - top
+    if (cw <= 0 || ch <= 0) return null
+    val (safeW, safeH) = computeSafeAspectRatio(videoWidth, videoHeight)
+    val videoAspect = safeW.toFloat() / safeH.toFloat()
+    val containerAspect = cw.toFloat() / ch.toFloat()
+    return if (containerAspect > videoAspect) {
+      // Pillarbox (black bars on left/right)
+      val fittedW = (ch * videoAspect).toInt().coerceIn(1, cw)
+      val l = left + (cw - fittedW) / 2
+      intArrayOf(l, top, l + fittedW, bottom)
+    } else {
+      // Letterbox (black bars on top/bottom)
+      val fittedH = (cw / videoAspect).toInt().coerceIn(1, ch)
+      val t = top + (ch - fittedH) / 2
+      intArrayOf(left, t, right, t + fittedH)
+    }
+  }
+
+  fun computeFittedSourceRect(
+    containerRect: Rect?,
+    videoWidth: Int,
+    videoHeight: Int,
+  ): Rect? {
+    containerRect ?: return null
+    val b =
+      computeFittedRectBounds(
+        containerRect.left,
+        containerRect.top,
+        containerRect.right,
+        containerRect.bottom,
+        videoWidth,
+        videoHeight,
+      ) ?: return null
+    return Rect(b[0], b[1], b[2], b[3])
+  }
+
+  /**
    * Pure Kotlin planner choosing which PiP RemoteAction commands to display based on the
    * device's max action count (3 on most phones, 4-5 on tablets/foldables) and user preset.
    */
@@ -66,7 +116,7 @@ internal object PlayerPipActionsHelper {
       return listOf(CMD_PREV, CMD_REWIND_10, CMD_TOGGLE_PLAY, CMD_FORWARD_10, CMD_NEXT)
     }
     if (cap >= 4) {
-      return if (hasPlaylist) {
+      return if (hasPlaylist && preferredMode == PipControlMode.PLAYLIST) {
         listOf(CMD_PREV, CMD_TOGGLE_PLAY, CMD_NEXT, CMD_TOGGLE_MUTE)
       } else {
         listOf(CMD_REWIND_10, CMD_TOGGLE_PLAY, CMD_FORWARD_10, CMD_TOGGLE_MUTE)
@@ -98,6 +148,7 @@ internal object PlayerPipActionsHelper {
     canNext: Boolean,
     preferredMode: PipControlMode,
     autoEnterEnabled: Boolean = false,
+    sourceRectHint: Rect? = null,
   ): PictureInPictureParams {
     val (w, h) = computeSafeAspectRatio(videoWidth, videoHeight)
     val maxActions = runCatching { activity?.maxNumPictureInPictureActions ?: 3 }.getOrDefault(3)
@@ -170,6 +221,9 @@ internal object PlayerPipActionsHelper {
       PictureInPictureParams.Builder()
         .setAspectRatio(Rational(w, h))
         .setActions(actions)
+    if (sourceRectHint != null && !sourceRectHint.isEmpty) {
+      builder.setSourceRectHint(sourceRectHint)
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       builder.setSeamlessResizeEnabled(true)
       builder.setAutoEnterEnabled(autoEnterEnabled)

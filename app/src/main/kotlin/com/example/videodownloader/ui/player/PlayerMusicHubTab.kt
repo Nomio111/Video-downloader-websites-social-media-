@@ -204,7 +204,7 @@ internal fun MusicHubRootTab(
         ) {
           Text(
             text = stringResource(labelRes).uppercase(Locale.getDefault()),
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.6f),
+            color = if (selected) HubGreen else HubMuted,
             fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             letterSpacing = 0.5.sp,
@@ -216,7 +216,7 @@ internal fun MusicHubRootTab(
               Modifier
                 .fillMaxWidth()
                 .height(2.5.dp)
-                .background(if (selected) Color.White else Color.Transparent),
+                .background(if (selected) HubGreen else Color.Transparent),
           )
         }
       }
@@ -247,12 +247,12 @@ internal fun MusicHubRootTab(
                     Icon(
                       imageVector = Icons.Default.Download,
                       contentDescription = null,
-                      tint = Color.White.copy(alpha = 0.85f),
+                      tint = HubText.copy(alpha = 0.85f),
                       modifier = Modifier.size(16.dp),
                     )
                     Text(
                       text = stringResource(R.string.player_hub_downloader_chip),
-                      color = Color.White.copy(alpha = 0.9f),
+                      color = HubText.copy(alpha = 0.9f),
                       fontSize = 13.sp,
                       fontWeight = FontWeight.Medium,
                     )
@@ -275,13 +275,13 @@ internal fun MusicHubRootTab(
                   ) {
                     Text(
                       text = stringResource(R.string.player_hub_permission_hint),
-                      color = Color.White.copy(alpha = 0.88f),
+                      color = HubText.copy(alpha = 0.88f),
                       style = MaterialTheme.typography.bodySmall,
                       modifier = Modifier.weight(1f),
                     )
                     Button(
                       onClick = onRequestPermission,
-                      colors = ButtonDefaults.buttonColors(containerColor = HubGreen, contentColor = Color.Black),
+                      colors = ButtonDefaults.buttonColors(containerColor = HubGreen, contentColor = HubOnAccent),
                       contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     ) {
                       Text(stringResource(R.string.player_hub_grant_permission), fontWeight = FontWeight.SemiBold)
@@ -310,13 +310,13 @@ internal fun MusicHubRootTab(
                     Icon(
                       imageVector = Icons.Default.PlayArrow,
                       contentDescription = null,
-                      tint = Color.Black,
+                      tint = HubOnAccent,
                       modifier = Modifier.size(20.dp),
                     )
                   }
                   Text(
                     text = stringResource(R.string.music_play_all),
-                    color = Color.White,
+                    color = HubText,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Normal,
                   )
@@ -337,11 +337,7 @@ internal fun MusicHubRootTab(
               }
             } else if (sortedSongs.isEmpty()) {
               item(key = "empty_songs") {
-                Text(
-                  text = stringResource(R.string.player_empty_library),
-                  color = HubMuted,
-                  modifier = Modifier.padding(horizontal = 20.dp, vertical = 32.dp),
-                )
+                KawaiiEmptyState(message = stringResource(R.string.player_empty_library))
               }
             } else {
               items(sortedSongs, key = { "song_${it.contentUri}" }) { track ->
@@ -382,7 +378,7 @@ internal fun MusicHubRootTab(
               ) {
                 Text(
                   text = stringResource(R.string.player_hub_folders_count, folders.size),
-                  color = Color.White.copy(alpha = 0.85f),
+                  color = HubText.copy(alpha = 0.85f),
                   fontSize = 13.sp,
                   fontWeight = FontWeight.Medium,
                   letterSpacing = 0.6.sp,
@@ -392,7 +388,7 @@ internal fun MusicHubRootTab(
                   Icon(
                     Icons.Default.SwapVert,
                     contentDescription = stringResource(R.string.player_hub_sort),
-                    tint = Color.White,
+                    tint = HubText,
                     modifier = Modifier.size(20.dp),
                   )
                 }
@@ -400,11 +396,7 @@ internal fun MusicHubRootTab(
             }
             if (folders.isEmpty()) {
               item(key = "empty_music_folders") {
-                Text(
-                  text = stringResource(R.string.player_empty_library),
-                  color = HubMuted,
-                  modifier = Modifier.padding(horizontal = 20.dp, vertical = 32.dp),
-                )
+                KawaiiEmptyState(message = stringResource(R.string.player_empty_library))
               }
             } else {
               items(folders, key = { "music_folder_${it.folderKey}" }) { folder ->
@@ -483,14 +475,14 @@ private fun MusicSongRow(
       Checkbox(
         checked = isSelected,
         onCheckedChange = { onLongClick() },
-        colors = CheckboxDefaults.colors(checkedColor = HubGreen, uncheckedColor = HubMuted, checkmarkColor = Color.Black),
+        colors = CheckboxDefaults.colors(checkedColor = HubGreen, uncheckedColor = HubMuted, checkmarkColor = HubOnAccent),
       )
       Spacer(modifier = Modifier.width(6.dp))
     }
     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
       Text(
         text = track.title,
-        color = Color.White,
+        color = HubText,
         fontSize = 16.sp,
         fontWeight = FontWeight.Normal,
         maxLines = 1,
@@ -583,8 +575,8 @@ private fun MusicSongRow(
         )
         HorizontalDivider()
         DropdownMenuItem(
-          text = { Text(stringResource(R.string.action_delete_file), color = HubNewRed) },
-          leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = HubNewRed) },
+          text = { Text(stringResource(R.string.action_delete_file), color = HubDanger) },
+          leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = HubDanger) },
           onClick = {
             showMenu = false
             onDelete()
@@ -602,9 +594,10 @@ private fun MusicGroupListView(
   onGroupClick: (MusicGroupSummary) -> Unit,
 ) {
   if (groups.isEmpty()) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-      Text(stringResource(R.string.player_empty_library), color = HubMuted)
-    }
+    KawaiiEmptyState(
+      message = stringResource(R.string.player_empty_library),
+      modifier = Modifier.fillMaxSize(),
+    )
     return
   }
   LazyColumn(
@@ -638,7 +631,7 @@ private fun MusicGroupListView(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(
             text = group.title,
-            color = Color.White,
+            color = HubText,
             fontSize = 16.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

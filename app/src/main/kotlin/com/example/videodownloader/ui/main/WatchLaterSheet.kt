@@ -115,11 +115,8 @@ internal fun WatchLaterSheet(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Text(
-            text = stringResource(R.string.watch_later_empty),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp),
+          com.example.videodownloader.ui.common.KawaiiEmptyState(
+            message = stringResource(R.string.watch_later_empty),
           )
         }
       } else {

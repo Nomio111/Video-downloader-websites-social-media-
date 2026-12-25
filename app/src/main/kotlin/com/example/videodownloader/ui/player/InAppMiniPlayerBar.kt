@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -163,9 +164,16 @@ internal fun InAppMiniPlayerBar(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
               )
+            } else if (state.isAudioOnly) {
+              Image(
+                painter = painterResource(R.drawable.ic_player_shortcut_chibi_foreground),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
             } else {
               Icon(
-                imageVector = if (state.isAudioOnly) Icons.Default.MusicNote else Icons.Default.Movie,
+                imageVector = Icons.Default.Movie,
                 contentDescription = null,
                 tint = accentColor,
                 modifier = Modifier.size(22.dp),

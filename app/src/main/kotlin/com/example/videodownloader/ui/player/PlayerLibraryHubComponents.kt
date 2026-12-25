@@ -90,6 +90,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -124,8 +125,8 @@ internal fun HubPillChip(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-      Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(17.dp))
-      Text(label, color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp, maxLines = 1)
+      Icon(icon, contentDescription = null, tint = HubText.copy(alpha = 0.85f), modifier = Modifier.size(17.dp))
+      Text(label, color = HubText.copy(alpha = 0.92f), fontSize = 14.sp, maxLines = 1)
     }
   }
 }
@@ -241,7 +242,7 @@ internal fun ContinueWatchingCard(
       Spacer(modifier = Modifier.height(6.dp))
       Text(
         text = item.title,
-        color = Color.White.copy(alpha = 0.92f),
+        color = HubText.copy(alpha = 0.92f),
         fontSize = 12.sp,
         lineHeight = 15.sp,
         fontWeight = FontWeight.Medium,
@@ -315,8 +316,8 @@ internal fun ContinueWatchingCard(
       )
       HorizontalDivider()
       DropdownMenuItem(
-        text = { Text(stringResource(R.string.action_delete_file), color = HubNewRed) },
-        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = HubNewRed) },
+        text = { Text(stringResource(R.string.action_delete_file), color = HubDanger) },
+        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = HubDanger) },
         onClick = {
           showMenu = false
           onDelete()
@@ -374,7 +375,7 @@ internal fun FolderListRow(
     ) {
       Text(
         text = folder.displayName,
-        color = Color.White,
+        color = HubText,
         fontSize = 17.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -392,7 +393,7 @@ internal fun FolderListRow(
         ) {
           Text(
             text = stringResource(R.string.player_hub_new_badge),
-            color = Color.White,
+            color = HubOnNewBadge,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -471,8 +472,8 @@ internal fun FolderListRow(
         )
         HorizontalDivider()
         DropdownMenuItem(
-          text = { Text(stringResource(R.string.player_hub_folder_delete_all), color = HubNewRed) },
-          leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = HubNewRed) },
+          text = { Text(stringResource(R.string.player_hub_folder_delete_all), color = HubDanger) },
+          leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = HubDanger) },
           onClick = {
             showMenu = false
             onDeleteFolder()
@@ -532,7 +533,7 @@ internal fun MediaItemsListView(
             colors =
               FilterChipDefaults.filterChipColors(
                 containerColor = HubChipBg,
-                labelColor = Color.White.copy(alpha = 0.85f),
+                labelColor = HubText.copy(alpha = 0.85f),
                 selectedContainerColor = HubGreen.copy(alpha = 0.25f),
                 selectedLabelColor = HubGreen,
               ),
@@ -541,9 +542,10 @@ internal fun MediaItemsListView(
       }
     }
     if (items.isEmpty()) {
-      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(stringResource(R.string.player_empty_library), color = HubMuted)
-      }
+      KawaiiEmptyState(
+        message = stringResource(R.string.player_empty_library),
+        modifier = Modifier.fillMaxSize(),
+      )
       return
     }
     LazyColumn(
@@ -584,7 +586,7 @@ internal fun MediaItemsListView(
                 CheckboxDefaults.colors(
                   checkedColor = HubGreen,
                   uncheckedColor = HubMuted,
-                  checkmarkColor = Color.Black,
+                  checkmarkColor = HubOnAccent,
                 ),
             )
             Spacer(modifier = Modifier.width(4.dp))
@@ -656,7 +658,7 @@ internal fun MediaItemsListView(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
           Text(
             text = media.title,
-            color = Color.White,
+            color = HubText,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 2,
@@ -787,8 +789,8 @@ internal fun MediaItemsListView(
             )
             HorizontalDivider()
             DropdownMenuItem(
-              text = { Text(stringResource(R.string.action_delete_file), color = HubNewRed) },
-              leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = HubNewRed) },
+              text = { Text(stringResource(R.string.action_delete_file), color = HubDanger) },
+              leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = HubDanger) },
               onClick = {
                 showMenu = false
                 onDelete(media)
@@ -802,6 +804,18 @@ internal fun MediaItemsListView(
   }
 }
 
+
+@Composable
+internal fun KawaiiEmptyState(
+  message: String,
+  modifier: Modifier = Modifier,
+) {
+  com.example.videodownloader.ui.common.KawaiiEmptyState(
+    message = message,
+    modifier = modifier,
+    artSize = 96.dp,
+  )
+}
 
 @Composable
 internal fun HubBottomNavItem(

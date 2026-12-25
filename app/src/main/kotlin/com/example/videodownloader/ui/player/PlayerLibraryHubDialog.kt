@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -105,14 +107,32 @@ import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
 import java.util.UUID
 
-internal val HubBg = Color(0xFF141414)
-internal val HubBarBg = Color(0xFF1B1B1B)
-internal val HubChipBg = Color(0xFF282828)
-internal val HubCardBg = Color(0xFF202020)
-internal val HubGreen = Color(0xFF22C55E)
-internal val HubNewRed = Color(0xFFDC2626)
-internal val HubFolderGray = Color(0xFF6E6E73)
-internal val HubMuted = Color(0xFF8E8E93)
+internal val HubBg: Color
+  @Composable get() = MaterialTheme.colorScheme.background
+internal val HubBarBg: Color
+  @Composable get() = MaterialTheme.colorScheme.surfaceContainer
+internal val HubChipBg: Color
+  @Composable get() = MaterialTheme.colorScheme.surfaceContainerHigh
+internal val HubCardBg: Color
+  @Composable get() = MaterialTheme.colorScheme.surfaceContainerLow
+internal val HubGreen: Color
+  @Composable get() = MaterialTheme.colorScheme.primary
+internal val HubOnAccent: Color
+  @Composable get() = MaterialTheme.colorScheme.onPrimary
+internal val HubNewRed: Color
+  @Composable get() = MaterialTheme.colorScheme.secondary
+internal val HubOnNewBadge: Color
+  @Composable get() = MaterialTheme.colorScheme.onSecondary
+internal val HubDanger: Color
+  @Composable get() = MaterialTheme.colorScheme.error
+internal val HubFolderGray: Color
+  @Composable get() = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+internal val HubMuted: Color
+  @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+internal val HubText: Color
+  @Composable get() = MaterialTheme.colorScheme.onSurface
+internal val HubDivider: Color
+  @Composable get() = MaterialTheme.colorScheme.outlineVariant
 
 private enum class PlayerHubTab {
   VIDEO,
@@ -460,13 +480,13 @@ fun PlayerLibraryHubDialog(
           Icon(
             Icons.AutoMirrored.Filled.ArrowBack,
             contentDescription = stringResource(R.string.action_close),
-            tint = Color.White,
+            tint = HubText,
           )
         }
         if (isSelectionMode) {
           Text(
             text = stringResource(R.string.player_hub_selected_count, selectedMediaUris.size),
-            color = Color.White,
+            color = HubText,
             fontSize = 18.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(1f).padding(start = 4.dp),
@@ -492,7 +512,7 @@ fun PlayerLibraryHubDialog(
               selectedMediaUris = currentList.mapTo(LinkedHashSet()) { it.contentUri }
             },
           ) {
-            Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.player_hub_select_all), tint = Color.White)
+            Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.player_hub_select_all), tint = HubText)
           }
           IconButton(
             onClick = {
@@ -501,7 +521,7 @@ fun PlayerLibraryHubDialog(
               if (uris.isNotEmpty()) pendingAddUrisToPlaylist = uris
             },
           ) {
-            Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = stringResource(R.string.player_hub_add_to_playlist), tint = Color.White)
+            Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = stringResource(R.string.player_hub_add_to_playlist), tint = HubText)
           }
           IconButton(
             onClick = {
@@ -527,7 +547,7 @@ fun PlayerLibraryHubDialog(
               }
             },
           ) {
-            Icon(Icons.Default.Share, contentDescription = stringResource(R.string.action_share), tint = Color.White)
+            Icon(Icons.Default.Share, contentDescription = stringResource(R.string.action_share), tint = HubText)
           }
           IconButton(onClick = { showBulkDeleteConfirm = true }) {
             Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.action_delete_file), tint = HubNewRed)
@@ -542,8 +562,8 @@ fun PlayerLibraryHubDialog(
             singleLine = true,
             colors =
               OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
+                focusedTextColor = HubText,
+                unfocusedTextColor = HubText,
                 focusedBorderColor = HubGreen,
                 unfocusedBorderColor = HubChipBg,
                 cursorColor = HubGreen,
@@ -554,7 +574,7 @@ fun PlayerLibraryHubDialog(
             isSearchVisible = false
             searchQuery = ""
           }) {
-            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_close), tint = Color.White)
+            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_close), tint = HubText)
           }
         } else {
           val headerTitle =
@@ -575,7 +595,7 @@ fun PlayerLibraryHubDialog(
             }
           Text(
             text = headerTitle,
-            color = Color.White,
+            color = HubText,
             fontSize = 21.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -583,14 +603,14 @@ fun PlayerLibraryHubDialog(
             modifier = Modifier.weight(1f).padding(start = 4.dp),
           )
           IconButton(onClick = { isSearchVisible = true }) {
-            Icon(Icons.Default.Search, contentDescription = stringResource(R.string.player_hub_search), tint = Color.White)
+            Icon(Icons.Default.Search, contentDescription = stringResource(R.string.player_hub_search), tint = HubText)
           }
           IconButton(onClick = onOpenDeviceFile) {
-            Icon(Icons.Default.FolderOpen, contentDescription = stringResource(R.string.player_open_device_file), tint = Color.White)
+            Icon(Icons.Default.FolderOpen, contentDescription = stringResource(R.string.player_open_device_file), tint = HubText)
           }
           Box {
             IconButton(onClick = { showTopMenu = true }) {
-              Icon(Icons.Default.MoreVert, contentDescription = null, tint = Color.White)
+              Icon(Icons.Default.MoreVert, contentDescription = null, tint = HubText)
             }
             DropdownMenu(
               expanded = showTopMenu,
@@ -714,7 +734,35 @@ fun PlayerLibraryHubDialog(
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         when (val view = activeView) {
           PlayerHubView.Root -> {
-            when (selectedTab) {
+            val hubTabs = PlayerHubTab.entries
+            val hubPagerState =
+              rememberPagerState(
+                initialPage = selectedTab.ordinal,
+                pageCount = { hubTabs.size },
+              )
+            LaunchedEffect(selectedTab) {
+              val targetPage = selectedTab.ordinal
+              if (hubPagerState.currentPage != targetPage) {
+                val dist = kotlin.math.abs(hubPagerState.currentPage - targetPage)
+                if (dist == 1) {
+                  hubPagerState.animateScrollToPage(targetPage)
+                } else {
+                  hubPagerState.scrollToPage(targetPage)
+                }
+              }
+            }
+            LaunchedEffect(hubPagerState.settledPage) {
+              val settled = hubTabs.getOrNull(hubPagerState.settledPage) ?: return@LaunchedEffect
+              if (settled != selectedTab) {
+                selectedTab = settled
+              }
+            }
+            HorizontalPager(
+              state = hubPagerState,
+              beyondViewportPageCount = 1,
+              modifier = Modifier.fillMaxSize(),
+            ) { page ->
+            when (hubTabs[page]) {
               PlayerHubTab.MUSIC -> {
                 val filteredAudio = remember(allAudio, searchQuery) { filterItemsByQuery(allAudio, searchQuery) }
                 MusicHubRootTab(
@@ -903,13 +951,13 @@ fun PlayerLibraryHubDialog(
                         ) {
                           Text(
                             text = stringResource(R.string.player_hub_permission_hint),
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = HubText.copy(alpha = 0.88f),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f),
                           )
                           Button(
                             onClick = { mediaPermissionLauncher.launch(DeviceMediaLibraryScanner.requiredMediaPermissions()) },
-                            colors = ButtonDefaults.buttonColors(containerColor = HubGreen, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = HubGreen, contentColor = HubOnAccent),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                           ) {
                             Text(stringResource(R.string.player_hub_grant_permission), fontWeight = FontWeight.SemiBold)
@@ -924,7 +972,7 @@ fun PlayerLibraryHubDialog(
                     item(key = "series_header") {
                       Text(
                         text = stringResource(R.string.player_hub_series_section, seriesGroups.size),
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = HubText.copy(alpha = 0.85f),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.6.sp,
@@ -957,7 +1005,7 @@ fun PlayerLibraryHubDialog(
                           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                               text = series.displayTitle,
-                              color = Color.White,
+                              color = HubText,
                               fontSize = 15.sp,
                               fontWeight = FontWeight.Medium,
                               maxLines = 1,
@@ -987,7 +1035,7 @@ fun PlayerLibraryHubDialog(
                     ) {
                       Text(
                         text = stringResource(R.string.player_hub_folders_count, folders.size),
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = HubText.copy(alpha = 0.85f),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.6.sp,
@@ -1000,7 +1048,7 @@ fun PlayerLibraryHubDialog(
                         Icon(
                           Icons.Default.SwapVert,
                           contentDescription = stringResource(R.string.player_hub_sort),
-                          tint = Color.White,
+                          tint = HubText,
                           modifier = Modifier.size(20.dp),
                         )
                       }
@@ -1047,7 +1095,7 @@ fun PlayerLibraryHubDialog(
                           ) {
                             Text(
                               text = stringResource(R.string.player_hub_recent),
-                              color = Color.White,
+                              color = HubText,
                               fontSize = 17.sp,
                               maxLines = 1,
                               overflow = TextOverflow.Ellipsis,
@@ -1118,12 +1166,7 @@ fun PlayerLibraryHubDialog(
 
                     if (folders.isEmpty()) {
                       item(key = "empty_folders") {
-                        Text(
-                          text = stringResource(R.string.player_empty_library),
-                          color = HubMuted,
-                          style = MaterialTheme.typography.bodyMedium,
-                          modifier = Modifier.padding(horizontal = 20.dp, vertical = 32.dp),
-                        )
+                        KawaiiEmptyState(message = stringResource(R.string.player_empty_library))
                       }
                     }
                   }
@@ -1151,6 +1194,7 @@ fun PlayerLibraryHubDialog(
                   },
                 )
               }
+            }
             }
           }
 
@@ -1333,13 +1377,13 @@ fun PlayerLibraryHubDialog(
         onTogglePlayPause = { UnifiedPlayerEngine.togglePlayPause() },
         onClose = { UnifiedPlayerEngine.stopFromMiniPlayer() },
         containerColor = HubCardBg,
-        contentColor = Color.White,
+        contentColor = HubText,
         secondaryColor = HubMuted,
         accentColor = HubGreen,
       )
 
       // Bottom Navigation Bar (Video / Music / Playlists with vibrant green active state)
-      HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+      HorizontalDivider(color = HubDivider)
       Row(
         modifier = Modifier.fillMaxWidth().background(HubBarBg).padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1382,15 +1426,15 @@ fun PlayerLibraryHubDialog(
           showShortcutPromptDialog = false
         },
         containerColor = HubBarBg,
-        titleContentColor = Color.White,
-        textContentColor = Color(0xFFD1D5DB),
+        titleContentColor = HubText,
+        textContentColor = HubMuted,
         icon = {
           Box(
             modifier =
               Modifier
                 .size(64.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFF0A332C)),
+                .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
           ) {
             Image(
@@ -1421,7 +1465,7 @@ fun PlayerLibraryHubDialog(
                 android.widget.Toast.LENGTH_LONG,
               ).show()
             },
-            colors = ButtonDefaults.buttonColors(containerColor = HubGreen, contentColor = Color.Black),
+            colors = ButtonDefaults.buttonColors(containerColor = HubGreen, contentColor = HubOnAccent),
           ) {
             Text(stringResource(R.string.player_shortcut_prompt_add))
           }
@@ -1507,8 +1551,8 @@ fun PlayerLibraryHubDialog(
       AlertDialog(
         onDismissRequest = { showBulkDeleteConfirm = false },
         containerColor = HubBarBg,
-        titleContentColor = Color.White,
-        textContentColor = Color(0xFFD1D5DB),
+        titleContentColor = HubText,
+        textContentColor = HubMuted,
         title = { Text(stringResource(R.string.player_hub_bulk_delete_title, targets.size)) },
         confirmButton = {
           TextButton(
@@ -1533,7 +1577,7 @@ fun PlayerLibraryHubDialog(
               }
             },
           ) {
-            Text(stringResource(R.string.action_delete_file), color = HubNewRed)
+            Text(stringResource(R.string.action_delete_file), color = HubDanger)
           }
         },
         dismissButton = {

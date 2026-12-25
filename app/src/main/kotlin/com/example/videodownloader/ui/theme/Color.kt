@@ -75,3 +75,9 @@ val surfaceContainerLowDark = Color(0xFF221F2A)
 val surfaceContainerDark = Color(0xFF272330)
 val surfaceContainerHighDark = Color(0xFF2F2A3A)
 val surfaceContainerHighestDark = Color(0xFF373143)
+
+// Semantic pastel status tokens shared across headers & indicators
+val statusReadyLight = Color(0xFF2E9E62)
+val statusReadyDark = Color(0xFF7BC49A)
+val statusWarningLight = Color(0xFFC99028)
+val statusWarningDark = Color(0xFFD6B26E)

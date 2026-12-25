@@ -181,10 +181,10 @@ internal fun PlayerControlsOverlay(
           Brush.verticalGradient(
             colors =
               listOf(
-                Color.Black.copy(alpha = 0.68f),
+                Color(0xFF1E1B24).copy(alpha = 0.74f),
                 Color.Transparent,
                 Color.Transparent,
-                Color.Black.copy(alpha = 0.78f),
+                Color(0xFF1E1B24).copy(alpha = 0.84f),
               ),
           ),
         )

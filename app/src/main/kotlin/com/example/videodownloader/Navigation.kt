@@ -11,6 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -210,7 +213,30 @@ private fun VideoDownloaderShell(
   val saveableStateHolder = rememberSaveableStateHolder()
   val scope = rememberCoroutineScope()
 
+  val appTabs = AppTab.entries
   var selectedTab by rememberSaveable { mutableStateOf(AppTab.DOWNLOADER) }
+  val pagerState = rememberPagerState(initialPage = selectedTab.ordinal, pageCount = { appTabs.size })
+
+  // Sync pager when selectedTab changes via bottom bar, BackHandler, deep links, or browser handoff.
+  LaunchedEffect(selectedTab) {
+    val targetPage = selectedTab.ordinal
+    if (pagerState.currentPage != targetPage) {
+      val distance = kotlin.math.abs(pagerState.currentPage - targetPage)
+      if (distance == 1) {
+        pagerState.animateScrollToPage(targetPage)
+      } else {
+        pagerState.scrollToPage(targetPage)
+      }
+    }
+  }
+
+  // Sync selectedTab when the user completes a swipe gesture.
+  LaunchedEffect(pagerState.settledPage) {
+    val settledTab = appTabs.getOrNull(pagerState.settledPage) ?: return@LaunchedEffect
+    if (settledTab != selectedTab) {
+      selectedTab = settledTab
+    }
+  }
   var pendingAction by remember { mutableStateOf<PendingDownloadAction?>(null) }
   var showGlobalSettingsSheet by remember { mutableStateOf(false) }
 
@@ -439,6 +465,9 @@ private fun VideoDownloaderShell(
         onTogglePlayPause = { UnifiedPlayerEngine.togglePlayPause() },
         onClose = { UnifiedPlayerEngine.stopFromMiniPlayer() },
       )
+      HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+      )
       NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
       NavigationBarItem(
         selected = selectedTab == AppTab.DOWNLOADER,
@@ -518,8 +547,17 @@ private fun VideoDownloaderShell(
           .padding(outerPadding)
           .consumeWindowInsets(outerPadding),
     ) {
-      saveableStateHolder.SaveableStateProvider(selectedTab) {
-        when (selectedTab) {
+      // Disable swipe inside standalone player mode and on BROWSER (so WebView horizontal scroll/zoom never conflicts).
+      // On all other tabs, Compose nested scrolling lets inner LazyRow/horizontalScroll lists consume drags first.
+      HorizontalPager(
+        state = pagerState,
+        userScrollEnabled = !standalonePlayerMode && appTabs.getOrNull(pagerState.currentPage) != AppTab.BROWSER,
+        beyondViewportPageCount = 1,
+        modifier = Modifier.fillMaxSize(),
+      ) { page ->
+        val tab = appTabs[page]
+        saveableStateHolder.SaveableStateProvider(tab) {
+          when (tab) {
           AppTab.DOWNLOADER -> {
             MainScreen(
               sharedText = sharedText,
@@ -640,7 +678,7 @@ private fun VideoDownloaderShell(
             BrowserScreen(
               viewModel = browserViewModel,
               webViewHolder = webViewHolder,
-              isTabVisible = true,
+              isTabVisible = (tab == selectedTab),
               selectedQuality = mainState.selectedQuality,
               selectedAudioFormat = mainState.selectedAudioFormat,
               selectedAudioBitrate = mainState.selectedAudioBitrate,
@@ -683,6 +721,7 @@ private fun VideoDownloaderShell(
                     ),
                   ),
             )
+          }
           }
         }
       }

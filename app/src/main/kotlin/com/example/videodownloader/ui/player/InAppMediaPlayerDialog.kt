@@ -1112,18 +1112,17 @@ fun InAppMediaPlayerDialog(
             )
           } else {
             Surface(
-              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
-              shape = RoundedCornerShape(22.dp),
-              modifier = Modifier.size(160.dp),
+              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+              shape = RoundedCornerShape(28.dp),
+              border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+              modifier = Modifier.size(188.dp),
             ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = Icons.Default.MusicNote,
-                  contentDescription = null,
-                  tint = Color.White,
-                  modifier = Modifier.size(64.dp),
-                )
-              }
+              Image(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_player_shortcut_chibi_foreground),
+                contentDescription = currentItem.fileName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
             }
           }
           Text(

@@ -59,7 +59,10 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -119,17 +122,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -265,7 +271,7 @@ internal fun VideoPreviewCard(
           Modifier
             .width(116.dp)
             .height(66.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
       ) {
@@ -291,7 +297,7 @@ internal fun VideoPreviewCard(
               Modifier
                 .align(Alignment.BottomEnd)
                 .padding(4.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(Color.Black.copy(alpha = 0.74f))
                 .padding(horizontal = 5.dp, vertical = 1.dp),
           ) {
@@ -647,6 +653,92 @@ internal fun CompletedDownloadBanner(
   }
 }
 
+@Composable
+private fun DownloadedItemThumbnail(
+  item: DownloadedItem,
+  isVideo: Boolean,
+) {
+  val context = LocalContext.current
+  val isAudio = item.mimeType.startsWith("audio/", ignoreCase = true)
+  val isImage = item.mimeType.startsWith("image/", ignoreCase = true) || item.fileName.endsWith(".gif", ignoreCase = true)
+  var videoThumb by remember(item.contentUri, isVideo) { mutableStateOf<android.graphics.Bitmap?>(null) }
+
+  LaunchedEffect(item.contentUri, isVideo) {
+    if (isVideo) {
+      videoThumb = com.example.videodownloader.ui.player.DeviceMediaLibraryScanner.loadVideoThumbnail(context, item.contentUri)
+    }
+  }
+
+  val badge =
+    remember(item.fileName, item.mimeType) {
+      item.fileName.substringAfterLast('.', "").uppercase().take(4).takeIf { it.isNotBlank() && it != item.fileName.uppercase() }
+    }
+
+  Box(
+    modifier =
+      Modifier
+        .size(52.dp)
+        .clip(RoundedCornerShape(12.dp))
+        .background(
+          if (isAudio) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+        ),
+    contentAlignment = Alignment.Center,
+  ) {
+    val bmp = videoThumb
+    when {
+      bmp != null -> {
+        Image(
+          bitmap = bmp.asImageBitmap(),
+          contentDescription = item.fileName,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
+      isAudio -> {
+        Image(
+          painter = painterResource(R.drawable.ic_player_shortcut_chibi_foreground),
+          contentDescription = item.fileName,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
+      else -> {
+        Icon(
+          imageVector =
+            when {
+              isVideo -> Icons.Default.Movie
+              isImage -> Icons.Default.Image
+              else -> Icons.Default.Description
+            },
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+          modifier = Modifier.size(24.dp),
+        )
+      }
+    }
+    if (badge != null) {
+      Box(
+        modifier =
+          Modifier
+            .align(Alignment.BottomEnd)
+            .padding(2.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.68f))
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+      ) {
+        Text(
+          text = badge,
+          color = Color.White,
+          fontSize = 8.sp,
+          lineHeight = 9.sp,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+        )
+      }
+    }
+  }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DownloadedItemCard(
@@ -692,6 +784,10 @@ internal fun DownloadedItemCard(
           onCheckedChange = { onOpen() },
         )
       }
+      DownloadedItemThumbnail(
+        item = item,
+        isVideo = isVideo,
+      )
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
           text = item.fileName,

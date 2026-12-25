@@ -1698,11 +1698,8 @@ internal fun MainScreenContent(
         val visibleItems = state.filteredDownloadedItems
         if (visibleItems.isEmpty()) {
           item {
-            Text(
-              text = stringResource(R.string.no_matching_files),
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(vertical = 8.dp),
+            com.example.videodownloader.ui.common.KawaiiEmptyState(
+              message = stringResource(R.string.no_matching_files),
             )
           }
         } else {

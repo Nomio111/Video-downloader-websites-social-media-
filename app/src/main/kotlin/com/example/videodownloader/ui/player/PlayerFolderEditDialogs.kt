@@ -67,8 +67,8 @@ internal fun FolderRenameDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     containerColor = HubBarBg,
-    titleContentColor = Color.White,
-    textContentColor = Color(0xFFD1D5DB),
+    titleContentColor = HubText,
+    textContentColor = HubMuted,
     title = { Text(stringResource(R.string.player_hub_folder_rename_title)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -79,8 +79,8 @@ internal fun FolderRenameDialog(
           placeholder = { Text(originalName, color = HubMuted) },
           colors =
             OutlinedTextFieldDefaults.colors(
-              focusedTextColor = Color.White,
-              unfocusedTextColor = Color.White,
+              focusedTextColor = HubText,
+              unfocusedTextColor = HubText,
               focusedBorderColor = HubGreen,
               unfocusedBorderColor = HubChipBg,
               cursorColor = HubGreen,
@@ -98,7 +98,7 @@ internal fun FolderRenameDialog(
       Button(
         onClick = { onConfirm(nameInput.trim()) },
         enabled = nameInput.trim().isNotEmpty(),
-        colors = ButtonDefaults.buttonColors(containerColor = HubGreen, contentColor = Color.Black),
+        colors = ButtonDefaults.buttonColors(containerColor = HubGreen, contentColor = HubOnAccent),
       ) {
         Text(stringResource(R.string.action_save), fontWeight = FontWeight.SemiBold)
       }
@@ -137,13 +137,13 @@ internal fun FolderInfoDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     containerColor = HubBarBg,
-    titleContentColor = Color.White,
-    textContentColor = Color(0xFFD1D5DB),
+    titleContentColor = HubText,
+    textContentColor = HubMuted,
     title = { Text(stringResource(R.string.player_hub_folder_info_title)) },
     text = {
       SelectionContainer {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text(folder.displayName, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+          Text(folder.displayName, color = HubText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
           if (originalName != folder.displayName) {
             Text(
               stringResource(R.string.player_hub_folder_original_name, originalName),
@@ -181,8 +181,8 @@ internal fun HiddenFoldersDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     containerColor = HubBarBg,
-    titleContentColor = Color.White,
-    textContentColor = Color(0xFFD1D5DB),
+    titleContentColor = HubText,
+    textContentColor = HubMuted,
     title = { Text(stringResource(R.string.player_hub_hidden_folders_title)) },
     text = {
       if (hiddenFolders.isEmpty()) {
@@ -196,7 +196,7 @@ internal fun HiddenFoldersDialog(
             ) {
               Text(
                 text = name,
-                color = Color.White,
+                color = HubText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -234,8 +234,8 @@ internal fun FolderDeleteConfirmDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     containerColor = HubBarBg,
-    titleContentColor = Color.White,
-    textContentColor = Color(0xFFD1D5DB),
+    titleContentColor = HubText,
+    textContentColor = HubMuted,
     title = { Text(stringResource(R.string.player_hub_folder_delete_title, folder.displayName)) },
     text = {
       Text(

@@ -764,7 +764,7 @@ internal fun DetectedMediaCard(
       if (warningReasons.isNotEmpty()) {
         Surface(
           color = MaterialTheme.colorScheme.tertiaryContainer,
-          shape = RoundedCornerShape(6.dp),
+          shape = RoundedCornerShape(10.dp),
         ) {
           Text(
             text = warningReasons.joinToString(" • "),
@@ -799,7 +799,7 @@ internal fun DetectedMediaCard(
             } else {
               MaterialTheme.colorScheme.primaryContainer
             },
-          shape = RoundedCornerShape(6.dp),
+          shape = RoundedCornerShape(10.dp),
         ) {
           Text(
             text = if (media.isDrmProtected) "$badgeText • DRM" else badgeText,
@@ -856,7 +856,7 @@ internal fun DetectedMediaCard(
             } else {
               MaterialTheme.colorScheme.secondaryContainer
             },
-          shape = RoundedCornerShape(6.dp),
+          shape = RoundedCornerShape(10.dp),
         ) {
           Text(
             text = notice.message,
@@ -970,7 +970,7 @@ internal fun DetectedMediaThumbnailRow(media: DetectedMedia) {
       Modifier
         .fillMaxWidth()
         .height(112.dp)
-        .clip(RoundedCornerShape(8.dp))
+        .clip(RoundedCornerShape(14.dp))
         .background(MaterialTheme.colorScheme.surfaceContainerHighest),
     contentAlignment = Alignment.Center,
   ) {
@@ -996,7 +996,7 @@ internal fun DetectedMediaThumbnailRow(media: DetectedMedia) {
           Modifier
             .align(Alignment.BottomStart)
             .padding(6.dp)
-            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
       ) {
         Text(
@@ -1012,7 +1012,7 @@ internal fun DetectedMediaThumbnailRow(media: DetectedMedia) {
           Modifier
             .align(Alignment.BottomEnd)
             .padding(6.dp)
-            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
       ) {
         Text(

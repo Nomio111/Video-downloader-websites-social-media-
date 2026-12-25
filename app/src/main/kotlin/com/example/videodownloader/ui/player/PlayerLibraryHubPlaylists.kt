@@ -155,7 +155,7 @@ internal fun PlaylistsHubTab(
     item(key = "create_pl") {
       Surface(
         color = HubChipBg,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         onClick = onCreatePlaylist,
         modifier = Modifier.fillMaxWidth(),
       ) {
@@ -169,7 +169,7 @@ internal fun PlaylistsHubTab(
               Icon(Icons.Default.Add, contentDescription = null, tint = HubGreen)
             }
           }
-          Text(stringResource(R.string.player_hub_new_playlist), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+          Text(stringResource(R.string.player_hub_new_playlist), color = HubText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         }
       }
     }
@@ -220,7 +220,7 @@ internal fun PlaylistCardRow(
   var showMenu by remember { mutableStateOf(false) }
   Surface(
     color = HubCardBg,
-    shape = RoundedCornerShape(14.dp),
+    shape = RoundedCornerShape(18.dp),
     onClick = onClick,
     modifier = Modifier.fillMaxWidth(),
   ) {
@@ -231,12 +231,12 @@ internal fun PlaylistCardRow(
       Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null, tint = HubGreen, modifier = Modifier.size(30.dp))
       Spacer(modifier = Modifier.width(12.dp))
       Column(modifier = Modifier.weight(1f)) {
-        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = HubText, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("$count", color = HubMuted, fontSize = 12.sp)
       }
       if (count > 0) {
         IconButton(onClick = onPlay, modifier = Modifier.size(36.dp)) {
-          Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
+          Icon(Icons.Default.PlayArrow, contentDescription = null, tint = HubText)
         }
       }
       if (onRename != null || onDelete != null) {

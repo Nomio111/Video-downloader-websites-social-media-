@@ -67,6 +67,10 @@ import androidx.compose.ui.unit.dp
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.R
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
+import com.example.videodownloader.ui.theme.statusReadyDark
+import com.example.videodownloader.ui.theme.statusReadyLight
+import com.example.videodownloader.ui.theme.statusWarningDark
+import com.example.videodownloader.ui.theme.statusWarningLight
 
 /**
  * Soft rounded header with gradient backdrop, delicate sparkle accents,
@@ -111,9 +115,9 @@ internal fun MainTopHeader(
   val statusColor =
     when {
       isDownloading -> colors.primary
-      isPaused -> Color(0xFFD6B26E)
-      engineInitState is EngineInitState.Ready -> if (isDarkSurface) Color(0xFF7BC49A) else Color(0xFF2E9E62)
-      engineInitState is EngineInitState.Initializing -> if (isDarkSurface) Color(0xFFD6B26E) else Color(0xFFC99028)
+      isPaused -> if (isDarkSurface) statusWarningDark else statusWarningLight
+      engineInitState is EngineInitState.Ready -> if (isDarkSurface) statusReadyDark else statusReadyLight
+      engineInitState is EngineInitState.Initializing -> if (isDarkSurface) statusWarningDark else statusWarningLight
       else -> colors.error
     }
 

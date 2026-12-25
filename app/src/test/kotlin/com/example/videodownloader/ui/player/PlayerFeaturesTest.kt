@@ -82,4 +82,60 @@ class PlayerFeaturesTest {
     val shortest = SeriesGrouper.applyFilter(listOf(ep1, ep2, solo), HubMediaFilter.SHORTEST, emptySet(), now)
     assertTrue(shortest.first().id == "3")
   }
+
+  @Test
+  fun folderCustomizationHelper_appliesAliasesHidesAndPinsToTop() {
+    val f1 = MediaFolderSummary("k1", "Camera", emptyList(), 0L, false)
+    val f2 = MediaFolderSummary("k2", "Telegram", emptyList(), 0L, false)
+    val f3 = MediaFolderSummary("k3", "Downloads", emptyList(), 0L, false)
+
+    val result =
+      FolderCustomizationHelper.applyCustomizations(
+        folders = listOf(f1, f2, f3),
+        aliases = mapOf("k3" to "My Videos"),
+        hiddenKeys = setOf("k1"),
+        pinnedKeys = setOf("k3"),
+      )
+    assertEquals(listOf("k3", "k2"), result.map { it.folderKey })
+    assertEquals("My Videos", result.first().displayName)
+    assertEquals("Telegram", result.last().displayName)
+  }
+
+  @Test
+  fun musicLibraryGrouper_normalizesAndGroupsAlbumsAndArtists() {
+    assertEquals("<unknown>", MusicLibraryGrouper.normalizeLabel(null))
+    assertEquals("<unknown>", MusicLibraryGrouper.normalizeLabel("   "))
+    assertEquals("<unknown>", MusicLibraryGrouper.normalizeLabel("unknown"))
+    assertEquals("<unknown>", MusicLibraryGrouper.normalizeLabel("<unknown>"))
+    assertEquals("NicolArmarfi", MusicLibraryGrouper.normalizeLabel(" NicolArmarfi "))
+
+    val t1 = DeviceMediaItem("1", "b.mp3", "content://1", "audio/mpeg", 10L, 1000L, 0L, "Music", "music", isAudio = true, artist = "NicolArmarfi", album = "Katawa Shoujo")
+    val t2 = DeviceMediaItem("2", "a.mp3", "content://2", "audio/mpeg", 10L, 1000L, 0L, "Music", "music", isAudio = true, artist = "nicolarmarfi", album = "katawa shoujo")
+    val t3 = DeviceMediaItem("3", "c.m4a", "content://3", "audio/mp4", 10L, 1000L, 0L, "Music", "music", isAudio = true, artist = "", album = "unknown")
+
+    val albums = MusicLibraryGrouper.groupByAlbum(listOf(t3, t1, t2))
+    assertEquals(listOf("Katawa Shoujo", "<unknown>"), albums.map { it.title })
+    assertEquals(listOf("a.mp3", "b.mp3"), albums.first().tracks.map { it.title })
+    assertEquals("nicolarmarfi", albums.first().subtitle)
+
+    val artists = MusicLibraryGrouper.groupByArtist(listOf(t3, t1, t2))
+    assertEquals(listOf("NicolArmarfi", "<unknown>"), artists.map { it.title })
+    assertEquals(2, artists.first().tracks.size)
+    assertEquals(1, artists.last().tracks.size)
+  }
+
+  @Test
+  fun formatSeekPreviewLabel_showsDeltaWhenScrubbing() {
+    assertEquals("00:55", formatSeekPreviewLabel(targetPositionMs = 55_000L, currentPositionMs = -1L))
+    assertEquals("00:55", formatSeekPreviewLabel(targetPositionMs = 55_500L, currentPositionMs = 55_000L))
+    assertEquals("00:55 [-00:06]", formatSeekPreviewLabel(targetPositionMs = 55_000L, currentPositionMs = 61_000L))
+    assertEquals("01:12 [+00:10]", formatSeekPreviewLabel(targetPositionMs = 72_000L, currentPositionMs = 62_000L))
+  }
+
+  @Test
+  fun computeNormalizedMarkerFractions_clampsAndHandlesZeroDuration() {
+    assertEquals(emptyList<Float>(), computeNormalizedMarkerFractions(listOf(1000L), durationMs = 0L))
+    val fracs = computeNormalizedMarkerFractions(listOf(-500L, 25_000L, 120_000L), durationMs = 100_000L)
+    assertEquals(listOf(0f, 0.25f, 1f), fracs)
+  }
 }

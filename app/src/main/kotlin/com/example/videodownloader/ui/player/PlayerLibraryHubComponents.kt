@@ -48,11 +48,13 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -317,9 +319,17 @@ internal fun ContinueWatchingCard(
 @Composable
 internal fun FolderListRow(
   folder: MediaFolderSummary,
+  isPinned: Boolean = false,
+  hasSavedProgress: Boolean = false,
   onClick: () -> Unit,
   onPlayAll: () -> Unit,
   onAddToPlaylist: () -> Unit,
+  onTogglePin: () -> Unit = {},
+  onRename: () -> Unit = {},
+  onShowInfo: () -> Unit = {},
+  onResetProgress: () -> Unit = {},
+  onHide: () -> Unit = {},
+  onDeleteFolder: () -> Unit = {},
 ) {
   var showMenu by remember { mutableStateOf(false) }
   Row(
@@ -330,13 +340,23 @@ internal fun FolderListRow(
         .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Icon(
-      imageVector = Icons.Default.Folder,
-      contentDescription = null,
-      tint = HubFolderGray,
-      modifier = Modifier.size(42.dp),
-    )
-    Spacer(modifier = Modifier.width(16.dp))
+    Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+      Icon(
+        imageVector = Icons.Default.Folder,
+        contentDescription = null,
+        tint = if (isPinned) HubGreen.copy(alpha = 0.85f) else HubFolderGray,
+        modifier = Modifier.size(42.dp),
+      )
+      if (isPinned) {
+        Icon(
+          imageVector = Icons.Default.PushPin,
+          contentDescription = null,
+          tint = HubBg,
+          modifier = Modifier.size(16.dp).padding(top = 3.dp),
+        )
+      }
+    }
+    Spacer(modifier = Modifier.width(14.dp))
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -377,6 +397,7 @@ internal fun FolderListRow(
       DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
         DropdownMenuItem(
           text = { Text(stringResource(R.string.player_hub_play_folder)) },
+          leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
           onClick = {
             showMenu = false
             onPlayAll()
@@ -384,9 +405,67 @@ internal fun FolderListRow(
         )
         DropdownMenuItem(
           text = { Text(stringResource(R.string.player_hub_add_to_playlist)) },
+          leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null) },
           onClick = {
             showMenu = false
             onAddToPlaylist()
+          },
+        )
+        DropdownMenuItem(
+          text = {
+            Text(
+              stringResource(
+                if (isPinned) R.string.player_hub_folder_unpin else R.string.player_hub_folder_pin,
+              ),
+            )
+          },
+          leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null) },
+          onClick = {
+            showMenu = false
+            onTogglePin()
+          },
+        )
+        DropdownMenuItem(
+          text = { Text(stringResource(R.string.player_hub_rename)) },
+          leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+          onClick = {
+            showMenu = false
+            onRename()
+          },
+        )
+        DropdownMenuItem(
+          text = { Text(stringResource(R.string.player_hub_info)) },
+          leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+          onClick = {
+            showMenu = false
+            onShowInfo()
+          },
+        )
+        if (hasSavedProgress) {
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.player_hub_reset_progress)) },
+            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+            onClick = {
+              showMenu = false
+              onResetProgress()
+            },
+          )
+        }
+        DropdownMenuItem(
+          text = { Text(stringResource(R.string.player_hub_folder_hide)) },
+          leadingIcon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
+          onClick = {
+            showMenu = false
+            onHide()
+          },
+        )
+        HorizontalDivider()
+        DropdownMenuItem(
+          text = { Text(stringResource(R.string.player_hub_folder_delete_all), color = HubNewRed) },
+          leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = HubNewRed) },
+          onClick = {
+            showMenu = false
+            onDeleteFolder()
           },
         )
       }

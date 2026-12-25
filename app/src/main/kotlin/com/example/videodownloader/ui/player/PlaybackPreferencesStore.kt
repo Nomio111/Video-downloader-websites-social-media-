@@ -42,6 +42,7 @@ data class SavedPlayerSettings(
   val backgroundVideoAudioEnabled: Boolean = true,
   val autoPlayNextEnabled: Boolean = true,
   val volumeBoostPercent: Int = 100,
+  val pipControlMode: PipControlMode = PipControlMode.SEEK,
 ) {
   companion object {
     const val RESIZE_FIT = 0
@@ -147,7 +148,12 @@ class PlaybackPreferencesStore(context: Context) {
       backgroundVideoAudioEnabled = prefs.getBoolean(KEY_BACKGROUND_VIDEO_AUDIO, true),
       autoPlayNextEnabled = prefs.getBoolean(KEY_AUTO_PLAY_NEXT, true),
       volumeBoostPercent = VolumeBoostHelper.sanitizePercent(prefs.getInt(KEY_VOLUME_BOOST_PERCENT, 100)),
+      pipControlMode = PipControlMode.fromCode(prefs.getInt(KEY_PIP_CONTROL_MODE, PipControlMode.SEEK.code)),
     )
+  }
+
+  fun savePipControlMode(mode: PipControlMode) {
+    prefs.edit().putInt(KEY_PIP_CONTROL_MODE, mode.code).apply()
   }
 
   fun saveBackgroundVideoAudioEnabled(enabled: Boolean) {
@@ -252,6 +258,88 @@ class PlaybackPreferencesStore(context: Context) {
       prefs.edit().putString(KEY_WATCHED_URIS_JSON, arr.toString()).apply()
       return nowWatched
     }
+  }
+
+  fun loadFolderAliases(): Map<String, String> {
+    val raw = prefs.getString(KEY_FOLDER_ALIASES_JSON, null) ?: return emptyMap()
+    return runCatching {
+      val root = JSONObject(raw)
+      buildMap {
+        val keys = root.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          val v = root.optString(k, "").trim()
+          if (k.isNotBlank() && v.isNotEmpty()) put(k, v)
+        }
+      }
+    }.getOrDefault(emptyMap())
+  }
+
+  fun saveFolderAlias(folderKey: String, alias: String?) {
+    if (folderKey.isBlank()) return
+    synchronized(PREFS_LOCK) {
+      val current = loadFolderAliases().toMutableMap()
+      val clean = alias?.trim().orEmpty()
+      if (clean.isEmpty()) current.remove(folderKey) else current[folderKey] = clean.take(60)
+      val root = JSONObject()
+      current.forEach { (k, v) -> root.put(k, v) }
+      prefs.edit().putString(KEY_FOLDER_ALIASES_JSON, root.toString()).apply()
+    }
+  }
+
+  fun loadHiddenFolderKeys(): Set<String> = loadStringSetJson(KEY_HIDDEN_FOLDER_KEYS_JSON)
+
+  fun setFolderHidden(folderKey: String, hidden: Boolean) {
+    if (folderKey.isBlank()) return
+    synchronized(PREFS_LOCK) {
+      val current = loadHiddenFolderKeys().toMutableSet()
+      if (hidden) current.add(folderKey) else current.remove(folderKey)
+      saveStringSetJson(KEY_HIDDEN_FOLDER_KEYS_JSON, current)
+    }
+  }
+
+  fun unhideAllFolders() {
+    synchronized(PREFS_LOCK) {
+      prefs.edit().remove(KEY_HIDDEN_FOLDER_KEYS_JSON).apply()
+    }
+  }
+
+  fun loadPinnedFolderKeys(): Set<String> = loadStringSetJson(KEY_PINNED_FOLDER_KEYS_JSON)
+
+  fun toggleFolderPinned(folderKey: String): Boolean {
+    if (folderKey.isBlank()) return false
+    synchronized(PREFS_LOCK) {
+      val current = loadPinnedFolderKeys().toMutableSet()
+      val nowPinned =
+        if (folderKey in current) {
+          current.remove(folderKey)
+          false
+        } else {
+          current.add(folderKey)
+          true
+        }
+      saveStringSetJson(KEY_PINNED_FOLDER_KEYS_JSON, current)
+      return nowPinned
+    }
+  }
+
+  private fun loadStringSetJson(key: String): Set<String> {
+    val raw = prefs.getString(key, null) ?: return emptySet()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildSet {
+        for (i in 0 until arr.length()) {
+          val v = arr.optString(i, "").trim()
+          if (v.isNotEmpty()) add(v)
+        }
+      }
+    }.getOrDefault(emptySet())
+  }
+
+  private fun saveStringSetJson(key: String, values: Set<String>) {
+    val arr = JSONArray()
+    values.forEach { arr.put(it) }
+    prefs.edit().putString(key, arr.toString()).apply()
   }
 
   fun hasPromptedPlayerShortcut(): Boolean =
@@ -582,9 +670,13 @@ class PlaybackPreferencesStore(context: Context) {
     private const val KEY_BACKGROUND_VIDEO_AUDIO = "background_video_audio_enabled"
     private const val KEY_AUTO_PLAY_NEXT = "auto_play_next_enabled"
     private const val KEY_VOLUME_BOOST_PERCENT = "volume_boost_percent"
+    private const val KEY_PIP_CONTROL_MODE = "pip_control_mode"
     private const val KEY_BOOKMARKS_JSON = "video_bookmarks_json"
     private const val KEY_WATCHED_URIS_JSON = "watched_media_uris_json"
     private const val MAX_WATCHED_URIS = 300
+    private const val KEY_FOLDER_ALIASES_JSON = "folder_aliases_json"
+    private const val KEY_HIDDEN_FOLDER_KEYS_JSON = "hidden_folder_keys_json"
+    private const val KEY_PINNED_FOLDER_KEYS_JSON = "pinned_folder_keys_json"
     private const val KEY_PLAYER_SHORTCUT_PROMPTED = "player_shortcut_prompted"
     private const val KEY_PLAY_COUNTS_JSON = "play_counts_json"
     private const val KEY_RECENT_EXTERNALS_JSON = "recent_externals_json"

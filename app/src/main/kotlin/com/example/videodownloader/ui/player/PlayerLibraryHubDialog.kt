@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -124,6 +125,7 @@ private sealed interface PlayerHubView {
   data class RecentItems(val isAudio: Boolean) : PlayerHubView
   data class FolderDetail(val folderKey: String, val folderName: String, val isAudio: Boolean) : PlayerHubView
   data class SeriesDetail(val seriesKey: String, val displayTitle: String) : PlayerHubView
+  data class MusicGroupDetail(val title: String, val isAlbum: Boolean, val key: String) : PlayerHubView
   data class PlaylistDetail(val title: String, val playlistId: String?, val items: List<DeviceMediaItem>) : PlayerHubView
 }
 
@@ -169,6 +171,13 @@ fun PlayerLibraryHubDialog(
   var activeFilter by remember { mutableStateOf(HubMediaFilter.ALL) }
   var selectedMediaUris by remember { mutableStateOf(emptySet<String>()) }
   var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+  var folderAliases by remember { mutableStateOf(prefsStore.loadFolderAliases()) }
+  var hiddenFolderKeys by remember { mutableStateOf(prefsStore.loadHiddenFolderKeys()) }
+  var pinnedFolderKeys by remember { mutableStateOf(prefsStore.loadPinnedFolderKeys()) }
+  var pendingRenameFolder by remember { mutableStateOf<MediaFolderSummary?>(null) }
+  var pendingInfoFolder by remember { mutableStateOf<MediaFolderSummary?>(null) }
+  var pendingDeleteFolder by remember { mutableStateOf<MediaFolderSummary?>(null) }
+  var showHiddenFoldersDialog by remember { mutableStateOf(false) }
 
   var hasVideoPermission by remember { mutableStateOf(DeviceMediaLibraryScanner.hasVideoReadPermission(context)) }
   var hasAudioPermission by remember { mutableStateOf(DeviceMediaLibraryScanner.hasAudioReadPermission(context)) }
@@ -311,6 +320,9 @@ fun PlayerLibraryHubDialog(
     hiddenContinueUris = prefsStore.loadHiddenContinueUris()
     recentExternals = prefsStore.loadRecentExternals()
     watchedUris = prefsStore.loadWatchedUris()
+    folderAliases = prefsStore.loadFolderAliases()
+    hiddenFolderKeys = prefsStore.loadHiddenFolderKeys()
+    pinnedFolderKeys = prefsStore.loadPinnedFolderKeys()
     val refreshedSettings = prefsStore.loadSettings()
     backgroundVideoAudioEnabled = refreshedSettings.backgroundVideoAudioEnabled
     autoPlayNextEnabled = refreshedSettings.autoPlayNextEnabled
@@ -318,11 +330,20 @@ fun PlayerLibraryHubDialog(
   }
 
   val nowMs = remember(refreshTick, allVideos.size, allAudio.size) { System.currentTimeMillis() }
-  val videoFolders = remember(allVideos, nowMs, sortOrder, searchQuery) {
+  val rawVideoFolders = remember(allVideos, nowMs, sortOrder, searchQuery) {
     DeviceMediaLibraryHelper.groupByFolder(allVideos, nowMs, sortOrder, searchQuery)
   }
-  val audioFolders = remember(allAudio, nowMs, sortOrder, searchQuery) {
+  val rawAudioFolders = remember(allAudio, nowMs, sortOrder, searchQuery) {
     DeviceMediaLibraryHelper.groupByFolder(allAudio, nowMs, sortOrder, searchQuery)
+  }
+  val originalFolderNames = remember(rawVideoFolders, rawAudioFolders) {
+    (rawVideoFolders + rawAudioFolders).associate { it.folderKey to it.displayName }
+  }
+  val videoFolders = remember(rawVideoFolders, folderAliases, hiddenFolderKeys, pinnedFolderKeys) {
+    FolderCustomizationHelper.applyCustomizations(rawVideoFolders, folderAliases, hiddenFolderKeys, pinnedFolderKeys)
+  }
+  val audioFolders = remember(rawAudioFolders, folderAliases, hiddenFolderKeys, pinnedFolderKeys) {
+    FolderCustomizationHelper.applyCustomizations(rawAudioFolders, folderAliases, hiddenFolderKeys, pinnedFolderKeys)
   }
   val recentVideos = remember(allVideos, nowMs) {
     DeviceMediaLibraryHelper.recentItems(allVideos, nowMs)
@@ -435,11 +456,15 @@ fun PlayerLibraryHubDialog(
                   is PlayerHubView.RecentItems -> if (v.isAudio) recentAudio else recentVideos
                   is PlayerHubView.FolderDetail -> (if (v.isAudio) allAudio else allVideos).filter { it.folderKey == v.folderKey }
                   is PlayerHubView.SeriesDetail -> seriesGroups.firstOrNull { it.seriesKey == v.seriesKey }?.episodes.orEmpty()
+                  is PlayerHubView.MusicGroupDetail -> {
+                    val groups = if (v.isAlbum) MusicLibraryGrouper.groupByAlbum(allAudio) else MusicLibraryGrouper.groupByArtist(allAudio)
+                    groups.firstOrNull { it.key == v.key }?.tracks.orEmpty()
+                  }
                   is PlayerHubView.PlaylistDetail -> {
                     val pl = v.playlistId?.let { id -> userPlaylists.firstOrNull { it.id == id } }
                     pl?.itemUris?.mapNotNull { allMediaByUri[it] } ?: v.items
                   }
-                  PlayerHubView.Root -> emptyList()
+                  PlayerHubView.Root -> if (selectedTab == PlayerHubTab.MUSIC) filterItemsByQuery(allAudio, searchQuery) else emptyList()
                 }
               selectedMediaUris = currentList.mapTo(LinkedHashSet()) { it.contentUri }
             },
@@ -522,6 +547,7 @@ fun PlayerLibraryHubDialog(
               is PlayerHubView.RecentItems -> stringResource(R.string.player_hub_recent)
               is PlayerHubView.FolderDetail -> v.folderName
               is PlayerHubView.SeriesDetail -> v.displayTitle
+              is PlayerHubView.MusicGroupDetail -> v.title
               is PlayerHubView.PlaylistDetail -> v.title
             }
           Text(
@@ -563,6 +589,16 @@ fun PlayerLibraryHubDialog(
                   showCreatePlaylistDialog = true
                 },
               )
+              if (hiddenFolderKeys.isNotEmpty()) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.player_hub_hidden_folders_menu, hiddenFolderKeys.size)) },
+                  leadingIcon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
+                  onClick = {
+                    showTopMenu = false
+                    showHiddenFoldersDialog = true
+                  },
+                )
+              }
               DropdownMenuItem(
                 text = {
                   Text(
@@ -656,10 +692,75 @@ fun PlayerLibraryHubDialog(
         when (val view = activeView) {
           PlayerHubView.Root -> {
             when (selectedTab) {
-              PlayerHubTab.VIDEO,
-              PlayerHubTab.MUSIC,
-              -> {
-                val isAudioTab = selectedTab == PlayerHubTab.MUSIC
+              PlayerHubTab.MUSIC -> {
+                val filteredAudio = remember(allAudio, searchQuery) { filterItemsByQuery(allAudio, searchQuery) }
+                MusicHubRootTab(
+                  allAudio = filteredAudio,
+                  folders = audioFolders,
+                  savedPositions = savedPositions,
+                  watchedUris = watchedUris,
+                  pinnedFolderKeys = pinnedFolderKeys,
+                  selectedUris = selectedMediaUris,
+                  hasPermission = hasAudioPermission,
+                  isScanning = isScanning,
+                  onRequestPermission = { mediaPermissionLauncher.launch(DeviceMediaLibraryScanner.requiredMediaPermissions()) },
+                  onOpenDownloader = onOpenDownloader,
+                  onCycleSortOrder = { sortOrder = sortOrder.next() },
+                  onPlayTracks = { target, playlist -> playDeviceMediaList(target, playlist) },
+                  onOpenFolder = { folder ->
+                    activeView = PlayerHubView.FolderDetail(folder.folderKey, folder.displayName, isAudio = true)
+                  },
+                  onAddFolderToPlaylist = { folder ->
+                    pendingAddUrisToPlaylist = folder.items.map { it.contentUri }
+                  },
+                  onToggleFolderPin = { folder ->
+                    val nowPinned = prefsStore.toggleFolderPinned(folder.folderKey)
+                    pinnedFolderKeys =
+                      if (nowPinned) pinnedFolderKeys + folder.folderKey else pinnedFolderKeys - folder.folderKey
+                  },
+                  onRenameFolder = { folder -> pendingRenameFolder = folder },
+                  onShowFolderInfo = { folder -> pendingInfoFolder = folder },
+                  onResetFolderProgress = { folder ->
+                    val uris = folder.items.map { it.contentUri }.toSet()
+                    uris.forEach { prefsStore.clearPosition(it) }
+                    savedPositions = savedPositions - uris
+                    savedPositionUpdatedAt = savedPositionUpdatedAt - uris
+                    Toast.makeText(
+                      context,
+                      context.getString(R.string.player_hub_folder_progress_reset_toast),
+                      Toast.LENGTH_SHORT,
+                    ).show()
+                  },
+                  onHideFolder = { folder ->
+                    prefsStore.setFolderHidden(folder.folderKey, true)
+                    hiddenFolderKeys = hiddenFolderKeys + folder.folderKey
+                    Toast.makeText(
+                      context,
+                      context.getString(R.string.player_hub_folder_hidden_toast),
+                      Toast.LENGTH_SHORT,
+                    ).show()
+                  },
+                  onDeleteFolder = { folder -> pendingDeleteFolder = folder },
+                  onOpenAlbum = { album ->
+                    activeView = PlayerHubView.MusicGroupDetail(title = album.title, isAlbum = true, key = album.key)
+                  },
+                  onOpenArtist = { artist ->
+                    activeView = PlayerHubView.MusicGroupDetail(title = artist.title, isAlbum = false, key = artist.key)
+                  },
+                  onToggleSelect = toggleSelection,
+                  onToggleWatched = toggleWatchedState,
+                  onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
+                  onRename = { chosen -> pendingRenameMedia = chosen },
+                  onShowInfo = { chosen -> pendingInfoMedia = chosen },
+                  onResetProgress = { chosen -> resetMediaProgress(chosen) },
+                  onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
+                  onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
+                  onDelete = { chosen -> pendingDeleteMedia = chosen },
+                )
+              }
+
+              PlayerHubTab.VIDEO -> {
+                val isAudioTab = false
                 val folders = if (isAudioTab) audioFolders else videoFolders
                 val recentList = if (isAudioTab) recentAudio else recentVideos
                 val hasPerm = if (isAudioTab) hasAudioPermission else hasVideoPermission
@@ -945,8 +1046,11 @@ fun PlayerLibraryHubDialog(
 
                     // Device Media Folders
                     items(folders, key = { "${selectedTab}_${it.folderKey}" }) { folder ->
+                      val hasProgress = folder.items.any { (savedPositions[it.contentUri] ?: 0L) > 0L }
                       FolderListRow(
                         folder = folder,
+                        isPinned = folder.folderKey in pinnedFolderKeys,
+                        hasSavedProgress = hasProgress,
                         onClick = {
                           activeView = PlayerHubView.FolderDetail(folder.folderKey, folder.displayName, isAudioTab)
                         },
@@ -956,6 +1060,34 @@ fun PlayerLibraryHubDialog(
                         onAddToPlaylist = {
                           pendingAddUrisToPlaylist = folder.items.map { it.contentUri }
                         },
+                        onTogglePin = {
+                          val nowPinned = prefsStore.toggleFolderPinned(folder.folderKey)
+                          pinnedFolderKeys =
+                            if (nowPinned) pinnedFolderKeys + folder.folderKey else pinnedFolderKeys - folder.folderKey
+                        },
+                        onRename = { pendingRenameFolder = folder },
+                        onShowInfo = { pendingInfoFolder = folder },
+                        onResetProgress = {
+                          val uris = folder.items.map { it.contentUri }.toSet()
+                          uris.forEach { prefsStore.clearPosition(it) }
+                          savedPositions = savedPositions - uris
+                          savedPositionUpdatedAt = savedPositionUpdatedAt - uris
+                          Toast.makeText(
+                            context,
+                            context.getString(R.string.player_hub_folder_progress_reset_toast),
+                            Toast.LENGTH_SHORT,
+                          ).show()
+                        },
+                        onHide = {
+                          prefsStore.setFolderHidden(folder.folderKey, true)
+                          hiddenFolderKeys = hiddenFolderKeys + folder.folderKey
+                          Toast.makeText(
+                            context,
+                            context.getString(R.string.player_hub_folder_hidden_toast),
+                            Toast.LENGTH_SHORT,
+                          ).show()
+                        },
+                        onDeleteFolder = { pendingDeleteFolder = folder },
                       )
                     }
 
@@ -1070,6 +1202,33 @@ fun PlayerLibraryHubDialog(
             val source =
               (if (view.isAudio) allAudio else allVideos)
                 .filter { it.folderKey == view.folderKey }
+            val filtered = SeriesGrouper.applyFilter(filterItemsByQuery(source, searchQuery), activeFilter, watchedUris)
+            MediaItemsListView(
+              items = filtered,
+              savedPositions = savedPositions,
+              watchedUris = watchedUris,
+              selectedFilter = activeFilter,
+              onFilterSelected = { activeFilter = it },
+              selectedUris = selectedMediaUris,
+              onToggleSelect = toggleSelection,
+              onToggleWatched = toggleWatchedState,
+              onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
+              onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
+              onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
+              onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
+              onRename = { chosen -> pendingRenameMedia = chosen },
+              onShowInfo = { chosen -> pendingInfoMedia = chosen },
+              onResetProgress = { chosen -> resetMediaProgress(chosen) },
+              onDelete = { chosen -> pendingDeleteMedia = chosen },
+            )
+          }
+
+          is PlayerHubView.MusicGroupDetail -> {
+            val groups =
+              remember(allAudio, view.isAlbum) {
+                if (view.isAlbum) MusicLibraryGrouper.groupByAlbum(allAudio) else MusicLibraryGrouper.groupByArtist(allAudio)
+              }
+            val source = groups.firstOrNull { it.key == view.key }?.tracks.orEmpty()
             val filtered = SeriesGrouper.applyFilter(filterItemsByQuery(source, searchQuery), activeFilter, watchedUris)
             MediaItemsListView(
               items = filtered,
@@ -1397,6 +1556,84 @@ fun PlayerLibraryHubDialog(
       )
     }
 
+    pendingRenameFolder?.let { target ->
+      val origName = originalFolderNames[target.folderKey] ?: target.displayName
+      FolderRenameDialog(
+        originalName = origName,
+        currentDisplayName = target.displayName,
+        hasCustomAlias = folderAliases.containsKey(target.folderKey),
+        onConfirm = { newAlias ->
+          val clean = if (newAlias == origName) null else newAlias
+          prefsStore.saveFolderAlias(target.folderKey, clean)
+          folderAliases =
+            if (clean == null) folderAliases - target.folderKey else folderAliases + (target.folderKey to clean)
+          pendingRenameFolder = null
+        },
+        onReset = {
+          prefsStore.saveFolderAlias(target.folderKey, null)
+          folderAliases = folderAliases - target.folderKey
+          pendingRenameFolder = null
+        },
+        onDismiss = { pendingRenameFolder = null },
+      )
+    }
+
+    pendingInfoFolder?.let { target ->
+      val origName = originalFolderNames[target.folderKey] ?: target.displayName
+      FolderInfoDialog(
+        folder = target,
+        originalName = origName,
+        onDismiss = { pendingInfoFolder = null },
+      )
+    }
+
+    pendingDeleteFolder?.let { target ->
+      FolderDeleteConfirmDialog(
+        folder = target,
+        onConfirm = {
+          pendingDeleteFolder = null
+          scope.launch {
+            var deletedCount = 0
+            target.items.forEach { item ->
+              if (DeviceMediaFileActions.deleteMediaFile(context, item) is MediaFileOpResult.Success) {
+                onMediaDeletedSuccess(item)
+                deletedCount++
+              }
+            }
+            if (deletedCount > 0) {
+              Toast.makeText(
+                context,
+                context.getString(R.string.player_hub_bulk_deleted_toast, deletedCount),
+                Toast.LENGTH_SHORT,
+              ).show()
+            }
+          }
+        },
+        onDismiss = { pendingDeleteFolder = null },
+      )
+    }
+
+    if (showHiddenFoldersDialog) {
+      val entries =
+        hiddenFolderKeys.sorted().map { key ->
+          val display = folderAliases[key] ?: originalFolderNames[key] ?: key
+          key to display
+        }
+      HiddenFoldersDialog(
+        hiddenFolders = entries,
+        onUnhide = { key ->
+          prefsStore.setFolderHidden(key, false)
+          hiddenFolderKeys = hiddenFolderKeys - key
+        },
+        onUnhideAll = {
+          prefsStore.unhideAllFolders()
+          hiddenFolderKeys = emptySet()
+          showHiddenFoldersDialog = false
+        },
+        onDismiss = { showHiddenFoldersDialog = false },
+      )
+    }
+
     pendingAddUrisToPlaylist?.let { urisToAdd ->
       AddToPlaylistDialog(
         playlists = userPlaylists,
@@ -1447,6 +1684,13 @@ private val PlayerHubViewSaver: Saver<PlayerHubView, String> =
             view.seriesKey.replace(HUB_VIEW_SEP, " "),
             view.displayTitle.replace(HUB_VIEW_SEP, " "),
           ).joinToString(HUB_VIEW_SEP)
+        is PlayerHubView.MusicGroupDetail ->
+          listOf(
+            "MUSIC_GROUP",
+            view.title.replace(HUB_VIEW_SEP, " "),
+            view.isAlbum.toString(),
+            view.key.replace(HUB_VIEW_SEP, " "),
+          ).joinToString(HUB_VIEW_SEP)
         is PlayerHubView.PlaylistDetail -> "ROOT"
       }
     },
@@ -1465,6 +1709,12 @@ private val PlayerHubViewSaver: Saver<PlayerHubView, String> =
           val key = parts.getOrNull(1)
           val title = parts.getOrNull(2)
           if (key != null && title != null) PlayerHubView.SeriesDetail(key, title) else PlayerHubView.Root
+        }
+        "MUSIC_GROUP" -> {
+          val title = parts.getOrNull(1)
+          val isAlbum = parts.getOrNull(2)?.toBooleanStrictOrNull() ?: false
+          val key = parts.getOrNull(3)
+          if (title != null && key != null) PlayerHubView.MusicGroupDetail(title, isAlbum, key) else PlayerHubView.Root
         }
         else -> PlayerHubView.Root
       }

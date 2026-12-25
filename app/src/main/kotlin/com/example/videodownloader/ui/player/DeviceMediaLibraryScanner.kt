@@ -28,6 +28,8 @@ data class DeviceMediaItem(
   val folderName: String,
   val folderKey: String,
   val isAudio: Boolean,
+  val artist: String = "",
+  val album: String = "",
 ) {
   fun toDownloadedItem(): DownloadedItem =
     DownloadedItem(
@@ -473,6 +475,8 @@ object DeviceMediaLibraryScanner {
         add(MediaStore.Audio.Media.SIZE)
         add(MediaStore.Audio.Media.DURATION)
         add(MediaStore.Audio.Media.DATE_ADDED)
+        add(MediaStore.Audio.Media.ARTIST)
+        add(MediaStore.Audio.Media.ALBUM)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
           add(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
           add(MediaStore.Audio.Media.RELATIVE_PATH)
@@ -493,6 +497,8 @@ object DeviceMediaLibraryScanner {
         val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
         val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
         val dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+        val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+        val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
         val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) cursor.getColumnIndex(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME) else -1
         val relCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH) else -1
 
@@ -505,6 +511,8 @@ object DeviceMediaLibraryScanner {
           val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
           val duration = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
           val dateAddedMs = if (dateCol >= 0) cursor.getLong(dateCol).coerceAtLeast(0L) * 1000L else 0L
+          val artist = if (artistCol >= 0) cursor.getString(artistCol).orEmpty().trim() else ""
+          val album = if (albumCol >= 0) cursor.getString(albumCol).orEmpty().trim() else ""
           val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
           val rel = if (relCol >= 0) cursor.getString(relCol) else null
           val folder = DeviceMediaLibraryHelper.extractFolderName(bucket, rel, fallbackFolderName)
@@ -520,6 +528,8 @@ object DeviceMediaLibraryScanner {
               folderName = folder,
               folderKey = folder.lowercase(Locale.ROOT),
               isAudio = true,
+              artist = artist,
+              album = album,
             )
         }
       }

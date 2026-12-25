@@ -45,6 +45,7 @@ open class MainActivity : ComponentActivity() {
   private var incomingSharedText by mutableStateOf<String?>(null)
   private var incomingExternalMedia by mutableStateOf<IncomingExternalMedia?>(null)
   private var launchState by mutableStateOf(MainActivityLaunchState())
+  internal var onUserLeaveHintHandler: (() -> Unit)? = null
 
   protected open fun applyLocalizedTaskDescription(label: String) = Unit
 
@@ -144,6 +145,11 @@ open class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    onUserLeaveHintHandler?.invoke()
   }
 
   override fun onSaveInstanceState(outState: Bundle) {

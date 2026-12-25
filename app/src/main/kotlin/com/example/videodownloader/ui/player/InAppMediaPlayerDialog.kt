@@ -30,8 +30,11 @@ import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,6 +43,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,10 +55,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -84,6 +91,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -148,6 +156,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.example.videodownloader.MainActivity
 import com.example.videodownloader.R
 import com.example.videodownloader.StandalonePlayerActivity
 import com.example.videodownloader.data.DownloadTimeRange
@@ -204,6 +213,7 @@ fun InAppMediaPlayerDialog(
   var autoPlayNextEnabled by remember { mutableStateOf(initialSettings.autoPlayNextEnabled) }
   val latestAutoPlayNextEnabled by rememberUpdatedState(autoPlayNextEnabled)
   var volumeBoostPercent by remember { mutableIntStateOf(initialSettings.volumeBoostPercent) }
+  var pipControlMode by remember { mutableStateOf(initialSettings.pipControlMode) }
   var currentAudioSessionId by remember { mutableIntStateOf(0) }
   var isInPipMode by remember { mutableStateOf(false) }
 
@@ -253,6 +263,7 @@ fun InAppMediaPlayerDialog(
   var showTracksDialog by remember { mutableStateOf(false) }
   var showPlaylistSheet by remember { mutableStateOf(false) }
   var showTopOverflowMenu by remember { mutableStateOf(false) }
+  var quickChipsExpanded by remember { mutableStateOf(false) }
   var showSpeedDialog by remember { mutableStateOf(false) }
   var showSleepTimerDialog by remember { mutableStateOf(false) }
   var showAbCutDialog by remember { mutableStateOf(false) }
@@ -283,6 +294,9 @@ fun InAppMediaPlayerDialog(
   var isCapturingScreenshot by remember { mutableStateOf(false) }
 
   val screenshotSavedText = stringResource(R.string.player_screenshot_saved)
+  val resizeFitText = stringResource(R.string.player_resize_fit)
+  val resizeZoomText = stringResource(R.string.player_resize_zoom)
+  val resizeFillText = stringResource(R.string.player_resize_fill)
   val screenshotFailedText = stringResource(R.string.player_screenshot_failed)
   val abStartedText = stringResource(R.string.player_ab_started)
   val externalSubLoadedFmt = stringResource(R.string.player_external_subtitle_loaded)
@@ -350,6 +364,13 @@ fun InAppMediaPlayerDialog(
   val latestIsSpeedBoostActive by rememberUpdatedState(isSpeedBoostActive)
   val latestIsControlsLocked by rememberUpdatedState(isControlsLocked)
   val latestExternalSubtitle by rememberUpdatedState(externalSubtitle)
+  val latestPrevIdx by rememberUpdatedState(prevIdx)
+  val latestNextIdx by rememberUpdatedState(nextIdx)
+  val latestIsMuted by rememberUpdatedState(isMuted)
+  val latestItemKeyRef by rememberUpdatedState(itemKey)
+  val latestOnDismiss by rememberUpdatedState(onDismiss)
+  val latestIsTrackingReadyForPip by rememberUpdatedState(isPositionTrackingReady)
+  val latestHasErrorForPip by rememberUpdatedState(hasError)
 
   val audioTrackFallbackPrefix = stringResource(R.string.player_audio_track_default)
   val subtitleTrackFallbackPrefix = stringResource(R.string.player_subtitle_track_default)
@@ -393,10 +414,18 @@ fun InAppMediaPlayerDialog(
   val activity = remember(context) { context.findActivity() }
   val initialOrientation = remember(activity) { activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
 
-  // Restore original screen orientation only when leaving the player dialog (not on decoder switch).
+  // Restore original screen orientation and clear auto-PiP only when leaving the player dialog.
   DisposableEffect(activity) {
     onDispose {
       activity?.requestedOrientation = initialOrientation
+      (activity as? MainActivity)?.onUserLeaveHintHandler = null
+      if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        runCatching {
+          activity.setPictureInPictureParams(
+            android.app.PictureInPictureParams.Builder().setAutoEnterEnabled(false).build(),
+          )
+        }
+      }
     }
   }
 
@@ -419,6 +448,7 @@ fun InAppMediaPlayerDialog(
             showAbCutDialog = false
             showTopOverflowMenu = false
             resumedFromMs = null
+            seekHintText = null
             isSpeedBoostActive = false
             gestureMode = PlayerGestureMode.NONE
           }
@@ -451,6 +481,34 @@ fun InAppMediaPlayerDialog(
                 exoPlayer.seekTo(target)
                 currentPositionMs = target
               }
+              PlayerPipActionsHelper.CMD_PREV -> {
+                val targetIdx = latestPrevIdx
+                if (targetIdx != null && targetIdx in latestPlaylist.indices) {
+                  latestOnSelectItem(latestPlaylist[targetIdx])
+                }
+              }
+              PlayerPipActionsHelper.CMD_NEXT -> {
+                val targetIdx = latestNextIdx
+                if (targetIdx != null && targetIdx in latestPlaylist.indices) {
+                  latestOnSelectItem(latestPlaylist[targetIdx])
+                }
+              }
+              PlayerPipActionsHelper.CMD_TOGGLE_MUTE -> {
+                val nextMuted = !latestIsMuted
+                isMuted = nextMuted
+                exoPlayer.volume = if (nextMuted) 0f else 1f
+              }
+              PlayerPipActionsHelper.CMD_CLOSE_PIP -> {
+                if (latestIsTrackingReadyForPip && !latestHasErrorForPip && exoPlayer.playbackState != Player.STATE_ENDED) {
+                  val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                  val dur = exoPlayer.duration.coerceAtLeast(0L)
+                  if (pos > 0L || dur > 0L) {
+                    prefsStore.savePosition(key = latestItemKeyRef, positionMs = pos, durationMs = dur)
+                  }
+                }
+                exoPlayer.pause()
+                latestOnDismiss()
+              }
             }
           }
         }
@@ -470,18 +528,85 @@ fun InAppMediaPlayerDialog(
     }
   }
 
-  // Keep PiP Play/Pause RemoteAction icon synchronized with playback state.
-  LaunchedEffect(activity, isInPipMode, isPlaying, exoPlayer) {
-    if (isInPipMode && activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+  // Keep PiP RemoteActions, auto-enter on Home, icons, title, and close action synchronized with live state.
+  val shouldAutoEnterPip = !isAudioOnly && isPlaying && !hasError
+  LaunchedEffect(
+    activity,
+    isInPipMode,
+    isAudioOnly,
+    isPlaying,
+    hasError,
+    isMuted,
+    item.id,
+    item.fileName,
+    prevIdx,
+    nextIdx,
+    playlist.size,
+    pipControlMode,
+    exoPlayer,
+  ) {
+    if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val vs = exoPlayer.videoSize
       val params =
         PlayerPipActionsHelper.buildPipParams(
           context = context,
+          activity = activity,
+          title = item.fileName,
           videoWidth = vs.width,
           videoHeight = vs.height,
           isPlaying = isPlaying,
+          isMuted = isMuted,
+          hasPlaylist = playlist.size > 1,
+          canPrev = prevIdx != null,
+          canNext = nextIdx != null,
+          preferredMode = pipControlMode,
+          autoEnterEnabled = shouldAutoEnterPip,
         )
       runCatching { activity.setPictureInPictureParams(params) }
+    }
+  }
+
+  // Android 8-11 fallback: pressing Home (circle) while video plays enters PiP.
+  DisposableEffect(
+    activity,
+    shouldAutoEnterPip,
+    isMuted,
+    item.id,
+    item.fileName,
+    prevIdx,
+    nextIdx,
+    playlist.size,
+    pipControlMode,
+    exoPlayer,
+  ) {
+    val mainAct = activity as? MainActivity
+    if (mainAct != null && Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S) {
+      mainAct.onUserLeaveHintHandler = {
+        if (shouldAutoEnterPip && !mainAct.isInPictureInPictureMode) {
+          val vs = exoPlayer.videoSize
+          val params =
+            PlayerPipActionsHelper.buildPipParams(
+              context = context,
+              activity = mainAct,
+              title = item.fileName,
+              videoWidth = vs.width,
+              videoHeight = vs.height,
+              isPlaying = true,
+              isMuted = isMuted,
+              hasPlaylist = playlist.size > 1,
+              canPrev = prevIdx != null,
+              canNext = nextIdx != null,
+              preferredMode = pipControlMode,
+              autoEnterEnabled = false,
+            )
+          runCatching { mainAct.enterPictureInPictureMode(params) }
+        }
+      }
+      onDispose {
+        mainAct.onUserLeaveHintHandler = null
+      }
+    } else {
+      onDispose {}
     }
   }
 
@@ -1260,7 +1385,8 @@ fun InAppMediaPlayerDialog(
           },
           update = { view ->
             if (view.player !== exoPlayer) view.player = exoPlayer
-            if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+            val targetResize = if (isInPipMode) AspectRatioFrameLayout.RESIZE_MODE_FIT else resizeMode
+            if (view.resizeMode != targetResize) view.resizeMode = targetResize
             view.keepScreenOn = isPlaying && !isAudioOnly && !hasError
             view.subtitleView?.setFractionalTextSize(subtitleFontSize.fractionalSize)
           },
@@ -1268,24 +1394,27 @@ fun InAppMediaPlayerDialog(
             Modifier
               .fillMaxSize()
               .graphicsLayer {
-                scaleX = zoomScale
-                scaleY = zoomScale
-                translationX = panOffsetX
-                translationY = panOffsetY
+                val activeScale = if (isInPipMode) 1f else zoomScale
+                scaleX = activeScale
+                scaleY = activeScale
+                translationX = if (isInPipMode) 0f else panOffsetX
+                translationY = if (isInPipMode) 0f else panOffsetY
               },
         )
       }
 
-      PlayerDoubleTapOverlay(
-        isLeft = if (doubleTapSideLeft == true) true else null,
-        totalSeconds = doubleTapTotalSec,
-        modifier = Modifier.align(Alignment.CenterStart),
-      )
-      PlayerDoubleTapOverlay(
-        isLeft = if (doubleTapSideLeft == false) false else null,
-        totalSeconds = doubleTapTotalSec,
-        modifier = Modifier.align(Alignment.CenterEnd),
-      )
+      if (!isInPipMode) {
+        PlayerDoubleTapOverlay(
+          isLeft = if (doubleTapSideLeft == true) true else null,
+          totalSeconds = doubleTapTotalSec,
+          modifier = Modifier.align(Alignment.CenterStart),
+        )
+        PlayerDoubleTapOverlay(
+          isLeft = if (doubleTapSideLeft == false) false else null,
+          totalSeconds = doubleTapTotalSec,
+          modifier = Modifier.align(Alignment.CenterEnd),
+        )
+      }
 
       if (!isAudioOnly && zoomScale > 1.05f && !isInPipMode && !isControlsLocked) {
         Surface(
@@ -1383,19 +1512,21 @@ fun InAppMediaPlayerDialog(
         }
       }
 
-      seekHintText?.let { hint ->
-        Surface(
-          color = Color.Black.copy(alpha = 0.65f),
-          shape = RoundedCornerShape(20.dp),
-          modifier = Modifier.align(Alignment.Center),
-        ) {
-          Text(
-            text = hint,
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-          )
+      if (!isInPipMode) {
+        seekHintText?.let { hint ->
+          Surface(
+            color = Color.Black.copy(alpha = 0.65f),
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.align(Alignment.Center),
+          ) {
+            Text(
+              text = hint,
+              color = Color.White,
+              fontWeight = FontWeight.Bold,
+              style = MaterialTheme.typography.titleMedium,
+              modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+            )
+          }
         }
       }
 
@@ -1439,6 +1570,20 @@ fun InAppMediaPlayerDialog(
         }
       }
 
+      val isLandscapeOverlay = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+      val chipSize = if (isLandscapeOverlay) 32.dp else 38.dp
+      val chipIconSize = if (isLandscapeOverlay) 18.dp else 20.dp
+      val chipRotateIconSize = if (isLandscapeOverlay) 16.dp else 18.dp
+      val chipCornerRadius = if (isLandscapeOverlay) 16.dp else 19.dp
+      val chipGap = if (isLandscapeOverlay) 8.dp else 10.dp
+      val chevronSize = if (isLandscapeOverlay) 28.dp else 32.dp
+      val playCircleSize = if (isLandscapeOverlay) 46.dp else 58.dp
+      val playIconSize = if (isLandscapeOverlay) 26.dp else 32.dp
+      val navBtnSize = if (isLandscapeOverlay) 38.dp else 46.dp
+      val navIconSize = if (isLandscapeOverlay) 26.dp else 32.dp
+      val sideBtnSize = if (isLandscapeOverlay) 36.dp else 42.dp
+      val sideIconSize = if (isLandscapeOverlay) 21.dp else 24.dp
+
       AnimatedVisibility(
         visible = controlsVisible && !isControlsLocked && !hasError && !isInPipMode,
         enter = fadeIn(),
@@ -1462,271 +1607,594 @@ fun InAppMediaPlayerDialog(
               )
               .safeDrawingPadding(),
         ) {
-          // Top bar
-          Row(
-            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+          // Top bar (row 1): Back, Title, Clock/Battery (landscape), Subtitles, PiP, Playlist, More
+          Column(
+            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
           ) {
-            IconButton(onClick = onDismiss, modifier = Modifier.size(38.dp)) {
-              Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_close), tint = Color.White)
-            }
-            Column(
+            Row(
               modifier =
                 Modifier
-                  .weight(1f)
-                  .padding(horizontal = 4.dp)
-                  .clickable(enabled = playlist.size > 1 || recentExternals.isNotEmpty()) { showPlaylistSheet = true },
+                  .fillMaxWidth()
+                  .padding(horizontal = 6.dp, vertical = if (isLandscapeOverlay) 2.dp else 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text(
-                text = item.fileName,
-                color = Color.White,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              val currentPlayCount = playCounts[itemKey] ?: 0
-              val subtitleMeta =
-                listOfNotNull(
-                  if (playlist.size > 1) "${currentIndex + 1} / ${playlist.size}" else null,
-                  if (currentPlayCount > 1) stringResource(R.string.player_plays_count, currentPlayCount) else null,
-                ).joinToString(" • ")
-              if (subtitleMeta.isNotEmpty()) {
+              IconButton(onClick = onDismiss, modifier = Modifier.size(if (isLandscapeOverlay) 36.dp else 40.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_close), tint = Color.White)
+              }
+              Column(
+                modifier =
+                  Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp)
+                    .clickable(enabled = playlist.size > 1 || recentExternals.isNotEmpty()) { showPlaylistSheet = true },
+              ) {
                 Text(
-                  text = subtitleMeta,
-                  color = Color.White.copy(alpha = 0.72f),
-                  style = MaterialTheme.typography.labelSmall,
+                  text = item.fileName,
+                  color = Color.White,
+                  style = MaterialTheme.typography.titleSmall,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
-              }
-            }
-            val isLandscapeOrientation = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-            if (isLandscapeOrientation && !isAudioOnly) {
-              PlayerClockBatteryBadge(modifier = Modifier.padding(end = 4.dp))
-            }
-            if (!isAudioOnly || audioTrackItems.size > 1 || subtitleTrackItems.isNotEmpty()) {
-              IconButton(onClick = { showTracksDialog = true }, modifier = Modifier.size(34.dp)) {
-                Icon(
-                  Icons.Default.Subtitles,
-                  contentDescription = stringResource(R.string.player_tracks_title),
-                  tint = if (subtitleTrackItems.isNotEmpty() || externalSubtitle != null || audioTrackItems.size > 1) MaterialTheme.colorScheme.primary else Color.White,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-            }
-            if (!isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
-              IconButton(
-                onClick = {
-                  val vs = exoPlayer.videoSize
-                  val params =
-                    PlayerPipActionsHelper.buildPipParams(
-                      context = context,
-                      videoWidth = vs.width,
-                      videoHeight = vs.height,
-                      isPlaying = isPlaying,
-                    )
-                  runCatching { activity.enterPictureInPictureMode(params) }
-                },
-                modifier = Modifier.size(34.dp),
-              ) {
-                Icon(
-                  Icons.Default.PictureInPictureAlt,
-                  contentDescription = stringResource(R.string.player_pip),
-                  tint = Color.White,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-            }
-            if (!isAudioOnly && activity != null) {
-              IconButton(
-                onClick = {
-                  val isLandscape = activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                  activity.requestedOrientation =
-                    if (isLandscape) {
-                      ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                    } else {
-                      ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    }
-                },
-                modifier = Modifier.size(34.dp),
-              ) {
-                Icon(
-                  Icons.Default.ScreenRotation,
-                  contentDescription = stringResource(R.string.player_rotate),
-                  tint = Color.White,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-            }
-            IconButton(
-              onClick = {
-                isControlsLocked = true
-                controlsVisible = false
-                unlockHintVisible = true
-                showTopOverflowMenu = false
-              },
-              modifier = Modifier.size(34.dp),
-            ) {
-              Icon(
-                Icons.Default.Lock,
-                contentDescription = stringResource(R.string.player_lock_controls),
-                tint = Color.White,
-                modifier = Modifier.size(19.dp),
-              )
-            }
-            Box {
-              IconButton(onClick = { showTopOverflowMenu = true }, modifier = Modifier.size(34.dp)) {
-                Icon(
-                  Icons.Default.MoreVert,
-                  contentDescription = stringResource(R.string.action_more),
-                  tint = Color.White,
-                  modifier = Modifier.size(21.dp),
-                )
-              }
-              DropdownMenu(
-                expanded = showTopOverflowMenu,
-                onDismissRequest = { showTopOverflowMenu = false },
-              ) {
-                if (playlist.size > 1 || recentExternals.isNotEmpty()) {
-                  DropdownMenuItem(
-                    text = { Text(stringResource(R.string.player_playlist_title, playlist.size)) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
-                    onClick = {
-                      showTopOverflowMenu = false
-                      showPlaylistSheet = true
-                    },
+                val currentPlayCount = playCounts[itemKey] ?: 0
+                val subtitleMeta =
+                  listOfNotNull(
+                    if (playlist.size > 1) "${currentIndex + 1} / ${playlist.size}" else null,
+                    if (currentPlayCount > 1) stringResource(R.string.player_plays_count, currentPlayCount) else null,
+                  ).joinToString(" • ")
+                if (subtitleMeta.isNotEmpty()) {
+                  Text(
+                    text = subtitleMeta,
+                    color = Color.White.copy(alpha = 0.72f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
-                DropdownMenuItem(
-                  text = {
-                    val left = sleepTimerRemainingSec
-                    val label =
-                      if (left != null) {
-                        "${stringResource(R.string.player_sleep_timer)} (${PlayerTimerAndTrackHelper.formatSleepTimerRemaining(left)})"
-                      } else {
-                        stringResource(R.string.player_sleep_timer)
-                      }
-                    Text(label)
-                  },
-                  leadingIcon = {
-                    Icon(
-                      Icons.Default.Timer,
-                      contentDescription = null,
-                      tint = if (sleepTimerRemainingSec != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    )
-                  },
+              }
+              if (isLandscapeOverlay && !isAudioOnly) {
+                PlayerClockBatteryBadge(modifier = Modifier.padding(end = 4.dp))
+              }
+              if (!isAudioOnly || audioTrackItems.size > 1 || subtitleTrackItems.isNotEmpty()) {
+                IconButton(onClick = { showTracksDialog = true }, modifier = Modifier.size(38.dp)) {
+                  Icon(
+                    Icons.Default.Subtitles,
+                    contentDescription = stringResource(R.string.player_tracks_title),
+                    tint = if (subtitleTrackItems.isNotEmpty() || externalSubtitle != null || audioTrackItems.size > 1) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier.size(23.dp),
+                  )
+                }
+              }
+              if (!isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+                IconButton(
                   onClick = {
-                    showTopOverflowMenu = false
-                    showSleepTimerDialog = true
+                    val vs = exoPlayer.videoSize
+                    val params =
+                      PlayerPipActionsHelper.buildPipParams(
+                        context = context,
+                        activity = activity,
+                        title = item.fileName,
+                        videoWidth = vs.width,
+                        videoHeight = vs.height,
+                        isPlaying = isPlaying,
+                        isMuted = isMuted,
+                        hasPlaylist = playlist.size > 1,
+                        canPrev = prevIdx != null,
+                        canNext = nextIdx != null,
+                        preferredMode = pipControlMode,
+                        autoEnterEnabled = shouldAutoEnterPip,
+                      )
+                    runCatching { activity.enterPictureInPictureMode(params) }
                   },
-                )
-                DropdownMenuItem(
-                  text = {
-                    val label =
-                      if (volumeBoostPercent > 100) {
-                        "${stringResource(R.string.player_volume_boost)} (${VolumeBoostHelper.formatPercentLabel(volumeBoostPercent)})"
-                      } else {
-                        stringResource(R.string.player_volume_boost)
-                      }
-                    Text(label)
-                  },
-                  leadingIcon = {
-                    Icon(
-                      Icons.Default.GraphicEq,
-                      contentDescription = null,
-                      tint = if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.size(38.dp),
+                ) {
+                  Icon(
+                    Icons.Default.PictureInPictureAlt,
+                    contentDescription = stringResource(R.string.player_pip),
+                    tint = Color.White,
+                    modifier = Modifier.size(23.dp),
+                  )
+                }
+              }
+              if (playlist.size > 1 || recentExternals.isNotEmpty()) {
+                IconButton(onClick = { showPlaylistSheet = true }, modifier = Modifier.size(38.dp)) {
+                  Icon(
+                    Icons.AutoMirrored.Filled.QueueMusic,
+                    contentDescription = stringResource(R.string.player_playlist_title, playlist.size),
+                    tint = Color.White,
+                    modifier = Modifier.size(23.dp),
+                  )
+                }
+              }
+              Box {
+                IconButton(onClick = { showTopOverflowMenu = true }, modifier = Modifier.size(38.dp)) {
+                  Icon(
+                    Icons.Default.MoreVert,
+                    contentDescription = stringResource(R.string.action_more),
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp),
+                  )
+                }
+                DropdownMenu(
+                  expanded = showTopOverflowMenu,
+                  onDismissRequest = { showTopOverflowMenu = false },
+                ) {
+                  if (playlist.size > 1 || recentExternals.isNotEmpty()) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.player_playlist_title, playlist.size)) },
+                      leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
+                      onClick = {
+                        showTopOverflowMenu = false
+                        showPlaylistSheet = true
+                      },
                     )
-                  },
-                  onClick = {
-                    showTopOverflowMenu = false
-                    showVolumeBoostDialog = true
-                  },
-                )
-                DropdownMenuItem(
-                  text = {
-                    val label =
-                      if (bookmarks.isNotEmpty()) {
-                        "${stringResource(R.string.player_bookmarks_title)} (${bookmarks.size})"
-                      } else {
-                        stringResource(R.string.player_bookmarks_title)
-                      }
-                    Text(label)
-                  },
-                  leadingIcon = {
-                    Icon(
-                      Icons.Default.BookmarkAdd,
-                      contentDescription = null,
-                      tint = if (bookmarks.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    )
-                  },
-                  onClick = {
-                    showTopOverflowMenu = false
-                    showBookmarksDialog = true
-                  },
-                )
-                if (!isAudioOnly) {
+                  }
                   DropdownMenuItem(
                     text = {
-                      Text(
-                        stringResource(
-                          if (backgroundVideoAudioEnabled) {
-                            R.string.player_background_audio_on
-                          } else {
-                            R.string.player_background_audio_off
-                          },
-                        ),
-                      )
+                      val left = sleepTimerRemainingSec
+                      val label =
+                        if (left != null) {
+                          "${stringResource(R.string.player_sleep_timer)} (${PlayerTimerAndTrackHelper.formatSleepTimerRemaining(left)})"
+                        } else {
+                          stringResource(R.string.player_sleep_timer)
+                        }
+                      Text(label)
                     },
                     leadingIcon = {
                       Icon(
-                        Icons.Default.Headphones,
+                        Icons.Default.Timer,
                         contentDescription = null,
-                        tint = if (backgroundVideoAudioEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        tint = if (sleepTimerRemainingSec != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                       )
                     },
                     onClick = {
                       showTopOverflowMenu = false
-                      val next = !backgroundVideoAudioEnabled
-                      backgroundVideoAudioEnabled = next
-                      prefsStore.saveBackgroundVideoAudioEnabled(next)
-                      Toast.makeText(
-                        context,
-                        context.getString(
-                          if (next) R.string.player_background_audio_on else R.string.player_background_audio_off,
-                        ),
-                        Toast.LENGTH_SHORT,
-                      ).show()
+                      showSleepTimerDialog = true
                     },
                   )
-                }
-                if (onOpenDeviceFile != null) {
                   DropdownMenuItem(
-                    text = { Text(stringResource(R.string.player_open_device_file)) },
-                    leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                    text = {
+                      val label =
+                        if (volumeBoostPercent > 100) {
+                          "${stringResource(R.string.player_volume_boost)} (${VolumeBoostHelper.formatPercentLabel(volumeBoostPercent)})"
+                        } else {
+                          stringResource(R.string.player_volume_boost)
+                        }
+                      Text(label)
+                    },
+                    leadingIcon = {
+                      Icon(
+                        Icons.Default.GraphicEq,
+                        contentDescription = null,
+                        tint = if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                      )
+                    },
                     onClick = {
                       showTopOverflowMenu = false
-                      onOpenDeviceFile()
+                      showVolumeBoostDialog = true
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = {
+                      val label =
+                        if (bookmarks.isNotEmpty()) {
+                          "${stringResource(R.string.player_bookmarks_title)} (${bookmarks.size})"
+                        } else {
+                          stringResource(R.string.player_bookmarks_title)
+                        }
+                      Text(label)
+                    },
+                    leadingIcon = {
+                      Icon(
+                        Icons.Default.BookmarkAdd,
+                        contentDescription = null,
+                        tint = if (bookmarks.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                      )
+                    },
+                    onClick = {
+                      showTopOverflowMenu = false
+                      showBookmarksDialog = true
+                    },
+                  )
+                  if (!isAudioOnly) {
+                    DropdownMenuItem(
+                      text = {
+                        Text(
+                          stringResource(
+                            if (backgroundVideoAudioEnabled) {
+                              R.string.player_background_audio_on
+                            } else {
+                              R.string.player_background_audio_off
+                            },
+                          ),
+                        )
+                      },
+                      leadingIcon = {
+                        Icon(
+                          Icons.Default.Headphones,
+                          contentDescription = null,
+                          tint = if (backgroundVideoAudioEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                      },
+                      onClick = {
+                        showTopOverflowMenu = false
+                        val next = !backgroundVideoAudioEnabled
+                        backgroundVideoAudioEnabled = next
+                        prefsStore.saveBackgroundVideoAudioEnabled(next)
+                        Toast.makeText(
+                          context,
+                          context.getString(
+                            if (next) R.string.player_background_audio_on else R.string.player_background_audio_off,
+                          ),
+                          Toast.LENGTH_SHORT,
+                        ).show()
+                      },
+                    )
+                  }
+                  if (!isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    DropdownMenuItem(
+                      text = {
+                        val modeText =
+                          when (pipControlMode) {
+                            PipControlMode.SEEK -> stringResource(R.string.player_pip_mode_seek)
+                            PipControlMode.PLAYLIST -> stringResource(R.string.player_pip_mode_playlist)
+                            PipControlMode.MUTE_AND_SKIP -> stringResource(R.string.player_pip_mode_mute)
+                          }
+                        Text(stringResource(R.string.player_pip_mode_label, modeText))
+                      },
+                      leadingIcon = {
+                        Icon(Icons.Default.PictureInPictureAlt, contentDescription = null)
+                      },
+                      onClick = {
+                        val nextMode = pipControlMode.next()
+                        pipControlMode = nextMode
+                        prefsStore.savePipControlMode(nextMode)
+                      },
+                    )
+                  }
+                  if (onOpenDeviceFile != null) {
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.player_open_device_file)) },
+                      leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                      onClick = {
+                        showTopOverflowMenu = false
+                        onOpenDeviceFile()
+                      },
+                    )
+                  }
+                  HorizontalDivider()
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_share)) },
+                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                    onClick = {
+                      showTopOverflowMenu = false
+                      onShare()
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_open_external_player)) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+                    onClick = {
+                      showTopOverflowMenu = false
+                      onDismiss()
+                      onOpenExternal()
                     },
                   )
                 }
-                HorizontalDivider()
-                DropdownMenuItem(
-                  text = { Text(stringResource(R.string.action_share)) },
-                  leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+              }
+            }
+
+            // Row 2: circular quick-action chips (Rotate / Mute / Background / Speed / toggle chevron + animated extras)
+            val chipBorderInactive = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
+            val chipBorderActive = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f))
+            Row(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .horizontalScroll(rememberScrollState())
+                  .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = if (isLandscapeOverlay) 0.dp else 2.dp,
+                    bottom = if (isLandscapeOverlay) 2.dp else 4.dp,
+                  ),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(chipGap),
+            ) {
+              if (!isAudioOnly && activity != null) {
+                Surface(
+                  color = Color.White.copy(alpha = 0.14f),
+                  shape = CircleShape,
+                  border = chipBorderInactive,
+                  modifier = Modifier.size(chipSize),
                   onClick = {
-                    showTopOverflowMenu = false
-                    onShare()
+                    val isLandscape = activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    activity.requestedOrientation =
+                      if (isLandscape) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                      } else {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                      }
                   },
-                )
-                DropdownMenuItem(
-                  text = { Text(stringResource(R.string.action_open_external_player)) },
-                  leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                      Icons.Default.ScreenRotation,
+                      contentDescription = stringResource(R.string.player_rotate),
+                      tint = Color.White,
+                      modifier = Modifier.size(chipRotateIconSize),
+                    )
+                  }
+                }
+              }
+              Surface(
+                color = if (isMuted) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
+                shape = CircleShape,
+                border = if (isMuted) chipBorderActive else chipBorderInactive,
+                modifier = Modifier.size(chipSize),
+                onClick = {
+                  isMuted = !isMuted
+                  exoPlayer.volume = if (isMuted) 0f else 1f
+                },
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = stringResource(R.string.player_mute),
+                    tint = Color.White,
+                    modifier = Modifier.size(chipIconSize),
+                  )
+                }
+              }
+              if (!isAudioOnly) {
+                Surface(
+                  color = if (backgroundVideoAudioEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
+                  shape = CircleShape,
+                  border = if (backgroundVideoAudioEnabled) chipBorderActive else chipBorderInactive,
+                  modifier = Modifier.size(chipSize),
                   onClick = {
-                    showTopOverflowMenu = false
-                    onDismiss()
-                    onOpenExternal()
+                    val next = !backgroundVideoAudioEnabled
+                    backgroundVideoAudioEnabled = next
+                    prefsStore.saveBackgroundVideoAudioEnabled(next)
+                    Toast.makeText(
+                      context,
+                      context.getString(
+                        if (next) R.string.player_background_audio_on else R.string.player_background_audio_off,
+                      ),
+                      Toast.LENGTH_SHORT,
+                    ).show()
                   },
-                )
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                      Icons.Default.Headphones,
+                      contentDescription = stringResource(
+                        if (backgroundVideoAudioEnabled) R.string.player_background_audio_on else R.string.player_background_audio_off,
+                      ),
+                      tint = Color.White,
+                      modifier = Modifier.size(chipIconSize),
+                    )
+                  }
+                }
+              }
+              Surface(
+                color = if (playbackSpeed != 1f) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
+                shape = CircleShape,
+                border = if (playbackSpeed != 1f) chipBorderActive else chipBorderInactive,
+                modifier = Modifier.size(chipSize),
+                onClick = { showSpeedDialog = true },
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Text(
+                    text = PlayerSpeedHelper.formatSpeedLabel(playbackSpeed).uppercase(),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                  )
+                }
+              }
+              // Pinned right after 1X so collapsing stays one tap away without scrolling
+              Surface(
+                color = Color.White.copy(alpha = 0.14f),
+                shape = CircleShape,
+                border = chipBorderInactive,
+                modifier = Modifier.size(chevronSize),
+                onClick = { quickChipsExpanded = !quickChipsExpanded },
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector =
+                      if (quickChipsExpanded) {
+                        Icons.AutoMirrored.Filled.KeyboardArrowLeft
+                      } else {
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight
+                      },
+                    contentDescription = stringResource(R.string.action_more),
+                    tint = Color.White,
+                    modifier = Modifier.size(if (isLandscapeOverlay) 16.dp else 18.dp),
+                  )
+                }
+              }
+              AnimatedVisibility(
+                visible = quickChipsExpanded,
+                enter = fadeIn() + expandHorizontally(expandFrom = Alignment.Start),
+                exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.Start),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(chipGap),
+                ) {
+                  Surface(
+                    color = if (repeatCycle != RepeatCycle.OFF) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
+                    shape = CircleShape,
+                    border = if (repeatCycle != RepeatCycle.OFF) chipBorderActive else chipBorderInactive,
+                    modifier = Modifier.size(chipSize),
+                    onClick = {
+                      val nextCycle = repeatCycle.next()
+                      repeatCycle = nextCycle
+                      prefsStore.saveRepeatCycle(nextCycle)
+                      exoPlayer.repeatMode = if (nextCycle == RepeatCycle.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                    },
+                  ) {
+                    Box(contentAlignment = Alignment.Center) {
+                      Icon(
+                        imageVector = if (repeatCycle == RepeatCycle.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                        contentDescription =
+                          when (repeatCycle) {
+                            RepeatCycle.OFF -> stringResource(R.string.player_repeat_off)
+                            RepeatCycle.ALL -> stringResource(R.string.player_repeat_all)
+                            RepeatCycle.ONE -> stringResource(R.string.player_repeat_one)
+                          },
+                        tint = Color.White,
+                        modifier = Modifier.size(chipIconSize),
+                      )
+                    }
+                  }
+                  if (playlist.size > 1) {
+                    Surface(
+                      color = if (shuffleEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
+                      shape = CircleShape,
+                      border = if (shuffleEnabled) chipBorderActive else chipBorderInactive,
+                      modifier = Modifier.size(chipSize),
+                      onClick = {
+                        val nextShuffle = !shuffleEnabled
+                        shuffleEnabled = nextShuffle
+                        prefsStore.saveShuffleEnabled(nextShuffle)
+                      },
+                    ) {
+                      Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                          Icons.Default.Shuffle,
+                          contentDescription = stringResource(R.string.player_shuffle),
+                          tint = Color.White,
+                          modifier = Modifier.size(chipIconSize),
+                        )
+                      }
+                    }
+                  }
+                  val sleepLeft = sleepTimerRemainingSec
+                  Surface(
+                    color = if (sleepLeft != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(chipCornerRadius),
+                    border = if (sleepLeft != null) chipBorderActive else chipBorderInactive,
+                    modifier = Modifier.height(chipSize),
+                    onClick = { showSleepTimerDialog = true },
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = if (sleepLeft != null) 10.dp else if (isLandscapeOverlay) 7.dp else 9.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                      Icon(
+                        Icons.Default.Timer,
+                        contentDescription = stringResource(R.string.player_sleep_timer),
+                        tint = Color.White,
+                        modifier = Modifier.size(if (isLandscapeOverlay) 17.dp else 19.dp),
+                      )
+                      if (sleepLeft != null) {
+                        Text(
+                          text = PlayerTimerAndTrackHelper.formatSleepTimerRemaining(sleepLeft),
+                          color = Color.White,
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          maxLines = 1,
+                        )
+                      }
+                    }
+                  }
+                  if (!isAudioOnly && onCutRange != null) {
+                    val abActive = markAMs != null || markBMs != null
+                    Surface(
+                      color = if (abActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
+                      shape = RoundedCornerShape(chipCornerRadius),
+                      border = if (abActive) chipBorderActive else chipBorderInactive,
+                      modifier = Modifier.height(chipSize),
+                      onClick = { showAbCutDialog = true },
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(horizontal = if (abActive) 10.dp else if (isLandscapeOverlay) 7.dp else 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                      ) {
+                        Icon(
+                          Icons.Default.ContentCut,
+                          contentDescription = stringResource(R.string.player_ab_cut),
+                          tint = Color.White,
+                          modifier = Modifier.size(if (isLandscapeOverlay) 16.dp else 18.dp),
+                        )
+                        if (abActive) {
+                          Text(
+                            text = if (markBMs != null) "A–B" else "A",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                          )
+                        }
+                      }
+                    }
+                  }
+                  val boostActive = volumeBoostPercent > 100
+                  Surface(
+                    color = if (boostActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(chipCornerRadius),
+                    border = if (boostActive) chipBorderActive else chipBorderInactive,
+                    modifier = Modifier.height(chipSize),
+                    onClick = { showVolumeBoostDialog = true },
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = if (boostActive) 10.dp else if (isLandscapeOverlay) 7.dp else 9.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                      Icon(
+                        Icons.Default.GraphicEq,
+                        contentDescription = stringResource(R.string.player_volume_boost),
+                        tint = Color.White,
+                        modifier = Modifier.size(if (isLandscapeOverlay) 17.dp else 19.dp),
+                      )
+                      if (boostActive) {
+                        Text(
+                          text = VolumeBoostHelper.formatPercentLabel(volumeBoostPercent),
+                          color = Color.White,
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          maxLines = 1,
+                        )
+                      }
+                    }
+                  }
+                  val hasBookmarks = bookmarks.isNotEmpty()
+                  Surface(
+                    color = if (hasBookmarks) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(chipCornerRadius),
+                    border = if (hasBookmarks) chipBorderActive else chipBorderInactive,
+                    modifier = Modifier.height(chipSize),
+                    onClick = { showBookmarksDialog = true },
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = if (hasBookmarks) 10.dp else if (isLandscapeOverlay) 7.dp else 9.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                      Icon(
+                        Icons.Default.BookmarkAdd,
+                        contentDescription = stringResource(R.string.player_bookmarks_title),
+                        tint = Color.White,
+                        modifier = Modifier.size(if (isLandscapeOverlay) 17.dp else 19.dp),
+                      )
+                      if (hasBookmarks) {
+                        Text(
+                          text = "${bookmarks.size}",
+                          color = Color.White,
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          maxLines = 1,
+                        )
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -1737,232 +2205,73 @@ fun InAppMediaPlayerDialog(
             modifier =
               Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 56.dp, start = 14.dp, end = 14.dp),
+                .padding(top = if (isLandscapeOverlay) 76.dp else 104.dp, start = 14.dp, end = 14.dp),
           )
 
-          // Center playback controls
-          Row(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            if (playlist.size > 1) {
-              IconButton(
-                onClick = { prevIdx?.let { onSelectItem(playlist[it]) } },
-                enabled = prevIdx != null,
-                modifier = Modifier.size(44.dp),
-              ) {
-                Icon(
-                  Icons.Default.SkipPrevious,
-                  contentDescription = stringResource(R.string.player_previous),
-                  tint = if (prevIdx != null) Color.White else Color.White.copy(alpha = 0.3f),
-                  modifier = Modifier.size(32.dp),
-                )
-              }
-            }
-            IconButton(
+          // Right-side floating screenshot button (keeps video center unobstructed)
+          if (!isAudioOnly) {
+            Surface(
+              color = Color.Black.copy(alpha = 0.36f),
+              shape = CircleShape,
+              modifier =
+                Modifier
+                  .align(Alignment.CenterEnd)
+                  .padding(end = 12.dp)
+                  .size(40.dp),
               onClick = {
-                val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                exoPlayer.seekTo(target)
-                currentPositionMs = target
-              },
-              modifier = Modifier.size(44.dp),
-            ) {
-              Icon(Icons.Default.Replay10, contentDescription = rewindLabel, tint = Color.White, modifier = Modifier.size(32.dp))
-            }
-            if (isBuffering) {
-              CircularProgressIndicator(color = Color.White, modifier = Modifier.size(48.dp))
-            } else {
-              Surface(
-                color = Color.White.copy(alpha = 0.22f),
-                shape = CircleShape,
-                modifier = Modifier.size(64.dp),
-              ) {
-                IconButton(
-                  onClick = {
-                    if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                      exoPlayer.seekTo(0L)
-                      exoPlayer.play()
-                    } else if (exoPlayer.isPlaying) {
-                      exoPlayer.pause()
-                    } else {
-                      exoPlayer.play()
-                    }
-                  },
-                  modifier = Modifier.fillMaxSize(),
-                ) {
-                  Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(38.dp),
-                  )
+                if (!isCapturingScreenshot) {
+                  isCapturingScreenshot = true
+                  val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                  coroutineScope.launch {
+                    val res =
+                      PlayerScreenshotHelper.captureAndSaveFrame(
+                        context = context,
+                        contentUri = item.contentUri,
+                        positionMs = pos,
+                        sourceFileName = item.fileName,
+                      )
+                    isCapturingScreenshot = false
+                    seekHintText = if (res.isSuccess) screenshotSavedText else screenshotFailedText
+                  }
                 }
-              }
-            }
-            IconButton(
-              onClick = {
-                val maxDur = exoPlayer.duration.coerceAtLeast(0L)
-                val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(if (maxDur > 0L) maxDur else Long.MAX_VALUE)
-                exoPlayer.seekTo(target)
-                currentPositionMs = target
               },
-              modifier = Modifier.size(44.dp),
             ) {
-              Icon(Icons.Default.Forward10, contentDescription = forwardLabel, tint = Color.White, modifier = Modifier.size(32.dp))
-            }
-            if (playlist.size > 1) {
-              IconButton(
-                onClick = { nextIdx?.let { onSelectItem(playlist[it]) } },
-                enabled = nextIdx != null,
-                modifier = Modifier.size(44.dp),
-              ) {
+              Box(contentAlignment = Alignment.Center) {
                 Icon(
-                  Icons.Default.SkipNext,
-                  contentDescription = stringResource(R.string.player_next),
-                  tint = if (nextIdx != null) Color.White else Color.White.copy(alpha = 0.3f),
-                  modifier = Modifier.size(32.dp),
+                  Icons.Default.PhotoCamera,
+                  contentDescription = stringResource(R.string.player_screenshot),
+                  tint = Color.White.copy(alpha = 0.92f),
+                  modifier = Modifier.size(20.dp),
                 )
               }
             }
           }
 
-          // Bottom seekbar & quick controls
+          // Bottom seekbar & main controls (Lock / Prev / Play-Pause / Next / Resize)
           Column(
             modifier =
               Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = if (isLandscapeOverlay) 4.dp else 10.dp),
           ) {
-            if (!isAudioOnly) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Surface(
-                  color = Color.White.copy(alpha = 0.14f),
-                  shape = RoundedCornerShape(14.dp),
-                  onClick = {
-                    if (!isCapturingScreenshot) {
-                      isCapturingScreenshot = true
-                      val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                      coroutineScope.launch {
-                        val res =
-                          PlayerScreenshotHelper.captureAndSaveFrame(
-                            context = context,
-                            contentUri = item.contentUri,
-                            positionMs = pos,
-                            sourceFileName = item.fileName,
-                          )
-                        isCapturingScreenshot = false
-                        seekHintText = if (res.isSuccess) screenshotSavedText else screenshotFailedText
-                      }
-                    }
-                  },
-                ) {
-                  Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                  ) {
-                    Icon(
-                      Icons.Default.PhotoCamera,
-                      contentDescription = stringResource(R.string.player_screenshot),
-                      tint = Color.White,
-                      modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                      text = stringResource(R.string.player_screenshot),
-                      color = Color.White,
-                      style = MaterialTheme.typography.labelSmall,
-                    )
-                  }
+            // Optional active status badges (sleep timer / A→B range) above the seek row
+            val activeAbLabel =
+              if (!isAudioOnly && (markAMs != null || markBMs != null)) {
+                when {
+                  markAMs != null && markBMs != null ->
+                    "${AbRangeHelper.formatMark(markAMs)}–${AbRangeHelper.formatMark(markBMs)}"
+                  else -> "A: ${AbRangeHelper.formatMark(markAMs ?: 0L)}"
                 }
-                if (onCutRange != null) {
-                  Spacer(modifier = Modifier.size(6.dp))
-                  val abLabel =
-                    when {
-                      markAMs != null && markBMs != null ->
-                        "${AbRangeHelper.formatMark(markAMs)}–${AbRangeHelper.formatMark(markBMs)}"
-                      markAMs != null -> "A: ${AbRangeHelper.formatMark(markAMs)}"
-                      else -> stringResource(R.string.player_ab_cut)
-                    }
-                  Surface(
-                    color =
-                      if (markAMs != null || markBMs != null) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
-                      } else {
-                        Color.White.copy(alpha = 0.14f)
-                      },
-                    shape = RoundedCornerShape(14.dp),
-                    onClick = { showAbCutDialog = true },
-                  ) {
-                    Row(
-                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                      Icon(
-                        Icons.Default.ContentCut,
-                        contentDescription = stringResource(R.string.player_ab_cut),
-                        tint = Color.White,
-                        modifier = Modifier.size(15.dp),
-                      )
-                      Text(
-                        text = abLabel,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                      )
-                    }
-                  }
-                }
+              } else {
+                null
               }
-            }
-            val sliderPosition = if (isSeeking) seekSliderValue else currentPositionMs.toFloat()
-            val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
-            if (isSeeking && !isAudioOnly && !StreamPlaybackHelper.isStreamItemId(item.id)) {
-              PlayerSeekThumbnailPopup(
-                contentUri = item.contentUri,
-                positionMs = seekSliderValue.toLong(),
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp),
-              )
-            }
-            Slider(
-              value = sliderPosition.coerceIn(0f, sliderMax),
-              valueRange = 0f..sliderMax,
-              onValueChange = { next ->
-                isSeeking = true
-                seekSliderValue = next
-              },
-              onValueChangeFinished = {
-                val target = seekSliderValue.toLong()
-                exoPlayer.seekTo(target)
-                currentPositionMs = target
-                isSeeking = false
-              },
-              colors =
-                SliderDefaults.colors(
-                  thumbColor = Color.White,
-                  activeTrackColor = MaterialTheme.colorScheme.primary,
-                  inactiveTrackColor = Color.White.copy(alpha = 0.35f),
-                ),
-            )
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+            if (sleepTimerRemainingSec != null || activeAbLabel != null) {
               Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Text(
-                  text = "${PlayerFormatHelper.formatPlayerTimeMs(if (isSeeking) seekSliderValue.toLong() else currentPositionMs)} / ${PlayerFormatHelper.formatPlayerTimeMs(durationMs)}",
-                  color = Color.White,
-                  style = MaterialTheme.typography.labelMedium,
-                )
                 sleepTimerRemainingSec?.let { left ->
                   Surface(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
@@ -1973,104 +2282,196 @@ fun InAppMediaPlayerDialog(
                       text = PlayerTimerAndTrackHelper.formatSleepTimerRemaining(left),
                       color = Color.White,
                       style = MaterialTheme.typography.labelSmall,
-                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                   }
                 }
-              }
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(0.dp),
-              ) {
-                Surface(
-                  color = Color.White.copy(alpha = 0.16f),
-                  shape = RoundedCornerShape(14.dp),
-                  onClick = { showSpeedDialog = true },
-                ) {
-                  Text(
-                    text = PlayerSpeedHelper.formatSpeedLabel(playbackSpeed),
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                  )
-                }
-                if (playlist.size > 1) {
-                  IconButton(
-                    onClick = {
-                      val nextShuffle = !shuffleEnabled
-                      shuffleEnabled = nextShuffle
-                      prefsStore.saveShuffleEnabled(nextShuffle)
-                    },
-                    modifier = Modifier.size(34.dp),
+                if (activeAbLabel != null) {
+                  Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                    shape = RoundedCornerShape(10.dp),
+                    onClick = { showAbCutDialog = true },
                   ) {
-                    Icon(
-                      imageVector = Icons.Default.Shuffle,
-                      contentDescription = stringResource(R.string.player_shuffle),
-                      tint = if (shuffleEnabled) MaterialTheme.colorScheme.primary else Color.White,
-                      modifier = Modifier.size(20.dp),
-                    )
-                  }
-                }
-                IconButton(
-                  onClick = {
-                    val nextCycle = repeatCycle.next()
-                    repeatCycle = nextCycle
-                    prefsStore.saveRepeatCycle(nextCycle)
-                    exoPlayer.repeatMode = if (nextCycle == RepeatCycle.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                  },
-                  modifier = Modifier.size(34.dp),
-                ) {
-                  Icon(
-                    imageVector = if (repeatCycle == RepeatCycle.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                    contentDescription =
-                      when (repeatCycle) {
-                        RepeatCycle.OFF -> stringResource(R.string.player_repeat_off)
-                        RepeatCycle.ALL -> stringResource(R.string.player_repeat_all)
-                        RepeatCycle.ONE -> stringResource(R.string.player_repeat_one)
-                      },
-                    tint = if (repeatCycle != RepeatCycle.OFF) MaterialTheme.colorScheme.primary else Color.White,
-                    modifier = Modifier.size(20.dp),
-                  )
-                }
-                IconButton(
-                  onClick = {
-                    isMuted = !isMuted
-                    exoPlayer.volume = if (isMuted) 0f else 1f
-                  },
-                  modifier = Modifier.size(34.dp),
-                ) {
-                  Icon(
-                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = stringResource(R.string.player_mute),
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                  )
-                }
-                if (!isAudioOnly) {
-                  IconButton(
-                    onClick = {
-                      val nextMode =
-                        when (resizeMode) {
-                          AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                          AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                          else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        }
-                      resizeMode = nextMode
-                      prefsStore.saveResizeModeCode(PlaybackPreferencesStore.frameModeToResizeCode(nextMode))
-                    },
-                    modifier = Modifier.size(34.dp),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Default.AspectRatio,
-                      contentDescription = stringResource(R.string.player_resize),
-                      tint = Color.White,
-                      modifier = Modifier.size(20.dp),
+                    Text(
+                      text = activeAbLabel,
+                      color = Color.White,
+                      style = MaterialTheme.typography.labelSmall,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                   }
                 }
               }
             }
-            Spacer(modifier = Modifier.height(4.dp))
+
+            val sliderPosition = if (isSeeking) seekSliderValue else currentPositionMs.toFloat()
+            val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
+            val scrubFraction = (sliderPosition / sliderMax).coerceIn(0f, 1f)
+            if (isSeeking && !isAudioOnly && !StreamPlaybackHelper.isStreamItemId(item.id)) {
+              Box(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                PlayerSeekThumbnailPopup(
+                  contentUri = item.contentUri,
+                  positionMs = seekSliderValue.toLong(),
+                  currentPositionMs = currentPositionMs,
+                  modifier =
+                    Modifier.align(
+                      androidx.compose.ui.BiasAlignment(
+                        horizontalBias = (scrubFraction * 2f - 1f).coerceIn(-0.85f, 0.85f),
+                        verticalBias = 0f,
+                      ),
+                    ),
+                )
+              }
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Text(
+                text = PlayerFormatHelper.formatPlayerTimeMs(if (isSeeking) seekSliderValue.toLong() else currentPositionMs),
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+              )
+              val bookmarkFractions =
+                remember(bookmarks, durationMs) {
+                  computeNormalizedMarkerFractions(bookmarks.map { it.positionMs }, durationMs)
+                }
+              val markAFraction = markAMs?.takeIf { durationMs > 0L }?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
+              val markBFraction = markBMs?.takeIf { durationMs > 0L }?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
+              PlayerCircularSeekBar(
+                value = sliderPosition.coerceIn(0f, sliderMax),
+                valueRange = 0f..sliderMax,
+                onValueChange = { next ->
+                  isSeeking = true
+                  seekSliderValue = next
+                },
+                onValueChangeFinished = {
+                  val target = seekSliderValue.toLong()
+                  exoPlayer.seekTo(target)
+                  currentPositionMs = target
+                  isSeeking = false
+                },
+                markerFractions = bookmarkFractions,
+                highlightStartFraction = markAFraction,
+                highlightEndFraction = markBFraction,
+                modifier = Modifier.weight(1f),
+              )
+              Text(
+                text = PlayerFormatHelper.formatPlayerTimeMs(durationMs),
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+              )
+            }
+            Spacer(modifier = Modifier.height(if (isLandscapeOverlay) 2.dp else 6.dp))
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(bottom = if (isLandscapeOverlay) 0.dp else 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+              IconButton(
+                onClick = {
+                  isControlsLocked = true
+                  controlsVisible = false
+                  unlockHintVisible = true
+                  showTopOverflowMenu = false
+                },
+                modifier = Modifier.size(sideBtnSize),
+              ) {
+                Icon(
+                  Icons.Outlined.Lock,
+                  contentDescription = stringResource(R.string.player_lock_controls),
+                  tint = Color.White,
+                  modifier = Modifier.size(sideIconSize),
+                )
+              }
+              IconButton(
+                onClick = { prevIdx?.let { onSelectItem(playlist[it]) } },
+                enabled = prevIdx != null,
+                modifier = Modifier.size(navBtnSize),
+              ) {
+                Icon(
+                  Icons.Default.SkipPrevious,
+                  contentDescription = stringResource(R.string.player_previous),
+                  tint = if (prevIdx != null) Color.White else Color.White.copy(alpha = 0.3f),
+                  modifier = Modifier.size(navIconSize),
+                )
+              }
+              if (isBuffering) {
+                Box(modifier = Modifier.size(playCircleSize), contentAlignment = Alignment.Center) {
+                  CircularProgressIndicator(color = Color.White, modifier = Modifier.size(if (isLandscapeOverlay) 36.dp else 44.dp))
+                }
+              } else {
+                Surface(
+                  color = Color.Black.copy(alpha = 0.25f),
+                  shape = CircleShape,
+                  border = BorderStroke(2.dp, Color.White),
+                  modifier = Modifier.size(playCircleSize),
+                ) {
+                  IconButton(
+                    onClick = {
+                      if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                        exoPlayer.seekTo(0L)
+                        exoPlayer.play()
+                      } else if (exoPlayer.isPlaying) {
+                        exoPlayer.pause()
+                      } else {
+                        exoPlayer.play()
+                      }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                  ) {
+                    Icon(
+                      imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                      contentDescription = if (isPlaying) "Pause" else "Play",
+                      tint = Color.White,
+                      modifier = Modifier.size(playIconSize),
+                    )
+                  }
+                }
+              }
+              IconButton(
+                onClick = { nextIdx?.let { onSelectItem(playlist[it]) } },
+                enabled = nextIdx != null,
+                modifier = Modifier.size(navBtnSize),
+              ) {
+                Icon(
+                  Icons.Default.SkipNext,
+                  contentDescription = stringResource(R.string.player_next),
+                  tint = if (nextIdx != null) Color.White else Color.White.copy(alpha = 0.3f),
+                  modifier = Modifier.size(navIconSize),
+                )
+              }
+              if (!isAudioOnly) {
+                IconButton(
+                  onClick = {
+                    val nextMode =
+                      when (resizeMode) {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                      }
+                    resizeMode = nextMode
+                    prefsStore.saveResizeModeCode(PlaybackPreferencesStore.frameModeToResizeCode(nextMode))
+                    seekHintText =
+                      when (nextMode) {
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> resizeZoomText
+                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> resizeFillText
+                        else -> resizeFitText
+                      }
+                  },
+                  modifier = Modifier.size(sideBtnSize),
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.AspectRatio,
+                    contentDescription = stringResource(R.string.player_resize),
+                    tint = Color.White,
+                    modifier = Modifier.size(sideIconSize),
+                  )
+                }
+              } else {
+                Spacer(modifier = Modifier.size(sideBtnSize))
+              }
+            }
           }
         }
       }
@@ -2083,7 +2484,7 @@ fun InAppMediaPlayerDialog(
           Modifier
             .align(Alignment.TopCenter)
             .safeDrawingPadding()
-            .padding(top = if (controlsVisible) 58.dp else 18.dp),
+            .padding(top = if (controlsVisible) (if (isLandscapeOverlay) 78.dp else 106.dp) else 18.dp),
       ) {
         Surface(
           color = Color.Black.copy(alpha = 0.72f),
@@ -2107,7 +2508,7 @@ fun InAppMediaPlayerDialog(
           Modifier
             .align(Alignment.BottomCenter)
             .safeDrawingPadding()
-            .padding(bottom = if (controlsVisible) 104.dp else 28.dp),
+            .padding(bottom = if (controlsVisible) (if (isLandscapeOverlay) 96.dp else 128.dp) else 28.dp),
       ) {
         val resumedAt = resumedFromMs ?: 0L
         Surface(

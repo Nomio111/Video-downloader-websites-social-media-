@@ -109,4 +109,32 @@ class PlayerControlsHelperTest {
     assertEquals(16 to 9, PlayerPipActionsHelper.computeSafeAspectRatio(3000, 500))
     assertEquals(16 to 9, PlayerPipActionsHelper.computeSafeAspectRatio(300, 1200))
   }
+
+  @Test
+  fun pipResolveActionCommands_adaptsToMaxActionsAndPreset() {
+    assertEquals(
+      listOf(PlayerPipActionsHelper.CMD_PREV, PlayerPipActionsHelper.CMD_REWIND_10, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_FORWARD_10, PlayerPipActionsHelper.CMD_NEXT),
+      PlayerPipActionsHelper.resolveActionCommands(maxActions = 5, hasPlaylist = true, preferredMode = PipControlMode.SEEK),
+    )
+    assertEquals(
+      listOf(PlayerPipActionsHelper.CMD_PREV, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_NEXT, PlayerPipActionsHelper.CMD_TOGGLE_MUTE),
+      PlayerPipActionsHelper.resolveActionCommands(maxActions = 4, hasPlaylist = true, preferredMode = PipControlMode.SEEK),
+    )
+    assertEquals(
+      listOf(PlayerPipActionsHelper.CMD_REWIND_10, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_FORWARD_10, PlayerPipActionsHelper.CMD_TOGGLE_MUTE),
+      PlayerPipActionsHelper.resolveActionCommands(maxActions = 4, hasPlaylist = false, preferredMode = PipControlMode.SEEK),
+    )
+    assertEquals(
+      listOf(PlayerPipActionsHelper.CMD_PREV, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_NEXT),
+      PlayerPipActionsHelper.resolveActionCommands(maxActions = 3, hasPlaylist = true, preferredMode = PipControlMode.PLAYLIST),
+    )
+    assertEquals(
+      listOf(PlayerPipActionsHelper.CMD_TOGGLE_MUTE, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_FORWARD_10),
+      PlayerPipActionsHelper.resolveActionCommands(maxActions = 3, hasPlaylist = true, preferredMode = PipControlMode.MUTE_AND_SKIP),
+    )
+    assertEquals(
+      listOf(PlayerPipActionsHelper.CMD_REWIND_10, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_FORWARD_10),
+      PlayerPipActionsHelper.resolveActionCommands(maxActions = 3, hasPlaylist = false, preferredMode = PipControlMode.PLAYLIST),
+    )
+  }
 }

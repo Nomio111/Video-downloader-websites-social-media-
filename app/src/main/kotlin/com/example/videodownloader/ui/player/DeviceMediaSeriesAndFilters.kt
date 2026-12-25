@@ -29,6 +29,8 @@ object SeriesGrouper {
       Regex("""(?i)[.\s_\-\[\(]+S\d{1,2}\s*E\d{1,3}(?:$|[.\s_\-\]\)])"""),
       Regex("""(?i)[.\s_\-\[\(]+\d{1,2}x\d{1,3}(?:$|[.\s_\-\]\)])"""),
       Regex("""(?i)[.\s_\-\[\(]+(?:EP|E|Episode|Серия|серия|Сер|выпуск)\.?\s*\d{1,3}(?:$|[.\s_\-\]\)])"""),
+      // Anime release style: "Title - 04 [1080p]" or "Title - 12v2" (requires dash separator & <=3 digits).
+      Regex("""(?i)\s+[-–—]\s*\d{1,3}(?:v\d)?(?:$|[.\s_\-\[\(])"""),
     )
 
   fun extractSeriesTitle(rawTitle: String): String? {
@@ -43,6 +45,9 @@ object SeriesGrouper {
     }
     return null
   }
+
+  fun extractSeriesKey(rawTitle: String): String? =
+    extractSeriesTitle(rawTitle)?.lowercase(Locale.US)
 
   fun groupSeries(
     items: List<DeviceMediaItem>,

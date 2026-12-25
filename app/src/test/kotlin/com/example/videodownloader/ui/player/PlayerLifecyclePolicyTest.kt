@@ -210,4 +210,57 @@ class PlayerLifecyclePolicyTest {
       ),
     )
   }
+
+  @Test
+  fun miniPlayerPolicy_minimizesOnlyWhenActiveAndBackgroundAllowed() {
+    assertTrue(
+      PlayerLifecyclePolicy.shouldMinimizeOnDismiss(
+        hasError = false,
+        isAudioOnly = true,
+        backgroundVideoAudioEnabled = false,
+        isPlaying = true,
+        playWhenReady = true,
+      ),
+    )
+    assertTrue(
+      PlayerLifecyclePolicy.shouldMinimizeOnDismiss(
+        hasError = false,
+        isAudioOnly = false,
+        backgroundVideoAudioEnabled = true,
+        isPlaying = false,
+        playWhenReady = true,
+      ),
+    )
+    assertFalse(
+      PlayerLifecyclePolicy.shouldMinimizeOnDismiss(
+        hasError = false,
+        isAudioOnly = false,
+        backgroundVideoAudioEnabled = false,
+        isPlaying = true,
+        playWhenReady = true,
+      ),
+    )
+    assertFalse(
+      PlayerLifecyclePolicy.shouldMinimizeOnDismiss(
+        hasError = false,
+        isAudioOnly = true,
+        backgroundVideoAudioEnabled = true,
+        isPlaying = false,
+        playWhenReady = false,
+      ),
+    )
+    assertFalse(
+      PlayerLifecyclePolicy.shouldMinimizeOnDismiss(
+        hasError = true,
+        isAudioOnly = true,
+        backgroundVideoAudioEnabled = true,
+        isPlaying = true,
+        playWhenReady = true,
+      ),
+    )
+    assertTrue(PlayerLifecyclePolicy.shouldShowMiniPlayer(hasCurrentItem = true, hasError = false, isMinimizedToMiniPlayer = true))
+    assertFalse(PlayerLifecyclePolicy.shouldShowMiniPlayer(hasCurrentItem = false, hasError = false, isMinimizedToMiniPlayer = true))
+    assertFalse(PlayerLifecyclePolicy.shouldShowMiniPlayer(hasCurrentItem = true, hasError = true, isMinimizedToMiniPlayer = true))
+    assertFalse(PlayerLifecyclePolicy.shouldShowMiniPlayer(hasCurrentItem = true, hasError = false, isMinimizedToMiniPlayer = false))
+  }
 }

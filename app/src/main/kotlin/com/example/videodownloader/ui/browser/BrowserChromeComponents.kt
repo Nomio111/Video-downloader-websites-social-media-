@@ -76,6 +76,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -188,6 +189,7 @@ import kotlinx.coroutines.delay
 internal fun BrowserToolbar(
   addressInput: String,
   isLoading: Boolean,
+  isIncognito: Boolean = false,
   isOnStartPage: Boolean,
   canGoBack: Boolean,
   canGoForward: Boolean,
@@ -252,16 +254,27 @@ internal fun BrowserToolbar(
           )
         },
         leadingIcon =
-          if (isOnStartPage) {
-            {
-              Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
+          when {
+            isIncognito -> {
+              {
+                Icon(
+                  imageVector = Icons.Default.VisibilityOff,
+                  contentDescription = stringResource(R.string.browser_incognito),
+                  tint = MaterialTheme.colorScheme.tertiary,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
             }
-          } else {
-            null
+            isOnStartPage -> {
+              {
+                Icon(
+                  imageVector = Icons.Default.Search,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+            else -> null
           },
         trailingIcon = {
           Row(verticalAlignment = Alignment.CenterVertically) {

@@ -2,6 +2,64 @@ package com.example.videodownloader.data
 
 import java.util.Locale
 
+data class BackupPlayerSettings(
+  val playbackSpeed: Float = 1.0f,
+  val repeatCycleCode: Int = 0,
+  val shuffleEnabled: Boolean = false,
+  val resizeMode: Int = 0,
+  val preferSoftwareDecoder: Boolean = false,
+  val subtitleFontSizeCode: Int = 0,
+  val backgroundVideoAudioEnabled: Boolean = true,
+  val autoPlayNextEnabled: Boolean = true,
+  val volumeBoostPercent: Int = 100,
+  val pipControlModeCode: Int = 0,
+)
+
+data class BackupMediaPlaylist(
+  val id: String,
+  val name: String,
+  val itemUris: List<String> = emptyList(),
+  val createdAtMs: Long = 0L,
+)
+
+data class BackupVideoBookmark(
+  val id: String,
+  val positionMs: Long,
+  val label: String = "",
+  val createdAtMs: Long = 0L,
+)
+
+data class BackupSeriesPlaybackPref(
+  val audioLang: String? = null,
+  val audioLabel: String? = null,
+  val subtitleModeCode: Int = 0,
+  val subtitleLang: String? = null,
+  val subtitleLabel: String? = null,
+  val skipOpeningSec: Int = 85,
+  val updatedAtMs: Long = 0L,
+)
+
+data class BackupPlayerPosition(
+  val positionMs: Long,
+  val updatedAtMs: Long = 0L,
+)
+
+data class PlayerLibraryBackup(
+  val settings: BackupPlayerSettings = BackupPlayerSettings(),
+  val playlists: List<BackupMediaPlaylist> = emptyList(),
+  val bookmarksByKey: Map<String, List<BackupVideoBookmark>> = emptyMap(),
+  val seriesPrefsByKey: Map<String, BackupSeriesPlaybackPref> = emptyMap(),
+  val watchedUris: Set<String> = emptySet(),
+  val positionsByKey: Map<String, BackupPlayerPosition> = emptyMap(),
+  val playCountsByKey: Map<String, Int> = emptyMap(),
+  val folderAliases: Map<String, String> = emptyMap(),
+  val hiddenFolderKeys: Set<String> = emptySet(),
+  val pinnedFolderKeys: Set<String> = emptySet(),
+  val recentWatchedUris: List<String> = emptyList(),
+  val hiddenContinueUris: Set<String> = emptySet(),
+  val lastWatchedUri: String? = null,
+)
+
 data class AppBackupSnapshot(
   val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
   val selectedQuality: VideoQuality = VideoQuality.P720,
@@ -41,11 +99,15 @@ data class AppBackupSnapshot(
   val hiddenQuickSiteUrls: Set<String> = emptySet(),
   val browserBlockedDomains: Set<String> = emptySet(),
   val mediaBookmarks: List<MediaBookmark> = emptyList(),
+  val playerLibrary: PlayerLibraryBackup? = null,
 ) {
   companion object {
-    const val CURRENT_SCHEMA_VERSION = 1
+    const val CURRENT_SCHEMA_VERSION = 2
 
-    fun fromStore(store: SettingsStore): AppBackupSnapshot =
+    fun fromStore(
+      store: SettingsStore,
+      playerLibrary: PlayerLibraryBackup? = null,
+    ): AppBackupSnapshot =
       AppBackupSnapshot(
         selectedQuality = store.getSelectedQuality(),
         audioFormat = store.getAudioFormat(),
@@ -84,6 +146,7 @@ data class AppBackupSnapshot(
         hiddenQuickSiteUrls = store.getHiddenQuickSiteUrls(),
         browserBlockedDomains = store.getBrowserBlockedDomains(),
         mediaBookmarks = store.getMediaBookmarks(),
+        playerLibrary = playerLibrary,
       )
 
     fun applyToStore(snapshot: AppBackupSnapshot, store: SettingsStore) {
@@ -246,6 +309,10 @@ object AppBackupCodec {
         append('}')
       }
       append(']')
+      snapshot.playerLibrary?.let { lib ->
+        appendKey("playerLibrary")
+        appendPlayerLibrary(lib)
+      }
       append('}')
     }.toString()
 
@@ -374,6 +441,273 @@ object AppBackupCodec {
       hiddenQuickSiteUrls = hiddenUrls,
       browserBlockedDomains = blockedDomains,
       mediaBookmarks = bookmarks,
+      playerLibrary = (root["playerLibrary"] as? Map<*, *>)?.let(::decodePlayerLibrary),
+    )
+  }
+
+  private fun StringBuilder.appendPlayerLibrary(lib: PlayerLibraryBackup) {
+    append('{')
+    appendKey("settings", first = true)
+    append('{')
+    appendFloat("playbackSpeed", lib.settings.playbackSpeed, first = true)
+    appendInt("repeatCycleCode", lib.settings.repeatCycleCode)
+    appendBool("shuffleEnabled", lib.settings.shuffleEnabled)
+    appendInt("resizeMode", lib.settings.resizeMode)
+    appendBool("preferSoftwareDecoder", lib.settings.preferSoftwareDecoder)
+    appendInt("subtitleFontSizeCode", lib.settings.subtitleFontSizeCode)
+    appendBool("backgroundVideoAudioEnabled", lib.settings.backgroundVideoAudioEnabled)
+    appendBool("autoPlayNextEnabled", lib.settings.autoPlayNextEnabled)
+    appendInt("volumeBoostPercent", lib.settings.volumeBoostPercent)
+    appendInt("pipControlModeCode", lib.settings.pipControlModeCode)
+    append('}')
+
+    appendKey("playlists")
+    append('[')
+    lib.playlists.forEachIndexed { idx, pl ->
+      if (idx > 0) append(',')
+      append('{')
+      appendStr("id", pl.id, first = true)
+      appendStr("name", pl.name)
+      appendKey("itemUris")
+      appendStringList(pl.itemUris)
+      appendLong("createdAtMs", pl.createdAtMs)
+      append('}')
+    }
+    append(']')
+
+    appendKey("bookmarksByKey")
+    append('{')
+    lib.bookmarksByKey.entries.forEachIndexed { idx, (key, list) ->
+      if (idx > 0) append(',')
+      appendJson(key)
+      append(":[")
+      list.forEachIndexed { bi, bm ->
+        if (bi > 0) append(',')
+        append('{')
+        appendStr("id", bm.id, first = true)
+        appendLong("positionMs", bm.positionMs)
+        appendStr("label", bm.label)
+        appendLong("createdAtMs", bm.createdAtMs)
+        append('}')
+      }
+      append(']')
+    }
+    append('}')
+
+    appendKey("seriesPrefsByKey")
+    append('{')
+    lib.seriesPrefsByKey.entries.forEachIndexed { idx, (key, pref) ->
+      if (idx > 0) append(',')
+      appendJson(key)
+      append(":{")
+      appendNullStr("audioLang", pref.audioLang, first = true)
+      appendNullStr("audioLabel", pref.audioLabel)
+      appendInt("subtitleModeCode", pref.subtitleModeCode)
+      appendNullStr("subtitleLang", pref.subtitleLang)
+      appendNullStr("subtitleLabel", pref.subtitleLabel)
+      appendInt("skipOpeningSec", pref.skipOpeningSec)
+      appendLong("updatedAtMs", pref.updatedAtMs)
+      append('}')
+    }
+    append('}')
+
+    appendKey("watchedUris")
+    appendStringList(lib.watchedUris)
+
+    appendKey("positionsByKey")
+    append('{')
+    lib.positionsByKey.entries.forEachIndexed { idx, (key, pos) ->
+      if (idx > 0) append(',')
+      appendJson(key)
+      append(":{")
+      appendLong("positionMs", pos.positionMs, first = true)
+      appendLong("updatedAtMs", pos.updatedAtMs)
+      append('}')
+    }
+    append('}')
+
+    appendKey("playCountsByKey")
+    append('{')
+    lib.playCountsByKey.entries.forEachIndexed { idx, (key, count) ->
+      if (idx > 0) append(',')
+      appendJson(key)
+      append(':')
+      append(count)
+    }
+    append('}')
+
+    appendKey("folderAliases")
+    append('{')
+    lib.folderAliases.entries.forEachIndexed { idx, (key, alias) ->
+      if (idx > 0) append(',')
+      appendJson(key)
+      append(':')
+      appendJson(alias)
+    }
+    append('}')
+
+    appendKey("hiddenFolderKeys")
+    appendStringList(lib.hiddenFolderKeys)
+
+    appendKey("pinnedFolderKeys")
+    appendStringList(lib.pinnedFolderKeys)
+
+    appendKey("recentWatchedUris")
+    appendStringList(lib.recentWatchedUris)
+
+    appendKey("hiddenContinueUris")
+    appendStringList(lib.hiddenContinueUris)
+
+    appendNullStr("lastWatchedUri", lib.lastWatchedUri)
+    append('}')
+  }
+
+  private fun StringBuilder.appendStringList(values: Collection<String>) {
+    append('[')
+    values.forEachIndexed { idx, value ->
+      if (idx > 0) append(',')
+      appendJson(value)
+    }
+    append(']')
+  }
+
+  private fun StringBuilder.appendFloat(name: String, value: Float, first: Boolean = false) {
+    appendKey(name, first)
+    append(if (value.isFinite()) value.toString() else "1.0")
+  }
+
+  private fun decodePlayerLibrary(map: Map<*, *>): PlayerLibraryBackup {
+    val s = map["settings"] as? Map<*, *>
+    val settings =
+      BackupPlayerSettings(
+        playbackSpeed = ((s?.get("playbackSpeed") as? Number)?.toFloat() ?: 1.0f).takeIf { it.isFinite() } ?: 1.0f,
+        repeatCycleCode = (s?.get("repeatCycleCode") as? Number)?.toInt() ?: 0,
+        shuffleEnabled = (s?.get("shuffleEnabled") as? Boolean) ?: false,
+        resizeMode = (s?.get("resizeMode") as? Number)?.toInt() ?: 0,
+        preferSoftwareDecoder = (s?.get("preferSoftwareDecoder") as? Boolean) ?: false,
+        subtitleFontSizeCode = (s?.get("subtitleFontSizeCode") as? Number)?.toInt() ?: 0,
+        backgroundVideoAudioEnabled = (s?.get("backgroundVideoAudioEnabled") as? Boolean) ?: true,
+        autoPlayNextEnabled = (s?.get("autoPlayNextEnabled") as? Boolean) ?: true,
+        volumeBoostPercent = (s?.get("volumeBoostPercent") as? Number)?.toInt() ?: 100,
+        pipControlModeCode = (s?.get("pipControlModeCode") as? Number)?.toInt() ?: 0,
+      )
+
+    val playlists =
+      (map["playlists"] as? List<*>)
+        ?.mapNotNull { entry ->
+          val m = entry as? Map<*, *> ?: return@mapNotNull null
+          val id = (m["id"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+          val name = (m["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+          val uris =
+            (m["itemUris"] as? List<*>)
+              ?.mapNotNull { (it as? String)?.trim()?.takeIf { u -> u.isNotEmpty() } }
+              .orEmpty()
+          BackupMediaPlaylist(
+            id = id,
+            name = name,
+            itemUris = uris,
+            createdAtMs = (m["createdAtMs"] as? Number)?.toLong() ?: 0L,
+          )
+        }.orEmpty()
+
+    val bookmarksByKey =
+      (map["bookmarksByKey"] as? Map<*, *>)
+        ?.entries
+        ?.mapNotNull { (k, v) ->
+          val key = (k as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val arr = v as? List<*> ?: return@mapNotNull null
+          val items =
+            arr.mapNotNull { entry ->
+              val m = entry as? Map<*, *> ?: return@mapNotNull null
+              val id = (m["id"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+              BackupVideoBookmark(
+                id = id,
+                positionMs = ((m["positionMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                label = (m["label"] as? String).orEmpty(),
+                createdAtMs = (m["createdAtMs"] as? Number)?.toLong() ?: 0L,
+              )
+            }
+          if (items.isEmpty()) null else key to items
+        }?.toMap(LinkedHashMap())
+        .orEmpty()
+
+    val seriesPrefsByKey =
+      (map["seriesPrefsByKey"] as? Map<*, *>)
+        ?.entries
+        ?.mapNotNull { (k, v) ->
+          val key = (k as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val m = v as? Map<*, *> ?: return@mapNotNull null
+          key to
+            BackupSeriesPlaybackPref(
+              audioLang = (m["audioLang"] as? String)?.takeIf { it.isNotBlank() },
+              audioLabel = (m["audioLabel"] as? String)?.takeIf { it.isNotBlank() },
+              subtitleModeCode = (m["subtitleModeCode"] as? Number)?.toInt() ?: 0,
+              subtitleLang = (m["subtitleLang"] as? String)?.takeIf { it.isNotBlank() },
+              subtitleLabel = (m["subtitleLabel"] as? String)?.takeIf { it.isNotBlank() },
+              skipOpeningSec = ((m["skipOpeningSec"] as? Number)?.toInt() ?: 85).coerceIn(15, 300),
+              updatedAtMs = (m["updatedAtMs"] as? Number)?.toLong() ?: 0L,
+            )
+        }?.toMap(LinkedHashMap())
+        .orEmpty()
+
+    val positionsByKey =
+      (map["positionsByKey"] as? Map<*, *>)
+        ?.entries
+        ?.mapNotNull { (k, v) ->
+          val key = (k as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val m = v as? Map<*, *> ?: return@mapNotNull null
+          val pos = (m["positionMs"] as? Number)?.toLong() ?: return@mapNotNull null
+          if (pos <= 0L) return@mapNotNull null
+          key to BackupPlayerPosition(positionMs = pos, updatedAtMs = (m["updatedAtMs"] as? Number)?.toLong() ?: 0L)
+        }?.toMap(LinkedHashMap())
+        .orEmpty()
+
+    val playCountsByKey =
+      (map["playCountsByKey"] as? Map<*, *>)
+        ?.entries
+        ?.mapNotNull { (k, v) ->
+          val key = (k as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val count = (v as? Number)?.toInt() ?: return@mapNotNull null
+          if (count <= 0) null else key to count
+        }?.toMap(LinkedHashMap())
+        .orEmpty()
+
+    val folderAliases =
+      (map["folderAliases"] as? Map<*, *>)
+        ?.entries
+        ?.mapNotNull { (k, v) ->
+          val key = (k as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val alias = (v as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+          key to alias.take(60)
+        }?.toMap(LinkedHashMap())
+        .orEmpty()
+
+    fun readStringSet(raw: Any?): Set<String> =
+      (raw as? List<*>)
+        ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        ?.toCollection(LinkedHashSet())
+        .orEmpty()
+
+    fun readStringList(raw: Any?): List<String> =
+      (raw as? List<*>)
+        ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        ?.distinct()
+        .orEmpty()
+
+    return PlayerLibraryBackup(
+      settings = settings,
+      playlists = playlists,
+      bookmarksByKey = bookmarksByKey,
+      seriesPrefsByKey = seriesPrefsByKey,
+      watchedUris = readStringSet(map["watchedUris"]),
+      positionsByKey = positionsByKey,
+      playCountsByKey = playCountsByKey,
+      folderAliases = folderAliases,
+      hiddenFolderKeys = readStringSet(map["hiddenFolderKeys"]),
+      pinnedFolderKeys = readStringSet(map["pinnedFolderKeys"]),
+      recentWatchedUris = readStringList(map["recentWatchedUris"]),
+      hiddenContinueUris = readStringSet(map["hiddenContinueUris"]),
+      lastWatchedUri = (map["lastWatchedUri"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
     )
   }
 

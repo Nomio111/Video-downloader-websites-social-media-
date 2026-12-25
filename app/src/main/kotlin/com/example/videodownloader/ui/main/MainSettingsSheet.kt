@@ -228,7 +228,8 @@ internal fun GlobalEngineSettingsSheetHost(
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
       if (uri != null) {
         runCatching {
-          val payload = viewModel.exportBackupJson()
+          val playerBackup = com.example.videodownloader.ui.player.PlaybackPreferencesStore(context).exportBackup()
+          val payload = viewModel.exportBackupJson(playerBackup)
           context.contentResolver.openOutputStream(uri)?.use { out ->
             out.write(payload.toByteArray(Charsets.UTF_8))
           }
@@ -244,7 +245,8 @@ internal fun GlobalEngineSettingsSheetHost(
             context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
           }.getOrNull()
         if (!raw.isNullOrBlank()) {
-          viewModel.importBackupJson(raw)
+          val playerPrefs = com.example.videodownloader.ui.player.PlaybackPreferencesStore(context)
+          viewModel.importBackupJson(raw, onRestorePlayerLibrary = { lib -> playerPrefs.restoreBackup(lib) })
         }
       }
     }

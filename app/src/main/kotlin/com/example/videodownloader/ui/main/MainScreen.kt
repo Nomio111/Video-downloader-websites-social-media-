@@ -180,7 +180,9 @@ import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.RemoteImageCache
 import com.example.videodownloader.ui.common.ScrollableChipRow
 import com.example.videodownloader.ui.common.localizedLabel
+import com.example.videodownloader.ui.player.EnqueueNextResult
 import com.example.videodownloader.ui.player.ExternalMediaHelper
+import com.example.videodownloader.ui.player.UnifiedPlayerEngine
 import com.example.videodownloader.ui.player.ExternalMediaResolver
 import com.example.videodownloader.ui.player.InAppImageViewerDialog
 import com.example.videodownloader.ui.player.InAppImageViewerHelper
@@ -487,7 +489,8 @@ fun MainScreen(
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
       if (uri != null) {
         runCatching {
-          val payload = viewModel.exportBackupJson()
+          val playerBackup = PlaybackPreferencesStore(context).exportBackup()
+          val payload = viewModel.exportBackupJson(playerBackup)
           context.contentResolver.openOutputStream(uri)?.use { out ->
             out.write(payload.toByteArray(Charsets.UTF_8))
           }
@@ -503,7 +506,8 @@ fun MainScreen(
             context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
           }.getOrNull()
         if (!raw.isNullOrBlank()) {
-          viewModel.importBackupJson(raw)
+          val playerPrefs = PlaybackPreferencesStore(context)
+          viewModel.importBackupJson(raw, onRestorePlayerLibrary = { lib -> playerPrefs.restoreBackup(lib) })
         }
       }
     }
@@ -636,6 +640,27 @@ fun MainScreen(
     onUpdateEngineClicked = viewModel::updateEngine,
     onClearCacheClicked = viewModel::clearEngineCache,
     onOpenItem = { item -> openInAppOrExternal(item) },
+    onPlayNextItem = { item ->
+      when (UnifiedPlayerEngine.enqueuePlayNext(item)) {
+        EnqueueNextResult.ADDED_NEXT ->
+          coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+              message = context.getString(R.string.player_hub_added_play_next_toast, item.fileName),
+              duration = SnackbarDuration.Short,
+            )
+          }
+        EnqueueNextResult.ALREADY_PLAYING ->
+          coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+              message = context.getString(R.string.player_hub_already_playing_toast),
+              duration = SnackbarDuration.Short,
+            )
+          }
+        EnqueueNextResult.EMPTY_QUEUE -> openInAppOrExternal(item)
+      }
+    },
     onOpenPlayerFromTopBar = { showPlayerHub = true },
     onOpenItemExternal = { item -> openMediaItem(context, item) },
     onShareItem = { item -> shareMediaItem(context, item) },

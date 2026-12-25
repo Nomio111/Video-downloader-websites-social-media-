@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -138,6 +139,7 @@ internal fun ContinueWatchingCard(
   onClick: () -> Unit,
   onRemoveFromRecent: () -> Unit,
   onResetProgress: () -> Unit,
+  onPlayNext: () -> Unit,
   onAddToPlaylist: () -> Unit,
   onShare: () -> Unit,
   onRename: () -> Unit,
@@ -271,6 +273,14 @@ internal fun ContinueWatchingCard(
           },
         )
       }
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.player_hub_play_next)) },
+        leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
+        onClick = {
+          showMenu = false
+          onPlayNext()
+        },
+      )
       DropdownMenuItem(
         text = { Text(stringResource(R.string.player_hub_add_to_playlist)) },
         leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null) },
@@ -485,6 +495,7 @@ internal fun MediaItemsListView(
   onToggleSelect: ((DeviceMediaItem) -> Unit)? = null,
   onToggleWatched: ((DeviceMediaItem) -> Unit)? = null,
   onPlay: (DeviceMediaItem) -> Unit,
+  onPlayNext: (DeviceMediaItem) -> Unit,
   onAddToPlaylist: (DeviceMediaItem) -> Unit,
   onRemoveFromPlaylist: ((DeviceMediaItem) -> Unit)? = null,
   onShare: (DeviceMediaItem) -> Unit,
@@ -692,6 +703,14 @@ internal fun MediaItemsListView(
             Icon(Icons.Default.MoreVert, contentDescription = null, tint = HubMuted, modifier = Modifier.size(18.dp))
           }
           DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.player_hub_play_next)) },
+              leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
+              onClick = {
+                showMenu = false
+                onPlayNext(media)
+              },
+            )
             DropdownMenuItem(
               text = { Text(stringResource(R.string.player_hub_add_to_playlist)) },
               onClick = {

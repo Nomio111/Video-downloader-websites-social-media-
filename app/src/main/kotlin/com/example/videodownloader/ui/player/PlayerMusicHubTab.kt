@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
@@ -159,6 +160,7 @@ internal fun MusicHubRootTab(
   onOpenArtist: (MusicGroupSummary) -> Unit,
   onToggleSelect: (DeviceMediaItem) -> Unit,
   onToggleWatched: (DeviceMediaItem) -> Unit,
+  onPlayNext: (DeviceMediaItem) -> Unit,
   onAddToPlaylist: (DeviceMediaItem) -> Unit,
   onRename: (DeviceMediaItem) -> Unit,
   onShowInfo: (DeviceMediaItem) -> Unit,
@@ -353,6 +355,7 @@ internal fun MusicHubRootTab(
                     if (selectedUris.isNotEmpty()) onToggleSelect(track) else onPlayTracks(track, sortedSongs)
                   },
                   onLongClick = { onToggleSelect(track) },
+                  onPlayNext = { onPlayNext(track) },
                   onAddToPlaylist = { onAddToPlaylist(track) },
                   onToggleWatched = { onToggleWatched(track) },
                   onRename = { onRename(track) },
@@ -455,6 +458,7 @@ private fun MusicSongRow(
   hasSavedProgress: Boolean,
   onClick: () -> Unit,
   onLongClick: () -> Unit,
+  onPlayNext: () -> Unit,
   onAddToPlaylist: () -> Unit,
   onToggleWatched: () -> Unit,
   onRename: () -> Unit,
@@ -505,6 +509,14 @@ private fun MusicSongRow(
         Icon(Icons.Default.MoreVert, contentDescription = null, tint = HubMuted, modifier = Modifier.size(20.dp))
       }
       DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+        DropdownMenuItem(
+          text = { Text(stringResource(R.string.player_hub_play_next)) },
+          leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
+          onClick = {
+            showMenu = false
+            onPlayNext()
+          },
+        )
         DropdownMenuItem(
           text = { Text(stringResource(R.string.player_hub_add_to_playlist)) },
           leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null) },

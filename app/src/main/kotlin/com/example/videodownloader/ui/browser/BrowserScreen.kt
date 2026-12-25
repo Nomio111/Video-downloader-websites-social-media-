@@ -215,6 +215,7 @@ fun BrowserScreen(
   onPlayStream: (StreamPlaybackRequest) -> Unit = {},
   onSaveForLater: (url: String, title: String?) -> Boolean = { _, _ -> false },
   onSendEpisodeUrlsToBatch: (String) -> Unit = {},
+  archivedUrls: Set<String> = emptySet(),
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -228,6 +229,12 @@ fun BrowserScreen(
   var showHistorySheet by remember { mutableStateOf(false) }
   var showTabsSheet by remember { mutableStateOf(false) }
   var showBlockedDomainsDialog by remember { mutableStateOf(false) }
+  var collectedSeasonEpisodes by remember { mutableStateOf<List<String>?>(null) }
+
+  LaunchedEffect(state.isIncognito) {
+    webViewHolder.webView?.settings?.cacheMode =
+      if (state.isIncognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+  }
   var showClearDataDialog by remember { mutableStateOf(false) }
   var addSiteInitialName by remember { mutableStateOf("") }
   var addSiteInitialUrl by remember { mutableStateOf("") }
@@ -344,6 +351,7 @@ fun BrowserScreen(
       BrowserToolbar(
         addressInput = state.addressBarInput,
         isLoading = state.isLoading,
+        isIncognito = state.isIncognito,
         isOnStartPage = state.isOnStartPage,
         canGoBack = state.canGoBack,
         canGoForward = state.canGoForward,
@@ -429,8 +437,7 @@ fun BrowserScreen(
             if (episodes.isEmpty()) {
               onShowMessage(context.getString(R.string.browser_episodes_none))
             } else {
-              onShowMessage(context.getString(R.string.browser_episodes_found, episodes.size))
-              onSendEpisodeUrlsToBatch(episodes.joinToString("\n"))
+              collectedSeasonEpisodes = episodes
             }
           }
         },
@@ -1072,14 +1079,68 @@ fun BrowserScreen(
       },
       onCloseTab = { tabId ->
         webViewHolder.webView?.stopLoading()
-        viewModel.closeTab(tabId)
+        val closedLastIncognito = viewModel.closeTab(tabId)
+        if (closedLastIncognito) {
+          webViewHolder.webView?.apply {
+            clearCache(true)
+            clearFormData()
+            clearHistory()
+          }
+          onShowMessage(context.getString(R.string.browser_incognito_cleared))
+        }
       },
       onNewTab = {
         showTabsSheet = false
         webViewHolder.webView?.stopLoading()
         viewModel.newTab()
       },
+      onNewIncognitoTab = {
+        showTabsSheet = false
+        webViewHolder.webView?.stopLoading()
+        viewModel.newIncognitoTab()
+      },
       onDismiss = { showTabsSheet = false },
+    )
+  }
+
+  collectedSeasonEpisodes?.let { episodes ->
+    EpisodeSeasonDownloadSheet(
+      episodes = episodes,
+      archivedUrls = archivedUrls,
+      initialQuality = selectedQuality,
+      onConfirmDownload = { urls, chosenQuality ->
+        val optionsList =
+          urls.map { epUrl ->
+            val rawOptions =
+              buildPageYtDlpOptions(
+                pageUrl = epUrl,
+                parentPageUrl = state.currentUrl,
+                fallbackTitle = state.pageTitle,
+                userAgent = webViewHolder.effectiveUserAgent(state.isDesktopMode),
+                quality = chosenQuality,
+                audioFormat = selectedAudioFormat,
+                audioBitrate = selectedAudioBitrate,
+                includeSubtitles = includeSubtitles,
+                audioLanguage = selectedAudioLanguage,
+                subtitleLanguage = selectedSubtitleLanguage,
+                timeRange = null,
+                removeSponsors = removeSponsors,
+                embedAudioMetadata = embedAudioMetadata,
+                embedLyrics = embedLyrics,
+              )
+            DownloadFormatGuard.normalizeAndVerify(rawOptions).options
+          }
+        if (optionsList.isNotEmpty()) {
+          onEnqueueDownloadAll(optionsList)
+          onShowMessage(context.getString(R.string.browser_season_queued, optionsList.size))
+        }
+        collectedSeasonEpisodes = null
+      },
+      onSendToBatch = { urls ->
+        collectedSeasonEpisodes = null
+        onSendEpisodeUrlsToBatch(urls.joinToString("\n"))
+      },
+      onDismiss = { collectedSeasonEpisodes = null },
     )
   }
 

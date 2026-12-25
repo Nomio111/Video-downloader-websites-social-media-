@@ -38,6 +38,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,6 +74,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
@@ -195,7 +198,7 @@ internal object TwoFingerTapHelper {
       maxZoomDelta <= MAX_ZOOM_DELTA
 }
 
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun InAppMediaPlayerDialog(
   item: DownloadedItem,
@@ -306,6 +309,9 @@ fun InAppMediaPlayerDialog(
   var showAbCutDialog by remember { mutableStateOf(false) }
   var showVolumeBoostDialog by remember { mutableStateOf(false) }
   var showBookmarksDialog by remember { mutableStateOf(false) }
+  var dismissedSkipForKey by remember { mutableStateOf<String?>(null) }
+  var undoSkipState by remember { mutableStateOf<Pair<Long, Int>?>(null) }
+  var showSkipIntervalDialog by remember { mutableStateOf(false) }
   var zoomScale by remember { mutableFloatStateOf(1f) }
   var panOffsetX by remember { mutableFloatStateOf(0f) }
   var panOffsetY by remember { mutableFloatStateOf(0f) }
@@ -332,8 +338,24 @@ fun InAppMediaPlayerDialog(
   val autoSubLoadedFmt = stringResource(R.string.player_auto_sub_loaded)
   val sleepTimerPausedMessage = stringResource(R.string.player_sleep_timer_paused)
 
-  val dismissPlayer: () -> Unit = {
+  val stopAndDismissPlayer: () -> Unit = {
     UnifiedPlayerEngine.stopPlaybackAndClear(clientToken)
+    onDismiss()
+  }
+  val dismissPlayer: () -> Unit = {
+    val shouldMinimize =
+      PlayerLifecyclePolicy.shouldMinimizeOnDismiss(
+        hasError = hasError,
+        isAudioOnly = isAudioOnly,
+        backgroundVideoAudioEnabled = backgroundVideoAudioEnabled,
+        isPlaying = isPlaying,
+        playWhenReady = engineState.playWhenReady,
+      )
+    if (shouldMinimize) {
+      UnifiedPlayerEngine.collapseToMiniPlayer(clientToken)
+    } else {
+      UnifiedPlayerEngine.stopPlaybackAndClear(clientToken)
+    }
     onDismiss()
   }
   val latestDismissPlayer by rememberUpdatedState(dismissPlayer)
@@ -344,7 +366,16 @@ fun InAppMediaPlayerDialog(
     panOffsetX = 0f
     panOffsetY = 0f
     suppressNextPlayPauseFlash = false
+    undoSkipState = null
+    dismissedSkipForKey = null
     recentExternals = prefsStore.loadRecentExternals()
+  }
+
+  LaunchedEffect(undoSkipState) {
+    if (undoSkipState != null) {
+      delay(5_000L)
+      undoSkipState = null
+    }
   }
 
   // Open or seamlessly re-attach to the service-owned ExoPlayer whenever the requested item changes.
@@ -714,7 +745,8 @@ fun InAppMediaPlayerDialog(
       showSleepTimerDialog ||
       showAbCutDialog ||
       showVolumeBoostDialog ||
-      showBookmarksDialog
+      showBookmarksDialog ||
+      showSkipIntervalDialog
   LaunchedEffect(controlsVisible, isPlaying, isAudioOnly, hasError, isSeeking, anyModalOpen) {
     if (controlsVisible && isPlaying && !isAudioOnly && !hasError && !isSeeking && !anyModalOpen) {
       delay(3_500L)
@@ -1355,692 +1387,127 @@ fun InAppMediaPlayerDialog(
       }
 
       val isLandscapeOverlay = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-      val chipSize = if (isLandscapeOverlay) 32.dp else 38.dp
-      val chipIconSize = if (isLandscapeOverlay) 18.dp else 20.dp
-      val chipRotateIconSize = if (isLandscapeOverlay) 16.dp else 18.dp
-      val chipCornerRadius = if (isLandscapeOverlay) 16.dp else 19.dp
-      val chipGap = if (isLandscapeOverlay) 8.dp else 10.dp
-      val chevronSize = if (isLandscapeOverlay) 28.dp else 32.dp
-      val playCircleSize = if (isLandscapeOverlay) 46.dp else 58.dp
-      val playIconSize = if (isLandscapeOverlay) 26.dp else 32.dp
-      val navBtnSize = if (isLandscapeOverlay) 38.dp else 46.dp
-      val navIconSize = if (isLandscapeOverlay) 26.dp else 32.dp
-      val sideBtnSize = if (isLandscapeOverlay) 36.dp else 42.dp
-      val sideIconSize = if (isLandscapeOverlay) 21.dp else 24.dp
-
       AnimatedVisibility(
         visible = controlsVisible && !isControlsLocked && !hasError && !isInPipMode,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = Modifier.fillMaxSize(),
       ) {
-        Box(
-          modifier =
-            Modifier
-              .fillMaxSize()
-              .background(
-                Brush.verticalGradient(
-                  colors =
-                    listOf(
-                      Color.Black.copy(alpha = 0.68f),
-                      Color.Transparent,
-                      Color.Transparent,
-                      Color.Black.copy(alpha = 0.78f),
-                    ),
-                ),
-              )
-              .safeDrawingPadding(),
-        ) {
-          // Top bar (row 1): Back, Title, Clock/Battery (landscape), Subtitles, PiP, Playlist, More
-          Column(
-            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
-          ) {
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 6.dp, vertical = if (isLandscapeOverlay) 2.dp else 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              IconButton(onClick = dismissPlayer, modifier = Modifier.size(if (isLandscapeOverlay) 36.dp else 40.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_close), tint = Color.White)
-              }
-              Column(
-                modifier =
-                  Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp)
-                    .clickable(enabled = currentPlaylist.size > 1 || recentExternals.isNotEmpty()) { showPlaylistSheet = true },
-              ) {
-                Text(
-                  text = currentItem.fileName,
-                  color = Color.White,
-                  style = MaterialTheme.typography.titleSmall,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                val currentPlayCount = playCounts[itemKey] ?: 0
-                val subtitleMeta =
-                  listOfNotNull(
-                    if (currentPlaylist.size > 1) "${currentIndex + 1} / ${currentPlaylist.size}" else null,
-                    if (currentPlayCount > 1) stringResource(R.string.player_plays_count, currentPlayCount) else null,
-                  ).joinToString(" • ")
-                if (subtitleMeta.isNotEmpty()) {
-                  Text(
-                    text = subtitleMeta,
-                    color = Color.White.copy(alpha = 0.72f),
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-              }
-              if (isLandscapeOverlay && !isAudioOnly) {
-                PlayerClockBatteryBadge(modifier = Modifier.padding(end = 4.dp))
-              }
-              if (!isAudioOnly || audioTrackItems.size > 1 || subtitleTrackItems.isNotEmpty()) {
-                IconButton(onClick = { showTracksDialog = true }, modifier = Modifier.size(38.dp)) {
-                  Icon(
-                    Icons.Default.Subtitles,
-                    contentDescription = stringResource(R.string.player_tracks_title),
-                    tint = if (subtitleTrackItems.isNotEmpty() || externalSubtitle != null || audioTrackItems.size > 1) MaterialTheme.colorScheme.primary else Color.White,
-                    modifier = Modifier.size(23.dp),
-                  )
-                }
-              }
-              if (!isAudioOnly) {
-                IconButton(
-                  onClick = {
-                    val nextMode =
-                      when (resizeMode) {
-                        AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                      }
-                    resizeMode = nextMode
-                    prefsStore.saveResizeModeCode(PlaybackPreferencesStore.frameModeToResizeCode(nextMode))
-                    seekHintText =
-                      when (nextMode) {
-                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> resizeZoomText
-                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> resizeFillText
-                        else -> resizeFitText
-                      }
-                  },
-                  modifier = Modifier.size(38.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Default.AspectRatio,
-                    contentDescription = stringResource(R.string.player_resize),
-                    tint = Color.White,
-                    modifier = Modifier.size(23.dp),
-                  )
-                }
-              }
-              if (currentPlaylist.size > 1 || recentExternals.isNotEmpty()) {
-                IconButton(onClick = { showPlaylistSheet = true }, modifier = Modifier.size(38.dp)) {
-                  Icon(
-                    Icons.AutoMirrored.Filled.QueueMusic,
-                    contentDescription = stringResource(R.string.player_playlist_title, currentPlaylist.size),
-                    tint = Color.White,
-                    modifier = Modifier.size(23.dp),
-                  )
-                }
-              }
-              Box {
-                IconButton(onClick = { showTopOverflowMenu = true }, modifier = Modifier.size(38.dp)) {
-                  Icon(
-                    Icons.Default.MoreVert,
-                    contentDescription = stringResource(R.string.action_more),
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp),
-                  )
-                }
-                DropdownMenu(
-                  expanded = showTopOverflowMenu,
-                  onDismissRequest = { showTopOverflowMenu = false },
-                ) {
-                  if (currentPlaylist.size > 1 || recentExternals.isNotEmpty()) {
-                    DropdownMenuItem(
-                      text = { Text(stringResource(R.string.player_playlist_title, currentPlaylist.size)) },
-                      leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
-                      onClick = {
-                        showTopOverflowMenu = false
-                        showPlaylistSheet = true
-                      },
-                    )
+        PlayerControlsOverlay(
+          state =
+            PlayerControlsOverlayState(
+              title = currentItem.fileName,
+              contentUri = currentItem.contentUri,
+              isAudioOnly = isAudioOnly,
+              isStream = StreamPlaybackHelper.isStreamItemId(currentItem.id),
+              isPlaying = isPlaying,
+              isBuffering = isBuffering,
+              isMuted = isMuted,
+              playbackSpeed = playbackSpeed,
+              repeatCycle = repeatCycle,
+              shuffleEnabled = shuffleEnabled,
+              backgroundVideoAudioEnabled = backgroundVideoAudioEnabled,
+              pipControlMode = pipControlMode,
+              currentPositionMs = currentPositionMs,
+              durationMs = durationMs,
+              isSeeking = isSeeking,
+              seekSliderValue = seekSliderValue,
+              playlistSize = currentPlaylist.size,
+              currentIndex = currentIndex,
+              playCount = playCounts[itemKey] ?: 0,
+              canPrev = prevIdx != null,
+              canNext = nextIdx != null,
+              canOpenPlaylist = currentPlaylist.size > 1 || recentExternals.isNotEmpty(),
+              canShowTracks = !isAudioOnly || audioTrackItems.size > 1 || subtitleTrackItems.isNotEmpty(),
+              tracksHighlighted = subtitleTrackItems.isNotEmpty() || externalSubtitle != null || audioTrackItems.size > 1,
+              canRotate = !isAudioOnly && activity != null,
+              canTogglePipMode = !isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O,
+              canEnterPip = !isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null,
+              canCutRange = !isAudioOnly && onCutRange != null,
+              hasOpenDeviceFile = onOpenDeviceFile != null,
+              quickChipsExpanded = quickChipsExpanded,
+              showTopOverflowMenu = showTopOverflowMenu,
+              sleepTimerRemainingSec = sleepTimerRemainingSec,
+              volumeBoostPercent = volumeBoostPercent,
+              bookmarkPositionsMs = bookmarks.map { it.positionMs },
+              markAMs = markAMs,
+              markBMs = markBMs,
+            ),
+          callbacks =
+            PlayerControlsOverlayCallbacks(
+              onDismiss = dismissPlayer,
+              onOpenPlaylist = { showPlaylistSheet = true },
+              onOpenTracks = { showTracksDialog = true },
+              onCycleResizeMode = {
+                val nextMode =
+                  when (resizeMode) {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                   }
-                  DropdownMenuItem(
-                    text = {
-                      val left = sleepTimerRemainingSec
-                      val label =
-                        if (left != null) {
-                          "${stringResource(R.string.player_sleep_timer)} (${PlayerTimerAndTrackHelper.formatSleepTimerRemaining(left)})"
-                        } else {
-                          stringResource(R.string.player_sleep_timer)
-                        }
-                      Text(label)
-                    },
-                    leadingIcon = {
-                      Icon(
-                        Icons.Default.Timer,
-                        contentDescription = null,
-                        tint = if (sleepTimerRemainingSec != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                      )
-                    },
-                    onClick = {
-                      showTopOverflowMenu = false
-                      showSleepTimerDialog = true
-                    },
-                  )
-                  DropdownMenuItem(
-                    text = {
-                      val label =
-                        if (volumeBoostPercent > 100) {
-                          "${stringResource(R.string.player_volume_boost)} (${VolumeBoostHelper.formatPercentLabel(volumeBoostPercent)})"
-                        } else {
-                          stringResource(R.string.player_volume_boost)
-                        }
-                      Text(label)
-                    },
-                    leadingIcon = {
-                      Icon(
-                        Icons.Default.GraphicEq,
-                        contentDescription = null,
-                        tint = if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                      )
-                    },
-                    onClick = {
-                      showTopOverflowMenu = false
-                      showVolumeBoostDialog = true
-                    },
-                  )
-                  DropdownMenuItem(
-                    text = {
-                      val label =
-                        if (bookmarks.isNotEmpty()) {
-                          "${stringResource(R.string.player_bookmarks_title)} (${bookmarks.size})"
-                        } else {
-                          stringResource(R.string.player_bookmarks_title)
-                        }
-                      Text(label)
-                    },
-                    leadingIcon = {
-                      Icon(
-                        Icons.Default.BookmarkAdd,
-                        contentDescription = null,
-                        tint = if (bookmarks.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                      )
-                    },
-                    onClick = {
-                      showTopOverflowMenu = false
-                      showBookmarksDialog = true
-                    },
-                  )
-                  if (!isAudioOnly) {
-                    DropdownMenuItem(
-                      text = {
-                        Text(
-                          stringResource(
-                            if (backgroundVideoAudioEnabled) {
-                              R.string.player_background_audio_on
-                            } else {
-                              R.string.player_background_audio_off
-                            },
-                          ),
-                        )
-                      },
-                      leadingIcon = {
-                        Icon(
-                          Icons.Default.Headphones,
-                          contentDescription = null,
-                          tint = if (backgroundVideoAudioEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        )
-                      },
-                      onClick = {
-                        showTopOverflowMenu = false
-                        val next = !backgroundVideoAudioEnabled
-                        UnifiedPlayerEngine.setBackgroundVideoAudioEnabled(next)
-                        Toast.makeText(
-                          context,
-                          context.getString(
-                            if (next) R.string.player_background_audio_on else R.string.player_background_audio_off,
-                          ),
-                          Toast.LENGTH_SHORT,
-                        ).show()
-                      },
-                    )
+                resizeMode = nextMode
+                prefsStore.saveResizeModeCode(PlaybackPreferencesStore.frameModeToResizeCode(nextMode))
+                seekHintText =
+                  when (nextMode) {
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> resizeZoomText
+                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> resizeFillText
+                    else -> resizeFitText
                   }
-                  if (!isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    DropdownMenuItem(
-                      text = {
-                        val modeText =
-                          when (pipControlMode) {
-                            PipControlMode.SEEK -> stringResource(R.string.player_pip_mode_seek)
-                            PipControlMode.PLAYLIST -> stringResource(R.string.player_pip_mode_playlist)
-                            PipControlMode.MUTE_AND_SKIP -> stringResource(R.string.player_pip_mode_mute)
-                          }
-                        Text(stringResource(R.string.player_pip_mode_label, modeText))
-                      },
-                      leadingIcon = {
-                        Icon(Icons.Default.PictureInPictureAlt, contentDescription = null)
-                      },
-                      onClick = {
-                        val nextMode = pipControlMode.next()
-                        pipControlMode = nextMode
-                        prefsStore.savePipControlMode(nextMode)
-                      },
-                    )
-                  }
-                  if (onOpenDeviceFile != null) {
-                    DropdownMenuItem(
-                      text = { Text(stringResource(R.string.player_open_device_file)) },
-                      leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
-                      onClick = {
-                        showTopOverflowMenu = false
-                        onOpenDeviceFile()
-                      },
-                    )
-                  }
-                  HorizontalDivider()
-                  DropdownMenuItem(
-                    text = { Text(stringResource(R.string.action_share)) },
-                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
-                    onClick = {
-                      showTopOverflowMenu = false
-                      onShare()
-                    },
-                  )
-                  DropdownMenuItem(
-                    text = { Text(stringResource(R.string.action_open_external_player)) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
-                    onClick = {
-                      showTopOverflowMenu = false
-                      dismissPlayer()
-                      onOpenExternal()
-                    },
-                  )
-                }
-              }
-            }
-
-            // Row 2: circular quick-action chips (Rotate / Mute / Background / Speed / toggle chevron + animated extras)
-            val chipBorderInactive = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
-            val chipBorderActive = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f))
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .horizontalScroll(rememberScrollState())
-                  .padding(
-                    start = 12.dp,
-                    end = 12.dp,
-                    top = if (isLandscapeOverlay) 0.dp else 2.dp,
-                    bottom = if (isLandscapeOverlay) 2.dp else 4.dp,
+              },
+              onShowTopOverflowMenuChange = { showTopOverflowMenu = it },
+              onOpenSleepTimer = { showSleepTimerDialog = true },
+              onOpenVolumeBoost = { showVolumeBoostDialog = true },
+              onOpenBookmarks = { showBookmarksDialog = true },
+              onToggleBackgroundAudio = {
+                val next = !backgroundVideoAudioEnabled
+                UnifiedPlayerEngine.setBackgroundVideoAudioEnabled(next)
+                Toast.makeText(
+                  context,
+                  context.getString(
+                    if (next) R.string.player_background_audio_on else R.string.player_background_audio_off,
                   ),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(chipGap),
-            ) {
-              if (!isAudioOnly && activity != null) {
-                Surface(
-                  color = Color.White.copy(alpha = 0.14f),
-                  shape = CircleShape,
-                  border = chipBorderInactive,
-                  modifier = Modifier.size(chipSize),
-                  onClick = {
-                    val isLandscape = activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    activity.requestedOrientation =
-                      if (isLandscape) {
-                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                      } else {
-                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                      }
-                  },
-                ) {
-                  Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                      Icons.Default.ScreenRotation,
-                      contentDescription = stringResource(R.string.player_rotate),
-                      tint = Color.White,
-                      modifier = Modifier.size(chipRotateIconSize),
-                    )
-                  }
-                }
-              }
-              Surface(
-                color = Color.White.copy(alpha = 0.14f),
-                shape = CircleShape,
-                border = chipBorderInactive,
-                modifier = Modifier.size(chipSize),
-                onClick = {
-                  isControlsLocked = true
-                  controlsVisible = false
-                  unlockHintVisible = true
-                  showTopOverflowMenu = false
-                },
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    Icons.Outlined.Lock,
-                    contentDescription = stringResource(R.string.player_lock_controls),
-                    tint = Color.White,
-                    modifier = Modifier.size(chipRotateIconSize),
-                  )
-                }
-              }
-              Surface(
-                color = if (isMuted) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
-                shape = CircleShape,
-                border = if (isMuted) chipBorderActive else chipBorderInactive,
-                modifier = Modifier.size(chipSize),
-                onClick = {
-                  UnifiedPlayerEngine.toggleMute()
-                },
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = stringResource(R.string.player_mute),
-                    tint = Color.White,
-                    modifier = Modifier.size(chipIconSize),
-                  )
-                }
-              }
-              if (!isAudioOnly) {
-                Surface(
-                  color = if (backgroundVideoAudioEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
-                  shape = CircleShape,
-                  border = if (backgroundVideoAudioEnabled) chipBorderActive else chipBorderInactive,
-                  modifier = Modifier.size(chipSize),
-                  onClick = {
-                    val next = !backgroundVideoAudioEnabled
-                    UnifiedPlayerEngine.setBackgroundVideoAudioEnabled(next)
-                    Toast.makeText(
-                      context,
-                      context.getString(
-                        if (next) R.string.player_background_audio_on else R.string.player_background_audio_off,
-                      ),
-                      Toast.LENGTH_SHORT,
-                    ).show()
-                  },
-                ) {
-                  Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                      Icons.Default.Headphones,
-                      contentDescription = stringResource(
-                        if (backgroundVideoAudioEnabled) R.string.player_background_audio_on else R.string.player_background_audio_off,
-                      ),
-                      tint = Color.White,
-                      modifier = Modifier.size(chipIconSize),
-                    )
-                  }
-                }
-              }
-              Surface(
-                color = if (playbackSpeed != 1f) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
-                shape = CircleShape,
-                border = if (playbackSpeed != 1f) chipBorderActive else chipBorderInactive,
-                modifier = Modifier.size(chipSize),
-                onClick = { showSpeedDialog = true },
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Text(
-                    text = PlayerSpeedHelper.formatSpeedLabel(playbackSpeed).uppercase(),
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                  )
-                }
-              }
-              // Pinned right after 1X so collapsing stays one tap away without scrolling
-              Surface(
-                color = Color.White.copy(alpha = 0.14f),
-                shape = CircleShape,
-                border = chipBorderInactive,
-                modifier = Modifier.size(chevronSize),
-                onClick = { quickChipsExpanded = !quickChipsExpanded },
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector =
-                      if (quickChipsExpanded) {
-                        Icons.AutoMirrored.Filled.KeyboardArrowLeft
-                      } else {
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight
-                      },
-                    contentDescription = stringResource(R.string.action_more),
-                    tint = Color.White,
-                    modifier = Modifier.size(if (isLandscapeOverlay) 16.dp else 18.dp),
-                  )
-                }
-              }
-              AnimatedVisibility(
-                visible = quickChipsExpanded,
-                enter = fadeIn() + expandHorizontally(expandFrom = Alignment.Start),
-                exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.Start),
-              ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(chipGap),
-                ) {
-                  Surface(
-                    color = if (repeatCycle != RepeatCycle.OFF) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
-                    shape = CircleShape,
-                    border = if (repeatCycle != RepeatCycle.OFF) chipBorderActive else chipBorderInactive,
-                    modifier = Modifier.size(chipSize),
-                    onClick = {
-                      val nextCycle = repeatCycle.next()
-                      UnifiedPlayerEngine.setRepeatCycle(nextCycle)
-                    },
-                  ) {
-                    Box(contentAlignment = Alignment.Center) {
-                      Icon(
-                        imageVector = if (repeatCycle == RepeatCycle.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                        contentDescription =
-                          when (repeatCycle) {
-                            RepeatCycle.OFF -> stringResource(R.string.player_repeat_off)
-                            RepeatCycle.ALL -> stringResource(R.string.player_repeat_all)
-                            RepeatCycle.ONE -> stringResource(R.string.player_repeat_one)
-                          },
-                        tint = Color.White,
-                        modifier = Modifier.size(chipIconSize),
-                      )
+                  Toast.LENGTH_SHORT,
+                ).show()
+              },
+              onCyclePipControlMode = {
+                val nextMode = pipControlMode.next()
+                pipControlMode = nextMode
+                prefsStore.savePipControlMode(nextMode)
+              },
+              onOpenDeviceFile = { onOpenDeviceFile?.invoke() },
+              onShare = onShare,
+              onOpenExternal = {
+                stopAndDismissPlayer()
+                onOpenExternal()
+              },
+              onToggleRotate = {
+                if (activity != null) {
+                  val isLandscape = activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                  activity.requestedOrientation =
+                    if (isLandscape) {
+                      ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    } else {
+                      ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     }
-                  }
-                  if (currentPlaylist.size > 1) {
-                    Surface(
-                      color = if (shuffleEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
-                      shape = CircleShape,
-                      border = if (shuffleEnabled) chipBorderActive else chipBorderInactive,
-                      modifier = Modifier.size(chipSize),
-                      onClick = {
-                        val nextShuffle = !shuffleEnabled
-                        UnifiedPlayerEngine.setShuffleEnabled(nextShuffle)
-                      },
-                    ) {
-                      Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                          Icons.Default.Shuffle,
-                          contentDescription = stringResource(R.string.player_shuffle),
-                          tint = Color.White,
-                          modifier = Modifier.size(chipIconSize),
-                        )
-                      }
-                    }
-                  }
-                  val sleepLeft = sleepTimerRemainingSec
-                  Surface(
-                    color = if (sleepLeft != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(chipCornerRadius),
-                    border = if (sleepLeft != null) chipBorderActive else chipBorderInactive,
-                    modifier = Modifier.height(chipSize),
-                    onClick = { showSleepTimerDialog = true },
-                  ) {
-                    Row(
-                      modifier = Modifier.padding(horizontal = if (sleepLeft != null) 10.dp else if (isLandscapeOverlay) 7.dp else 9.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                      Icon(
-                        Icons.Default.Timer,
-                        contentDescription = stringResource(R.string.player_sleep_timer),
-                        tint = Color.White,
-                        modifier = Modifier.size(if (isLandscapeOverlay) 17.dp else 19.dp),
-                      )
-                      if (sleepLeft != null) {
-                        Text(
-                          text = PlayerTimerAndTrackHelper.formatSleepTimerRemaining(sleepLeft),
-                          color = Color.White,
-                          style = MaterialTheme.typography.labelSmall,
-                          fontWeight = FontWeight.SemiBold,
-                          maxLines = 1,
-                        )
-                      }
-                    }
-                  }
-                  if (!isAudioOnly && onCutRange != null) {
-                    val abActive = markAMs != null || markBMs != null
-                    Surface(
-                      color = if (abActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
-                      shape = RoundedCornerShape(chipCornerRadius),
-                      border = if (abActive) chipBorderActive else chipBorderInactive,
-                      modifier = Modifier.height(chipSize),
-                      onClick = { showAbCutDialog = true },
-                    ) {
-                      Row(
-                        modifier = Modifier.padding(horizontal = if (abActive) 10.dp else if (isLandscapeOverlay) 7.dp else 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                      ) {
-                        Icon(
-                          Icons.Default.ContentCut,
-                          contentDescription = stringResource(R.string.player_ab_cut),
-                          tint = Color.White,
-                          modifier = Modifier.size(if (isLandscapeOverlay) 16.dp else 18.dp),
-                        )
-                        if (abActive) {
-                          Text(
-                            text = if (markBMs != null) "A–B" else "A",
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                          )
-                        }
-                      }
-                    }
-                  }
-                  val boostActive = volumeBoostPercent > 100
-                  Surface(
-                    color = if (boostActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(chipCornerRadius),
-                    border = if (boostActive) chipBorderActive else chipBorderInactive,
-                    modifier = Modifier.height(chipSize),
-                    onClick = { showVolumeBoostDialog = true },
-                  ) {
-                    Row(
-                      modifier = Modifier.padding(horizontal = if (boostActive) 10.dp else if (isLandscapeOverlay) 7.dp else 9.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                      Icon(
-                        Icons.Default.GraphicEq,
-                        contentDescription = stringResource(R.string.player_volume_boost),
-                        tint = Color.White,
-                        modifier = Modifier.size(if (isLandscapeOverlay) 17.dp else 19.dp),
-                      )
-                      if (boostActive) {
-                        Text(
-                          text = VolumeBoostHelper.formatPercentLabel(volumeBoostPercent),
-                          color = Color.White,
-                          style = MaterialTheme.typography.labelSmall,
-                          fontWeight = FontWeight.SemiBold,
-                          maxLines = 1,
-                        )
-                      }
-                    }
-                  }
-                  val hasBookmarks = bookmarks.isNotEmpty()
-                  Surface(
-                    color = if (hasBookmarks) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(chipCornerRadius),
-                    border = if (hasBookmarks) chipBorderActive else chipBorderInactive,
-                    modifier = Modifier.height(chipSize),
-                    onClick = { showBookmarksDialog = true },
-                  ) {
-                    Row(
-                      modifier = Modifier.padding(horizontal = if (hasBookmarks) 10.dp else if (isLandscapeOverlay) 7.dp else 9.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                      Icon(
-                        Icons.Default.BookmarkAdd,
-                        contentDescription = stringResource(R.string.player_bookmarks_title),
-                        tint = Color.White,
-                        modifier = Modifier.size(if (isLandscapeOverlay) 17.dp else 19.dp),
-                      )
-                      if (hasBookmarks) {
-                        Text(
-                          text = "${bookmarks.size}",
-                          color = Color.White,
-                          style = MaterialTheme.typography.labelSmall,
-                          fontWeight = FontWeight.SemiBold,
-                          maxLines = 1,
-                        )
-                      }
-                    }
-                  }
                 }
-              }
-            }
-          }
-
-          // Subtle gesture zone hints shown while controls are visible
-          PlayerGestureHintStrip(
-            allowBrightness = !isAudioOnly,
-            modifier =
-              Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = if (isLandscapeOverlay) 76.dp else 104.dp, start = 14.dp, end = 14.dp),
-          )
-
-          // Left-side floating Play/Pause button (mirrored across from Screenshot)
-          Surface(
-            color = Color.Black.copy(alpha = 0.36f),
-            shape = CircleShape,
-            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
-            modifier =
-              Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 12.dp)
-                .size(40.dp),
-            onClick = {
-              if (activeExoPlayer != null) suppressNextPlayPauseFlash = true
-              UnifiedPlayerEngine.togglePlayPause()
-            },
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = if (isPlaying) "Pause" else "Play",
-                tint = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.size(22.dp),
-              )
-            }
-          }
-
-          // Right-side floating screenshot button (keeps video center unobstructed)
-          if (!isAudioOnly) {
-            Surface(
-              color = Color.Black.copy(alpha = 0.36f),
-              shape = CircleShape,
-              border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
-              modifier =
-                Modifier
-                  .align(Alignment.CenterEnd)
-                  .padding(end = 12.dp)
-                  .size(40.dp),
-              onClick = {
+              },
+              onLockControls = {
+                isControlsLocked = true
+                controlsVisible = false
+                unlockHintVisible = true
+                showTopOverflowMenu = false
+              },
+              onToggleMute = { UnifiedPlayerEngine.toggleMute() },
+              onOpenSpeedDialog = { showSpeedDialog = true },
+              onToggleQuickChips = { quickChipsExpanded = !quickChipsExpanded },
+              onCycleRepeat = { UnifiedPlayerEngine.setRepeatCycle(repeatCycle.next()) },
+              onToggleShuffle = { UnifiedPlayerEngine.setShuffleEnabled(!shuffleEnabled) },
+              onOpenAbCut = { showAbCutDialog = true },
+              onTogglePlayPause = {
+                if (activeExoPlayer != null) suppressNextPlayPauseFlash = true
+                UnifiedPlayerEngine.togglePlayPause()
+              },
+              onCaptureScreenshot = {
                 if (!isCapturingScreenshot) {
                   isCapturingScreenshot = true
                   val pos = currentPositionMs
@@ -2057,250 +1524,55 @@ fun InAppMediaPlayerDialog(
                   }
                 }
               },
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  Icons.Default.PhotoCamera,
-                  contentDescription = stringResource(R.string.player_screenshot),
-                  tint = Color.White.copy(alpha = 0.92f),
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-            }
-          }
-
-          // Bottom seekbar & main controls (Lock / Prev / Play-Pause / Next / Resize)
-          Column(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 14.dp, vertical = if (isLandscapeOverlay) 4.dp else 10.dp),
-          ) {
-            // Optional active status badges (sleep timer / A→B range) above the seek row
-            val activeAbLabel =
-              if (!isAudioOnly && (markAMs != null || markBMs != null)) {
-                when {
-                  markAMs != null && markBMs != null ->
-                    "${AbRangeHelper.formatMark(markAMs)}–${AbRangeHelper.formatMark(markBMs)}"
-                  else -> "A: ${AbRangeHelper.formatMark(markAMs ?: 0L)}"
+              onSeekChange = { next ->
+                isSeeking = true
+                seekSliderValue = next
+              },
+              onSeekFinished = {
+                val target = seekSliderValue.toLong()
+                UnifiedPlayerEngine.seekTo(target)
+                isSeeking = false
+              },
+              onSelectPrevious = {
+                prevIdx?.let {
+                  val target = currentPlaylist[it]
+                  UnifiedPlayerEngine.selectItem(target)
+                  onSelectItem(target)
                 }
-              } else {
-                null
-              }
-            if (sleepTimerRemainingSec != null || activeAbLabel != null) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                sleepTimerRemainingSec?.let { left ->
-                  Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                    shape = RoundedCornerShape(10.dp),
-                    onClick = { showSleepTimerDialog = true },
-                  ) {
-                    Text(
-                      text = PlayerTimerAndTrackHelper.formatSleepTimerRemaining(left),
-                      color = Color.White,
-                      style = MaterialTheme.typography.labelSmall,
-                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+              },
+              onSelectNext = {
+                nextIdx?.let {
+                  val target = currentPlaylist[it]
+                  UnifiedPlayerEngine.selectItem(target)
+                  onSelectItem(target)
+                }
+              },
+              onEnterPip = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+                  val vw = engineState.videoWidth
+                  val vh = engineState.videoHeight
+                  val params =
+                    PlayerPipActionsHelper.buildPipParams(
+                      context = context,
+                      activity = activity,
+                      title = currentItem.fileName,
+                      videoWidth = vw,
+                      videoHeight = vh,
+                      isPlaying = isPlaying,
+                      isMuted = isMuted,
+                      hasPlaylist = currentPlaylist.size > 1,
+                      canPrev = prevIdx != null,
+                      canNext = nextIdx != null,
+                      preferredMode = pipControlMode,
+                      autoEnterEnabled = shouldAutoEnterPip,
+                      sourceRectHint = computePipSourceRect(vw, vh),
                     )
-                  }
+                  runCatching { activity.enterPictureInPictureMode(params) }
                 }
-                if (activeAbLabel != null) {
-                  Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                    shape = RoundedCornerShape(10.dp),
-                    onClick = { showAbCutDialog = true },
-                  ) {
-                    Text(
-                      text = activeAbLabel,
-                      color = Color.White,
-                      style = MaterialTheme.typography.labelSmall,
-                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                  }
-                }
-              }
-            }
-
-            val sliderPosition = if (isSeeking) seekSliderValue else currentPositionMs.toFloat()
-            val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
-            val scrubFraction = (sliderPosition / sliderMax).coerceIn(0f, 1f)
-            if (isSeeking && !isAudioOnly && !StreamPlaybackHelper.isStreamItemId(currentItem.id)) {
-              Box(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-                PlayerSeekThumbnailPopup(
-                  contentUri = currentItem.contentUri,
-                  positionMs = seekSliderValue.toLong(),
-                  currentPositionMs = currentPositionMs,
-                  modifier =
-                    Modifier.align(
-                      androidx.compose.ui.BiasAlignment(
-                        horizontalBias = (scrubFraction * 2f - 1f).coerceIn(-0.85f, 0.85f),
-                        verticalBias = 0f,
-                      ),
-                    ),
-                )
-              }
-            }
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Text(
-                text = PlayerFormatHelper.formatPlayerTimeMs(if (isSeeking) seekSliderValue.toLong() else currentPositionMs),
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
-              )
-              val bookmarkFractions =
-                remember(bookmarks, durationMs) {
-                  computeNormalizedMarkerFractions(bookmarks.map { it.positionMs }, durationMs)
-                }
-              val markAFraction = markAMs?.takeIf { durationMs > 0L }?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
-              val markBFraction = markBMs?.takeIf { durationMs > 0L }?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
-              PlayerCircularSeekBar(
-                value = sliderPosition.coerceIn(0f, sliderMax),
-                valueRange = 0f..sliderMax,
-                onValueChange = { next ->
-                  isSeeking = true
-                  seekSliderValue = next
-                },
-                onValueChangeFinished = {
-                  val target = seekSliderValue.toLong()
-                  UnifiedPlayerEngine.seekTo(target)
-                  isSeeking = false
-                },
-                markerFractions = bookmarkFractions,
-                highlightStartFraction = markAFraction,
-                highlightEndFraction = markBFraction,
-                modifier = Modifier.weight(1f),
-              )
-              Text(
-                text = PlayerFormatHelper.formatPlayerTimeMs(durationMs),
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
-              )
-            }
-            Spacer(modifier = Modifier.height(if (isLandscapeOverlay) 2.dp else 6.dp))
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(bottom = if (isLandscapeOverlay) 0.dp else 2.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-              IconButton(
-                onClick = dismissPlayer,
-                modifier = Modifier.size(sideBtnSize),
-              ) {
-                Icon(
-                  Icons.Default.VideoLibrary,
-                  contentDescription = stringResource(R.string.player_exit_to_menu),
-                  tint = Color.White,
-                  modifier = Modifier.size(sideIconSize),
-                )
-              }
-              IconButton(
-                onClick = {
-                  prevIdx?.let {
-                    val target = currentPlaylist[it]
-                    UnifiedPlayerEngine.selectItem(target)
-                    onSelectItem(target)
-                  }
-                },
-                enabled = prevIdx != null,
-                modifier = Modifier.size(navBtnSize),
-              ) {
-                Icon(
-                  Icons.Default.SkipPrevious,
-                  contentDescription = stringResource(R.string.player_previous),
-                  tint = if (prevIdx != null) Color.White else Color.White.copy(alpha = 0.3f),
-                  modifier = Modifier.size(navIconSize),
-                )
-              }
-              if (isBuffering) {
-                Box(modifier = Modifier.size(playCircleSize), contentAlignment = Alignment.Center) {
-                  CircularProgressIndicator(color = Color.White, modifier = Modifier.size(if (isLandscapeOverlay) 36.dp else 44.dp))
-                }
-              } else {
-                Surface(
-                  color = Color.Black.copy(alpha = 0.25f),
-                  shape = CircleShape,
-                  border = BorderStroke(2.dp, Color.White),
-                  modifier = Modifier.size(playCircleSize),
-                ) {
-                  IconButton(
-                    onClick = {
-                      if (activeExoPlayer != null) suppressNextPlayPauseFlash = true
-                      UnifiedPlayerEngine.togglePlayPause()
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                  ) {
-                    Icon(
-                      imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                      contentDescription = if (isPlaying) "Pause" else "Play",
-                      tint = Color.White,
-                      modifier = Modifier.size(playIconSize),
-                    )
-                  }
-                }
-              }
-              IconButton(
-                onClick = {
-                  nextIdx?.let {
-                    val target = currentPlaylist[it]
-                    UnifiedPlayerEngine.selectItem(target)
-                    onSelectItem(target)
-                  }
-                },
-                enabled = nextIdx != null,
-                modifier = Modifier.size(navBtnSize),
-              ) {
-                Icon(
-                  Icons.Default.SkipNext,
-                  contentDescription = stringResource(R.string.player_next),
-                  tint = if (nextIdx != null) Color.White else Color.White.copy(alpha = 0.3f),
-                  modifier = Modifier.size(navIconSize),
-                )
-              }
-              if (!isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
-                IconButton(
-                  onClick = {
-                    val vw = engineState.videoWidth
-                    val vh = engineState.videoHeight
-                    val params =
-                      PlayerPipActionsHelper.buildPipParams(
-                        context = context,
-                        activity = activity,
-                        title = currentItem.fileName,
-                        videoWidth = vw,
-                        videoHeight = vh,
-                        isPlaying = isPlaying,
-                        isMuted = isMuted,
-                        hasPlaylist = currentPlaylist.size > 1,
-                        canPrev = prevIdx != null,
-                        canNext = nextIdx != null,
-                        preferredMode = pipControlMode,
-                        autoEnterEnabled = shouldAutoEnterPip,
-                        sourceRectHint = computePipSourceRect(vw, vh),
-                      )
-                    runCatching { activity.enterPictureInPictureMode(params) }
-                  },
-                  modifier = Modifier.size(sideBtnSize),
-                ) {
-                  Icon(
-                    Icons.Default.PictureInPictureAlt,
-                    contentDescription = stringResource(R.string.player_pip),
-                    tint = Color.White,
-                    modifier = Modifier.size(sideIconSize),
-                  )
-                }
-              } else {
-                Spacer(modifier = Modifier.size(sideBtnSize))
-              }
-            }
-          }
-        }
+              },
+            ),
+          isLandscapeOverlay = isLandscapeOverlay,
+        )
       }
 
       AnimatedVisibility(
@@ -2325,6 +1597,174 @@ fun InAppMediaPlayerDialog(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
           )
         }
+      }
+
+      val skipAction =
+        SeriesPlaybackHelper.resolveSkipAction(
+          chapters = engineState.chapters,
+          positionMs = currentPositionMs,
+          durationMs = durationMs,
+          isSeries = engineState.currentSeriesKey != null,
+          isAudioOnly = isAudioOnly,
+          isStream = StreamPlaybackHelper.isStreamItemId(currentItem.id),
+          skipOpeningSec = engineState.skipOpeningSec,
+          dismissedForItem = dismissedSkipForKey == itemKey,
+        )
+
+      AnimatedVisibility(
+        visible = skipAction != null && !isControlsLocked && !hasError && !isInPipMode && undoSkipState == null,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier =
+          Modifier
+            .align(Alignment.BottomEnd)
+            .safeDrawingPadding()
+            .padding(
+              end = 16.dp,
+              bottom = if (controlsVisible) (if (isLandscapeOverlay) 96.dp else 128.dp) else 28.dp,
+            ),
+      ) {
+        val action = skipAction ?: return@AnimatedVisibility
+        val labelText =
+          if (action.isExactChapter) {
+            stringResource(
+              if (action.kind == SkipKind.ENDING) R.string.player_skip_ending_exact else R.string.player_skip_opening_exact,
+            )
+          } else {
+            stringResource(R.string.player_skip_opening_approx, (action.jumpDeltaMs / 1000L).toInt())
+          }
+        Surface(
+          color = Color.Black.copy(alpha = 0.78f),
+          shape = RoundedCornerShape(20.dp),
+          border =
+            BorderStroke(
+              1.dp,
+              if (action.isExactChapter) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.28f),
+            ),
+          modifier =
+            Modifier.combinedClickable(
+              onClick = {
+                val prevPos = currentPositionMs
+                UnifiedPlayerEngine.seekTo(action.targetMs)
+                if (!action.isExactChapter) {
+                  dismissedSkipForKey = itemKey
+                  undoSkipState = prevPos to (action.jumpDeltaMs / 1000L).toInt()
+                }
+              },
+              onLongClick = {
+                if (engineState.currentSeriesKey != null) {
+                  showSkipIntervalDialog = true
+                }
+              },
+            ),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = if (action.isExactChapter) Icons.Default.SkipNext else Icons.Default.FastForward,
+              contentDescription = null,
+              tint = if (action.isExactChapter) MaterialTheme.colorScheme.primary else Color.White,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = labelText,
+              color = Color.White,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      }
+
+      AnimatedVisibility(
+        visible = undoSkipState != null && !hasError && !isInPipMode,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier =
+          Modifier
+            .align(Alignment.BottomEnd)
+            .safeDrawingPadding()
+            .padding(
+              end = 16.dp,
+              bottom = if (controlsVisible) (if (isLandscapeOverlay) 96.dp else 128.dp) else 28.dp,
+            ),
+      ) {
+        val (prevPos, skippedSec) = undoSkipState ?: return@AnimatedVisibility
+        Surface(
+          color = Color.Black.copy(alpha = 0.82f),
+          shape = RoundedCornerShape(20.dp),
+          border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+        ) {
+          Row(
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.player_skipped_approx_undo, skippedSec),
+              color = Color.White,
+              style = MaterialTheme.typography.labelMedium,
+            )
+            TextButton(
+              onClick = {
+                UnifiedPlayerEngine.seekTo(prevPos)
+                undoSkipState = null
+              },
+            ) {
+              Text(
+                text = stringResource(R.string.action_undo),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
+        }
+      }
+
+      if (showSkipIntervalDialog) {
+        androidx.compose.material3.AlertDialog(
+          onDismissRequest = { showSkipIntervalDialog = false },
+          title = { Text(stringResource(R.string.player_skip_interval_title)) },
+          text = {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              SeriesPlaybackPref.SKIP_OPTIONS_SEC.forEach { sec ->
+                val selected = engineState.skipOpeningSec == sec
+                Surface(
+                  color =
+                    if (selected) {
+                      MaterialTheme.colorScheme.primary
+                    } else {
+                      MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                  shape = RoundedCornerShape(14.dp),
+                  onClick = {
+                    UnifiedPlayerEngine.setSkipOpeningSecondsForCurrentSeries(sec)
+                    showSkipIntervalDialog = false
+                  },
+                ) {
+                  Text(
+                    text = stringResource(R.string.player_skip_interval_option, sec),
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                  )
+                }
+              }
+            }
+          },
+          confirmButton = {
+            TextButton(onClick = { showSkipIntervalDialog = false }) {
+              Text(stringResource(R.string.action_close))
+            }
+          },
+        )
       }
 
       AnimatedVisibility(

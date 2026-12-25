@@ -65,4 +65,31 @@ class BrowserEnhancementsTest {
       episodes,
     )
   }
+
+  @Test
+  fun incognitoTabs_skipHistoryAndReportWhenLastIncognitoCloses() {
+    val vm = BrowserViewModel()
+    vm.recordHistoryVisit("https://normal.example/page", "Normal")
+    assertEquals(1, vm.uiState.value.historyItems.size)
+
+    vm.newIncognitoTab()
+    val incTab1 = vm.uiState.value.activeTabId
+    assertTrue(vm.uiState.value.isIncognito)
+    vm.recordHistoryVisit("https://secret.example/ep1", "Secret")
+    vm.onPageTitleChanged("Updated Secret Title")
+    assertEquals(1, vm.uiState.value.historyItems.size)
+    assertEquals("Normal", vm.uiState.value.historyItems.first().title)
+
+    vm.newIncognitoTab()
+    val incTab2 = vm.uiState.value.activeTabId
+    assertFalse(vm.closeTab(incTab1)) // still one incognito tab left
+    assertTrue(vm.closeTab(incTab2)) // last incognito tab closed -> trigger cleanup
+    assertFalse(vm.uiState.value.isIncognito)
+  }
+
+  @Test
+  fun formatEpisodeDisplayLabel_formatsReadableSegmentWithIndex() {
+    assertEquals("1. s01e01", formatEpisodeDisplayLabel("https://anime.example/show/s01e01", 0))
+    assertEquals("2. watch?ep=02", formatEpisodeDisplayLabel("https://anime.example/watch?ep=02", 1))
+  }
 }

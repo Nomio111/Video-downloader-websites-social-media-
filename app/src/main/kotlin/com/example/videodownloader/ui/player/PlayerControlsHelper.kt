@@ -107,8 +107,87 @@ object PlayerGestureHelper {
   fun toPercent(level: Float): Int = (level.coerceIn(0f, 1f) * 100f).roundToInt()
 }
 
+/** Result of adding a track/video directly after the currently playing item. */
+enum class EnqueueNextResult {
+  ADDED_NEXT,
+  ALREADY_PLAYING,
+  EMPTY_QUEUE,
+}
+
+data class EnqueueNextState<T>(
+  val playlist: List<T>,
+  val currentIndex: Int,
+  val playNextIds: List<String>,
+  val result: EnqueueNextResult,
+)
+
 /** Pure Kotlin helper for playlist next/previous with RepeatCycle and Shuffle support. */
 object PlayerPlaylistHelper {
+  /**
+   * Inserts (or moves) [item] immediately after [currentIndex] without restarting playback.
+   * Also prepends its ID to [playNextIds] so Shuffle mode honors explicit "Play next" order
+   * (tapping D then E plays E, then D).
+   */
+  fun <T> enqueuePlayNext(
+    playlist: List<T>,
+    currentIndex: Int,
+    item: T,
+    playNextIds: List<String>,
+    idSelector: (T) -> String,
+  ): EnqueueNextState<T> {
+    if (playlist.isEmpty() || currentIndex !in playlist.indices) {
+      return EnqueueNextState(playlist, currentIndex, playNextIds, EnqueueNextResult.EMPTY_QUEUE)
+    }
+    val currentId = idSelector(playlist[currentIndex])
+    val targetId = idSelector(item)
+    if (targetId == currentId) {
+      return EnqueueNextState(playlist, currentIndex, playNextIds, EnqueueNextResult.ALREADY_PLAYING)
+    }
+    val mutable = playlist.toMutableList()
+    var adjustedCurrentIndex = currentIndex
+    val existingIdx = mutable.indexOfFirst { idSelector(it) == targetId }
+    if (existingIdx >= 0) {
+      mutable.removeAt(existingIdx)
+      if (existingIdx < adjustedCurrentIndex) {
+        adjustedCurrentIndex -= 1
+      }
+    }
+    val insertIdx = (adjustedCurrentIndex + 1).coerceIn(0, mutable.size)
+    mutable.add(insertIdx, item)
+    val updatedPlayNextIds = listOf(targetId) + playNextIds.filterNot { it == targetId || it == currentId }
+    return EnqueueNextState(mutable, adjustedCurrentIndex, updatedPlayNextIds, EnqueueNextResult.ADDED_NEXT)
+  }
+
+  /** Pops the first valid queued "Play next" item index (ignoring stale IDs and [currentIndex]). */
+  fun <T> popPlayNextIndex(
+    playlist: List<T>,
+    currentIndex: Int,
+    playNextIds: List<String>,
+    idSelector: (T) -> String,
+  ): Pair<Int?, List<String>> {
+    if (playNextIds.isEmpty() || playlist.isEmpty()) return null to emptyList()
+    val currentId = playlist.getOrNull(currentIndex)?.let(idSelector)
+    val remaining = playNextIds.toMutableList()
+    while (remaining.isNotEmpty()) {
+      val nextId = remaining.removeAt(0)
+      if (nextId == currentId) continue
+      val idx = playlist.indexOfFirst { idSelector(it) == nextId }
+      if (idx >= 0) return idx to remaining
+    }
+    return null to emptyList()
+  }
+
+  fun hasValidPlayNext(
+    playlist: List<*>,
+    currentIndex: Int,
+    playNextIds: List<String>,
+    idSelector: (Any?) -> String,
+  ): Boolean {
+    if (playNextIds.isEmpty() || playlist.isEmpty()) return false
+    val currentId = playlist.getOrNull(currentIndex)?.let(idSelector)
+    return playNextIds.any { id -> id != currentId && playlist.any { idSelector(it) == id } }
+  }
+
   fun nextIndex(
     currentIndex: Int,
     size: Int,

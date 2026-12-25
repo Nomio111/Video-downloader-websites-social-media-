@@ -69,6 +69,7 @@ object UnifiedPlayerEngine {
   private val clientTokenSeq = AtomicLong(1L)
   private val noticeIdSeq = AtomicLong(1L)
   private val subtitleTokenSeq = AtomicInteger(0)
+  private val chaptersTokenSeq = AtomicInteger(0)
 
   private val _state = MutableStateFlow(PlayerEngineState())
   val state: StateFlow<PlayerEngineState> = _state.asStateFlow()
@@ -108,6 +109,9 @@ object UnifiedPlayerEngine {
   private var currentArtworkBytes: ByteArray? = null
   private var currentSubtitleConfig: MediaItem.SubtitleConfiguration? = null
   private var activeStreamItemId: String? = null
+  private var playNextIds: List<String> = emptyList()
+  private var appliedSeriesPrefsForKey: String? = null
+  private var activeSeriesPref: SeriesPlaybackPref? = null
   private var tempSpeedBoostActive: Boolean = false
   private var videoTrackDetachedForBg: Boolean = false
   private var pendingLoad: PendingLoad? = null
@@ -157,6 +161,7 @@ object UnifiedPlayerEngine {
 
       override fun onTracksChanged(tracks: Tracks) {
         _state.update { it.copy(currentTracks = tracks) }
+        exoPlayer?.let { applySeriesTrackPrefsIfReady(it, tracks) }
       }
 
       override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -307,6 +312,7 @@ object UnifiedPlayerEngine {
     mainHandler.removeCallbacks(pollRunnable)
     mainHandler.removeCallbacks(sleepTimerRunnable)
     subtitleTokenSeq.incrementAndGet()
+    chaptersTokenSeq.incrementAndGet()
     persistCurrentPosition(async = false)
     releaseActiveStreamBridgeIfIdle()
     appContext?.cacheDir?.let { dir ->
@@ -338,6 +344,9 @@ object UnifiedPlayerEngine {
     _artworkBitmap.value = null
     currentSubtitleConfig = null
     countedPlayForKey = null
+    playNextIds = emptyList()
+    appliedSeriesPrefsForKey = null
+    activeSeriesPref = null
     _state.value = PlayerEngineState()
   }
 
@@ -424,6 +433,10 @@ object UnifiedPlayerEngine {
     lastReturnToStandalone = returnToStandalonePlayer
     onSessionActivityChanged?.invoke(returnToStandalonePlayer)
     val exo = exoPlayer ?: return
+    val wasMinimized = _state.value.isMinimizedToMiniPlayer
+    if (wasMinimized) {
+      _state.update { it.copy(isMinimizedToMiniPlayer = false) }
+    }
     if (videoTrackDetachedForBg && !_state.value.isAudioOnly) {
       videoTrackDetachedForBg = false
       exo.trackSelectionParameters =
@@ -432,7 +445,7 @@ object UnifiedPlayerEngine {
           .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
           .build()
     }
-    if ((reclaimed || !_state.value.isAudioOnly) && exo.mediaItemCount > 0) {
+    if ((reclaimed || wasMinimized || !_state.value.isAudioOnly) && exo.mediaItemCount > 0) {
       _state.update { it.copy(surfaceRebindTick = it.surfaceRebindTick + 1L) }
     }
   }
@@ -513,6 +526,34 @@ object UnifiedPlayerEngine {
     )
   }
 
+  /**
+   * Collapses the fullscreen player into the persistent in-app mini-player bar.
+   * For video items, disables ONLY [C.TRACK_TYPE_VIDEO] so audio keeps playing with 0 ms gap.
+   */
+  fun collapseToMiniPlayer(clientToken: Long) {
+    if (activeClientToken != null && activeClientToken != clientToken) return
+    val exo = exoPlayer ?: return
+    val st = _state.value
+    if (st.currentItem == null || st.hasError) return
+    persistCurrentPosition(async = true)
+    if (!st.isAudioOnly && !videoTrackDetachedForBg) {
+      videoTrackDetachedForBg = true
+      exo.trackSelectionParameters =
+        exo.trackSelectionParameters
+          .buildUpon()
+          .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+          .build()
+    }
+    activeClientToken = null
+    _state.update { it.copy(isMinimizedToMiniPlayer = true) }
+  }
+
+  /** Stops playback unconditionally from the mini-player close button. */
+  fun stopFromMiniPlayer() {
+    stopPlaybackAndClear(activeClientToken ?: -1L)
+    _state.value = PlayerEngineState()
+  }
+
   fun stopPlaybackAndClear(clientToken: Long) {
     // Only the active owner may stop playback; closing a stale Activity dialog must not kill the live one.
     if (activeClientToken != null && activeClientToken != clientToken) return
@@ -525,6 +566,10 @@ object UnifiedPlayerEngine {
       exo.clearMediaItems()
     }
     releaseActiveStreamBridgeIfIdle()
+    artworkRequestedId = null
+    currentArtworkBytes = null
+    _artworkBitmap.value = null
+    _state.value = PlayerEngineState()
     activeService?.stopSelf()
   }
 
@@ -569,6 +614,7 @@ object UnifiedPlayerEngine {
 
   fun selectItem(item: DownloadedItem) {
     val st = _state.value
+    playNextIds = playNextIds.filterNot { it == item.id }
     val idx = st.playlist.indexOfFirst { it.id == item.id }
     val token = activeClientToken ?: acquireClientToken().also { activeClientToken = it }
     if (idx >= 0) {
@@ -578,8 +624,38 @@ object UnifiedPlayerEngine {
         forceReload = true,
       )
     } else {
+      playNextIds = emptyList()
       executeLoadPlaylist(PendingLoad(token, listOf(item), 0, lastReturnToStandalone))
     }
+  }
+
+  /**
+   * Inserts or moves [item] immediately after the currently playing item without interrupting ExoPlayer.
+   */
+  fun enqueuePlayNext(item: DownloadedItem): EnqueueNextResult {
+    val st = _state.value
+    if (st.currentItem == null || st.playlist.isEmpty() || exoPlayer == null) {
+      return EnqueueNextResult.EMPTY_QUEUE
+    }
+    val updated =
+      PlayerPlaylistHelper.enqueuePlayNext(
+        playlist = st.playlist,
+        currentIndex = st.currentIndex,
+        item = item,
+        playNextIds = playNextIds,
+        idSelector = { it.id },
+      )
+    if (updated.result == EnqueueNextResult.ADDED_NEXT) {
+      playNextIds = updated.playNextIds
+      _state.update {
+        it.copy(
+          playlist = updated.playlist,
+          currentIndex = updated.currentIndex,
+        )
+      }
+      updateSessionPlayerMetadata()
+    }
+    return updated.result
   }
 
   fun selectPrevious() {
@@ -590,6 +666,21 @@ object UnifiedPlayerEngine {
 
   fun selectNext() {
     val st = _state.value
+    val (queuedIdx, remaining) =
+      PlayerPlaylistHelper.popPlayNextIndex(
+        playlist = st.playlist,
+        currentIndex = st.currentIndex,
+        playNextIds = playNextIds,
+        idSelector = { it.id },
+      )
+    if (queuedIdx != null) {
+      playNextIds = remaining
+      st.playlist.getOrNull(queuedIdx)?.let {
+        loadSingleItemIntoExo(playlist = st.playlist, targetIndex = queuedIdx, forceReload = true)
+      }
+      return
+    }
+    playNextIds = emptyList()
     val nextIdx =
       PlayerPlaylistHelper.nextIndex(
         currentIndex = st.currentIndex,
@@ -700,17 +791,24 @@ object UnifiedPlayerEngine {
 
   fun selectAudioTrack(selected: PlayerTrackItem) {
     val exo = exoPlayer ?: return
-    val group = _state.value.currentTracks.groups.getOrNull(selected.groupIndex) ?: return
+    val st = _state.value
+    val group = st.currentTracks.groups.getOrNull(selected.groupIndex) ?: return
     exo.trackSelectionParameters =
       exo.trackSelectionParameters
         .buildUpon()
         .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, selected.trackIndex))
         .build()
+    st.currentSeriesKey?.let { seriesKey ->
+      val fmt = group.getTrackFormat(selected.trackIndex)
+      prefsStore?.updateSeriesAudioPref(seriesKey, fmt.language, fmt.label)
+      activeSeriesPref = prefsStore?.loadSeriesPref(seriesKey)
+    }
   }
 
   fun selectSubtitleTrack(selected: PlayerTrackItem) {
     val exo = exoPlayer ?: return
-    val group = _state.value.currentTracks.groups.getOrNull(selected.groupIndex) ?: return
+    val st = _state.value
+    val group = st.currentTracks.groups.getOrNull(selected.groupIndex) ?: return
     // Cancel any pending autoSub attachment so it cannot override manual embedded track choice.
     subtitleTokenSeq.incrementAndGet()
     _state.update { it.copy(subtitlesDisabled = false) }
@@ -720,10 +818,16 @@ object UnifiedPlayerEngine {
         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
         .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, selected.trackIndex))
         .build()
+    st.currentSeriesKey?.let { seriesKey ->
+      val fmt = group.getTrackFormat(selected.trackIndex)
+      prefsStore?.updateSeriesSubtitlePref(seriesKey, SeriesSubtitleMode.TRACK, fmt.language, fmt.label)
+      activeSeriesPref = prefsStore?.loadSeriesPref(seriesKey)
+    }
   }
 
   fun disableSubtitles() {
     val exo = exoPlayer ?: return
+    val st = _state.value
     subtitleTokenSeq.incrementAndGet()
     _state.update { it.copy(subtitlesDisabled = true) }
     exo.trackSelectionParameters =
@@ -732,6 +836,19 @@ object UnifiedPlayerEngine {
         .clearOverridesOfType(C.TRACK_TYPE_TEXT)
         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         .build()
+    st.currentSeriesKey?.let { seriesKey ->
+      prefsStore?.updateSeriesSubtitlePref(seriesKey, SeriesSubtitleMode.OFF)
+      activeSeriesPref = prefsStore?.loadSeriesPref(seriesKey)
+    }
+  }
+
+  fun setSkipOpeningSecondsForCurrentSeries(seconds: Int) {
+    val clean = SeriesPlaybackPref.sanitizeSkipSeconds(seconds)
+    _state.update { it.copy(skipOpeningSec = clean) }
+    _state.value.currentSeriesKey?.let { seriesKey ->
+      prefsStore?.updateSeriesSkipOpeningSec(seriesKey, clean)
+      activeSeriesPref = prefsStore?.loadSeriesPref(seriesKey)
+    }
   }
 
   fun loadExternalSubtitle(uri: Uri, displayName: String, mimeType: String) {
@@ -911,9 +1028,13 @@ object UnifiedPlayerEngine {
     if (!shouldReload) {
       // Safe because ExoPlayer only holds the single active item (no internal queue to desync!).
       val newIdx = items.indexOfFirst { it.id == startItem.id }.coerceAtLeast(0)
+      val wasMinimized = currentState.isMinimizedToMiniPlayer
       if (currentState.playlist.map { it.id } != items.map { it.id } || currentState.currentIndex != newIdx) {
-        _state.update { it.copy(playlist = items, currentIndex = newIdx) }
+        playNextIds = emptyList()
+        _state.update { it.copy(playlist = items, currentIndex = newIdx, isMinimizedToMiniPlayer = false) }
         updateSessionPlayerMetadata()
+      } else if (wasMinimized) {
+        _state.update { it.copy(isMinimizedToMiniPlayer = false) }
       }
       if (videoTrackDetachedForBg && !currentState.isAudioOnly) {
         videoTrackDetachedForBg = false
@@ -922,10 +1043,14 @@ object UnifiedPlayerEngine {
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
             .build()
+        _state.update { it.copy(surfaceRebindTick = it.surfaceRebindTick + 1L) }
+      } else if (wasMinimized && !currentState.isAudioOnly) {
+        _state.update { it.copy(surfaceRebindTick = it.surfaceRebindTick + 1L) }
       }
       return
     }
 
+    playNextIds = emptyList()
     loadSingleItemIntoExo(playlist = items, targetIndex = safeIdx, forceReload = true)
   }
 
@@ -956,15 +1081,21 @@ object UnifiedPlayerEngine {
 
     // 3. Reset transient per-item flags & load resume position.
     subtitleTokenSeq.incrementAndGet()
+    chaptersTokenSeq.incrementAndGet()
     currentSubtitleConfig = null
     artworkRequestedId = null
     currentArtworkBytes = null
     _artworkBitmap.value = null
     countedPlayForKey = null
+    appliedSeriesPrefsForKey = null
     videoTrackDetachedForBg = false
     tempSpeedBoostActive = false
 
     val isAudioOnly = targetItem.mimeType.startsWith("audio/", ignoreCase = true)
+    val seriesKey = if (isStream || isAudioOnly) null else SeriesGrouper.extractSeriesKey(targetItem.fileName)
+    val seriesPref = seriesKey?.let { store.loadSeriesPref(it) }
+    activeSeriesPref = seriesPref
+    val disableTextForSeries = seriesPref?.subtitleMode == SeriesSubtitleMode.OFF
     val savedPos = loadSavedPositionFor(targetItem)
     pendingResumeCheckMs = savedPos
     pendingResumeTargetMs = savedPos
@@ -986,6 +1117,7 @@ object UnifiedPlayerEngine {
         playlist = playlist,
         currentIndex = safeIdx,
         isAudioOnly = isAudioOnly,
+        isMinimizedToMiniPlayer = false,
         currentPositionMs = savedPos,
         durationMs = 0L,
         videoWidth = 0,
@@ -997,7 +1129,7 @@ object UnifiedPlayerEngine {
         errorCategory = PlayerErrorCategory.UNKNOWN,
         errorCodeName = "",
         lastErrorPositionMs = 0L,
-        subtitlesDisabled = false,
+        subtitlesDisabled = disableTextForSeries,
         externalSubtitle = null,
         subtitleOffsetMs = 0L,
         markAMs = null,
@@ -1006,6 +1138,9 @@ object UnifiedPlayerEngine {
         resumedFromMs = null,
         isPositionTrackingReady = false,
         playCounts = store.loadPlayCounts(),
+        currentSeriesKey = seriesKey,
+        chapters = emptyList(),
+        skipOpeningSec = seriesPref?.skipOpeningSec ?: SeriesPlaybackPref.DEFAULT_SKIP_OPENING_SEC,
       )
     }
 
@@ -1017,7 +1152,7 @@ object UnifiedPlayerEngine {
         .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
         .clearOverridesOfType(C.TRACK_TYPE_TEXT)
         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
-        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disableTextForSeries)
         .build()
     exo.setMediaItem(mediaItem, savedPos)
     exo.setPlaybackSpeed(currentState.playbackSpeed)
@@ -1028,7 +1163,97 @@ object UnifiedPlayerEngine {
 
     updateSessionPlayerMetadata()
     loadArtworkAsync(targetItem, positionMs = savedPos.coerceAtLeast(1_000L), isAudioOnly = isAudioOnly)
-    discoverAdjacentSubtitleAsync(targetItem, targetKey, isAudioOnly = isAudioOnly, isStream = isStream)
+    loadChaptersAsync(targetItem, targetKey, isAudioOnly = isAudioOnly, isStream = isStream)
+    if (!disableTextForSeries) {
+      discoverAdjacentSubtitleAsync(targetItem, targetKey, isAudioOnly = isAudioOnly, isStream = isStream)
+    }
+  }
+
+  private fun applySeriesTrackPrefsIfReady(exo: ExoPlayer, tracks: Tracks) {
+    val st = _state.value
+    val itemKey = st.currentItemKey
+    val pref = activeSeriesPref ?: return
+    if (st.currentSeriesKey == null || itemKey.isBlank() || appliedSeriesPrefsForKey == itemKey) return
+    val audioSlots = mutableListOf<Triple<Int, Int, TrackCandidate>>()
+    val textSlots = mutableListOf<Triple<Int, Int, TrackCandidate>>()
+    tracks.groups.forEachIndexed { groupIdx, group ->
+      when (group.type) {
+        C.TRACK_TYPE_AUDIO ->
+          for (t in 0 until group.length) {
+            val f = group.getTrackFormat(t)
+            audioSlots += Triple(groupIdx, t, TrackCandidate(f.language, f.label))
+          }
+        C.TRACK_TYPE_TEXT ->
+          for (t in 0 until group.length) {
+            val f = group.getTrackFormat(t)
+            textSlots += Triple(groupIdx, t, TrackCandidate(f.language, f.label))
+          }
+      }
+    }
+    if (audioSlots.isEmpty() && textSlots.isEmpty()) return
+    appliedSeriesPrefsForKey = itemKey
+
+    val builder = exo.trackSelectionParameters.buildUpon()
+    var changed = false
+
+    val audioMatch =
+      SeriesPlaybackHelper.matchTrackIndex(
+        candidates = audioSlots.map { it.third },
+        targetLang = pref.audioLang,
+        targetLabel = pref.audioLabel,
+      )
+    if (audioMatch != null) {
+      val (gIdx, tIdx, _) = audioSlots[audioMatch]
+      builder.setOverrideForType(TrackSelectionOverride(tracks.groups[gIdx].mediaTrackGroup, tIdx))
+      changed = true
+    }
+
+    when (pref.subtitleMode) {
+      SeriesSubtitleMode.OFF -> {
+        builder.clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        changed = true
+      }
+      SeriesSubtitleMode.TRACK -> {
+        val subMatch =
+          SeriesPlaybackHelper.matchTrackIndex(
+            candidates = textSlots.map { it.third },
+            targetLang = pref.subtitleLang,
+            targetLabel = pref.subtitleLabel,
+          )
+        if (subMatch != null) {
+          val (gIdx, tIdx, _) = textSlots[subMatch]
+          builder
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(tracks.groups[gIdx].mediaTrackGroup, tIdx))
+          changed = true
+        }
+      }
+      SeriesSubtitleMode.DEFAULT -> Unit
+    }
+
+    if (changed) {
+      exo.trackSelectionParameters = builder.build()
+    }
+  }
+
+  private fun loadChaptersAsync(
+    item: DownloadedItem,
+    itemKey: String,
+    isAudioOnly: Boolean,
+    isStream: Boolean,
+  ) {
+    if (isAudioOnly || isStream) return
+    val ctx = appContext ?: return
+    val token = chaptersTokenSeq.incrementAndGet()
+    ioScope.launch {
+      val raw = MkvChapterParser.readChaptersFromUri(ctx, item.contentUri, item.mimeType)
+      if (raw.isEmpty()) return@launch
+      withContext(Dispatchers.Main) {
+        if (chaptersTokenSeq.get() != token || _state.value.currentItemKey != itemKey) return@withContext
+        val filled = SeriesPlaybackHelper.fillChapterEndTimes(raw, _state.value.durationMs)
+        _state.update { it.copy(chapters = filled) }
+      }
+    }
   }
 
   private fun handleReadyState(exo: ExoPlayer) {
@@ -1060,9 +1285,16 @@ object UnifiedPlayerEngine {
           isPositionTrackingReady = true,
           resumedFromMs = resumedBanner,
           durationMs = if (dur > 0L) dur else it.durationMs,
+          chapters =
+            if (dur > 0L && it.chapters.isNotEmpty()) {
+              SeriesPlaybackHelper.fillChapterEndTimes(it.chapters, dur)
+            } else {
+              it.chapters
+            },
         )
       }
     }
+    applySeriesTrackPrefsIfReady(exo, exo.currentTracks)
     syncLoudnessEnhancer(exo.audioSessionId, st.volumeBoostPercent)
   }
 
@@ -1083,6 +1315,20 @@ object UnifiedPlayerEngine {
     if (st.repeatCycle == RepeatCycle.ONE) return
     val shouldAdvance = st.repeatCycle != RepeatCycle.OFF || st.autoPlayNextEnabled
     if (!shouldAdvance) return
+
+    val (queuedIdx, remaining) =
+      PlayerPlaylistHelper.popPlayNextIndex(
+        playlist = st.playlist,
+        currentIndex = st.currentIndex,
+        playNextIds = playNextIds,
+        idSelector = { it.id },
+      )
+    if (queuedIdx != null) {
+      playNextIds = remaining
+      loadSingleItemIntoExo(st.playlist, queuedIdx, forceReload = true)
+      return
+    }
+    playNextIds = emptyList()
 
     val targetIdx =
       PlayerPlaylistHelper.nextIndex(
@@ -1300,13 +1546,21 @@ object UnifiedPlayerEngine {
   private fun updateSessionPlayerMetadata(target: ServiceSessionPlayer? = sessionPlayer) {
     val st = _state.value
     val canPrev = PlayerPlaylistHelper.previousIndex(st.currentIndex, st.playlist.size, st.repeatCycle, st.shuffleEnabled) != null
-    val canNext =
-      PlayerPlaylistHelper.nextIndex(
+    val hasQueuedNext =
+      PlayerPlaylistHelper.hasValidPlayNext(
+        playlist = st.playlist,
         currentIndex = st.currentIndex,
-        size = st.playlist.size,
-        repeatCycle = st.repeatCycle,
-        shuffleEnabled = st.shuffleEnabled,
-      ) != null
+        playNextIds = playNextIds,
+        idSelector = { (it as? DownloadedItem)?.id.orEmpty() },
+      )
+    val canNext =
+      hasQueuedNext ||
+        PlayerPlaylistHelper.nextIndex(
+          currentIndex = st.currentIndex,
+          size = st.playlist.size,
+          repeatCycle = st.repeatCycle,
+          shuffleEnabled = st.shuffleEnabled,
+        ) != null
     val sp = target ?: return
     val title = st.currentItem?.fileName.orEmpty()
     val art = currentArtworkBytes

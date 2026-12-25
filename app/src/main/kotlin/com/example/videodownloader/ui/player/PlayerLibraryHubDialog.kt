@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.R
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
@@ -217,6 +218,9 @@ fun PlayerLibraryHubDialog(
     if (updatedPlaylists != userPlaylists) {
       userPlaylists = updatedPlaylists
       prefsStore.savePlaylists(updatedPlaylists)
+    }
+    if (UnifiedPlayerEngine.state.value.currentItem?.contentUri == item.contentUri) {
+      UnifiedPlayerEngine.stopFromMiniPlayer()
     }
     Toast.makeText(context, context.getString(R.string.player_hub_deleted_toast), Toast.LENGTH_SHORT).show()
     refreshTick++
@@ -387,6 +391,25 @@ fun PlayerLibraryHubDialog(
     recentWatchedUris = listOf(target.contentUri) + recentWatchedUris.filterNot { it == target.contentUri }
     hiddenContinueUris = hiddenContinueUris - target.contentUri
     onPlayItem(target.toDownloadedItem(), list.map { it.toDownloadedItem() })
+  }
+
+  fun enqueuePlayNext(target: DeviceMediaItem) {
+    when (UnifiedPlayerEngine.enqueuePlayNext(target.toDownloadedItem())) {
+      EnqueueNextResult.ADDED_NEXT ->
+        Toast.makeText(
+          context,
+          context.getString(R.string.player_hub_added_play_next_toast, target.title),
+          Toast.LENGTH_SHORT,
+        ).show()
+      EnqueueNextResult.ALREADY_PLAYING ->
+        Toast.makeText(
+          context,
+          context.getString(R.string.player_hub_already_playing_toast),
+          Toast.LENGTH_SHORT,
+        ).show()
+      EnqueueNextResult.EMPTY_QUEUE ->
+        playDeviceMediaList(target, listOf(target))
+    }
   }
 
   Dialog(
@@ -749,6 +772,7 @@ fun PlayerLibraryHubDialog(
                   },
                   onToggleSelect = toggleSelection,
                   onToggleWatched = toggleWatchedState,
+                  onPlayNext = { chosen -> enqueuePlayNext(chosen) },
                   onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
                   onRename = { chosen -> pendingRenameMedia = chosen },
                   onShowInfo = { chosen -> pendingInfoMedia = chosen },
@@ -832,6 +856,7 @@ fun PlayerLibraryHubDialog(
                               savedPositions = savedPositions - video.contentUri
                               savedPositionUpdatedAt = savedPositionUpdatedAt - video.contentUri
                             },
+                            onPlayNext = { enqueuePlayNext(video) },
                             onAddToPlaylist = { pendingAddUrisToPlaylist = listOf(video.contentUri) },
                             onShare = { onShareItem(video.toDownloadedItem()) },
                             onRename = { pendingRenameMedia = video },
@@ -1142,6 +1167,7 @@ fun PlayerLibraryHubDialog(
               onToggleSelect = toggleSelection,
               onToggleWatched = toggleWatchedState,
               onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
+              onPlayNext = { chosen -> enqueuePlayNext(chosen) },
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
               onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
@@ -1165,6 +1191,7 @@ fun PlayerLibraryHubDialog(
               onToggleSelect = toggleSelection,
               onToggleWatched = toggleWatchedState,
               onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
+              onPlayNext = { chosen -> enqueuePlayNext(chosen) },
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
               onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
@@ -1188,6 +1215,7 @@ fun PlayerLibraryHubDialog(
               onToggleSelect = toggleSelection,
               onToggleWatched = toggleWatchedState,
               onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
+              onPlayNext = { chosen -> enqueuePlayNext(chosen) },
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
               onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
@@ -1213,6 +1241,7 @@ fun PlayerLibraryHubDialog(
               onToggleSelect = toggleSelection,
               onToggleWatched = toggleWatchedState,
               onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
+              onPlayNext = { chosen -> enqueuePlayNext(chosen) },
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
               onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
@@ -1240,6 +1269,7 @@ fun PlayerLibraryHubDialog(
               onToggleSelect = toggleSelection,
               onToggleWatched = toggleWatchedState,
               onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
+              onPlayNext = { chosen -> enqueuePlayNext(chosen) },
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onShare = { chosen -> onShareItem(chosen.toDownloadedItem()) },
               onOpenExternal = { chosen -> onOpenExternalItem(chosen.toDownloadedItem()) },
@@ -1267,6 +1297,7 @@ fun PlayerLibraryHubDialog(
               onToggleSelect = toggleSelection,
               onToggleWatched = toggleWatchedState,
               onPlay = { chosen -> playDeviceMediaList(chosen, filtered) },
+              onPlayNext = { chosen -> enqueuePlayNext(chosen) },
               onAddToPlaylist = { chosen -> pendingAddUrisToPlaylist = listOf(chosen.contentUri) },
               onRemoveFromPlaylist =
                 if (view.playlistId != null) {
@@ -1288,6 +1319,24 @@ fun PlayerLibraryHubDialog(
           }
         }
       }
+
+      // Persistent in-app mini-player above Hub bottom navigation
+      val liveEngineState by UnifiedPlayerEngine.state.collectAsStateWithLifecycle()
+      val liveArtwork by UnifiedPlayerEngine.artworkBitmap.collectAsStateWithLifecycle()
+      InAppMiniPlayerBar(
+        state = liveEngineState,
+        artworkBitmap = liveArtwork,
+        onExpand = {
+          val liveItem = liveEngineState.currentItem ?: return@InAppMiniPlayerBar
+          onPlayItem(liveItem, liveEngineState.playlist.ifEmpty { listOf(liveItem) })
+        },
+        onTogglePlayPause = { UnifiedPlayerEngine.togglePlayPause() },
+        onClose = { UnifiedPlayerEngine.stopFromMiniPlayer() },
+        containerColor = HubCardBg,
+        contentColor = Color.White,
+        secondaryColor = HubMuted,
+        accentColor = HubGreen,
+      )
 
       // Bottom Navigation Bar (Video / Music / Playlists with vibrant green active state)
       HorizontalDivider(color = Color.White.copy(alpha = 0.08f))

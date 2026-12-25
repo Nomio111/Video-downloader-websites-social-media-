@@ -21,6 +21,7 @@ data class PlayerEngineState(
   val playlist: List<DownloadedItem> = emptyList(),
   val currentIndex: Int = 0,
   val isAudioOnly: Boolean = false,
+  val isMinimizedToMiniPlayer: Boolean = false,
   val isPlaying: Boolean = false,
   val playWhenReady: Boolean = false,
   val isBuffering: Boolean = false,
@@ -53,6 +54,9 @@ data class PlayerEngineState(
   val resumedFromMs: Long? = null,
   val isPositionTrackingReady: Boolean = false,
   val playCounts: Map<String, Int> = emptyMap(),
+  val currentSeriesKey: String? = null,
+  val chapters: List<MediaChapter> = emptyList(),
+  val skipOpeningSec: Int = SeriesPlaybackPref.DEFAULT_SKIP_OPENING_SEC,
   val surfaceRebindTick: Long = 0L,
   val toastEvent: PlayerEngineNotice? = null,
 )
@@ -131,6 +135,24 @@ internal object PlayerLifecyclePolicy {
   }
 
   fun shouldKeepDecoderPlayWhenReady(wasPlayWhenReady: Boolean): Boolean = wasPlayWhenReady
+
+  fun shouldMinimizeOnDismiss(
+    hasError: Boolean,
+    isAudioOnly: Boolean,
+    backgroundVideoAudioEnabled: Boolean,
+    isPlaying: Boolean,
+    playWhenReady: Boolean,
+  ): Boolean {
+    if (hasError) return false
+    if (!(isPlaying || playWhenReady)) return false
+    return isAudioOnly || backgroundVideoAudioEnabled
+  }
+
+  fun shouldShowMiniPlayer(
+    hasCurrentItem: Boolean,
+    hasError: Boolean,
+    isMinimizedToMiniPlayer: Boolean,
+  ): Boolean = hasCurrentItem && !hasError && isMinimizedToMiniPlayer
 
   fun shouldTriggerPlayPauseFlash(
     prevIsPlaying: Boolean?,

@@ -1,0 +1,235 @@
+package com.example.videodownloader.ui.player
+
+import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.videodownloader.R
+
+/**
+ * Compact persistent mini-player bar rendered above bottom navigation bars
+ * (Downloader / Music / Movies / Books / Browser and inside the Player Library Hub).
+ */
+@Composable
+internal fun InAppMiniPlayerBar(
+  state: PlayerEngineState,
+  artworkBitmap: Bitmap?,
+  onExpand: () -> Unit,
+  onTogglePlayPause: () -> Unit,
+  onClose: () -> Unit,
+  modifier: Modifier = Modifier,
+  containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+  contentColor: Color = MaterialTheme.colorScheme.onSurface,
+  secondaryColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+  accentColor: Color = MaterialTheme.colorScheme.primary,
+) {
+  val item = state.currentItem
+  val visible =
+    PlayerLifecyclePolicy.shouldShowMiniPlayer(
+      hasCurrentItem = item != null,
+      hasError = state.hasError,
+      isMinimizedToMiniPlayer = state.isMinimizedToMiniPlayer,
+    )
+
+  AnimatedVisibility(
+    visible = visible,
+    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    val activeItem = item ?: return@AnimatedVisibility
+    val context = LocalContext.current
+    val isStream = StreamPlaybackHelper.isStreamItemId(activeItem.id)
+    var videoThumb by remember(activeItem.contentUri, artworkBitmap, state.isAudioOnly) {
+      mutableStateOf<Bitmap?>(null)
+    }
+    LaunchedEffect(activeItem.contentUri, artworkBitmap, state.isAudioOnly, isStream) {
+      if (artworkBitmap == null && !state.isAudioOnly && !isStream) {
+        videoThumb = DeviceMediaLibraryScanner.loadVideoThumbnail(context, activeItem.contentUri)
+      }
+    }
+
+    val displayThumb = artworkBitmap ?: videoThumb
+    val progress =
+      if (state.durationMs > 0L) {
+        (state.currentPositionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+      } else {
+        0f
+      }
+    val subtitleText =
+      remember(state.playlist.size, state.currentIndex, state.currentPositionMs, state.durationMs) {
+        val posText = PlayerFormatHelper.formatPlayerTimeMs(state.currentPositionMs)
+        val durText = if (state.durationMs > 0L) PlayerFormatHelper.formatPlayerTimeMs(state.durationMs) else null
+        val timeLabel = if (durText != null) "$posText / $durText" else posText
+        if (state.playlist.size > 1) {
+          "${state.currentIndex + 1}/${state.playlist.size} • $timeLabel"
+        } else {
+          timeLabel
+        }
+      }
+
+    Surface(
+      color = containerColor,
+      tonalElevation = 4.dp,
+      shadowElevation = 4.dp,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        // Hairline top progress bar
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .height(2.5.dp)
+              .background(contentColor.copy(alpha = 0.12f)),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth(progress)
+                .height(2.5.dp)
+                .background(accentColor),
+          )
+        }
+
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .height(60.dp)
+              .clickable(onClick = onExpand)
+              .padding(start = 10.dp, end = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          // Artwork / video frame thumbnail
+          Box(
+            modifier =
+              Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(accentColor.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (displayThumb != null) {
+              Image(
+                bitmap = displayThumb.asImageBitmap(),
+                contentDescription = activeItem.fileName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            } else {
+              Icon(
+                imageVector = if (state.isAudioOnly) Icons.Default.MusicNote else Icons.Default.Movie,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(22.dp),
+              )
+            }
+          }
+
+          // Title & compact time/queue subtitle
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center,
+          ) {
+            Text(
+              text = activeItem.fileName,
+              color = contentColor,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = subtitleText,
+              color = secondaryColor,
+              fontSize = 12.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          // Play / Pause (or buffering spinner)
+          IconButton(
+            onClick = onTogglePlayPause,
+            modifier = Modifier.size(40.dp),
+          ) {
+            if (state.isBuffering && !state.isPlaying) {
+              CircularProgressIndicator(
+                color = accentColor,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(20.dp),
+              )
+            } else {
+              Icon(
+                imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                tint = contentColor,
+                modifier = Modifier.size(26.dp),
+              )
+            }
+          }
+
+          // Dismiss / Stop button (×)
+          IconButton(
+            onClick = onClose,
+            modifier = Modifier.size(36.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Default.Close,
+              contentDescription = stringResource(R.string.action_close),
+              tint = secondaryColor,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+        }
+      }
+    }
+  }
+}

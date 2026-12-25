@@ -75,10 +75,12 @@ import com.example.videodownloader.ui.main.MainScreen
 import com.example.videodownloader.ui.main.MainScreenViewModel
 import com.example.videodownloader.ui.main.MainUiState
 import com.example.videodownloader.ui.main.openMediaItem
+import com.example.videodownloader.ui.main.shareMediaItem
 import com.example.videodownloader.ui.music.MusicScreen
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.ui.player.InAppImageViewerHelper
 import com.example.videodownloader.ui.player.InAppMediaPlayerDialog
+import com.example.videodownloader.ui.player.InAppMiniPlayerBar
 import com.example.videodownloader.ui.player.IncomingExternalMedia
 import com.example.videodownloader.ui.player.PlayerFormatHelper
 import com.example.videodownloader.ui.player.StreamPlaybackBridge
@@ -239,12 +241,18 @@ private fun VideoDownloaderShell(
 
   var pendingInAppOpenItem by remember { mutableStateOf<DownloadedItem?>(null) }
   var activeStreamRequest by remember { mutableStateOf<StreamPlaybackRequest?>(null) }
+  var expandedMiniPlayerRequest by remember { mutableStateOf<Pair<DownloadedItem, List<DownloadedItem>>?>(null) }
 
   // Restore the browser stream player dialog if MainActivity was recreated while a stream kept playing.
   val liveEngineState by UnifiedPlayerEngine.state.collectAsStateWithLifecycle()
-  LaunchedEffect(liveEngineState.currentItem?.id) {
+  val liveEngineArtwork by UnifiedPlayerEngine.artworkBitmap.collectAsStateWithLifecycle()
+  LaunchedEffect(liveEngineState.currentItem?.id, liveEngineState.isMinimizedToMiniPlayer) {
     val liveItem = liveEngineState.currentItem ?: return@LaunchedEffect
-    if (activeStreamRequest == null && StreamPlaybackHelper.isStreamItemId(liveItem.id)) {
+    if (
+      !liveEngineState.isMinimizedToMiniPlayer &&
+        activeStreamRequest == null &&
+        StreamPlaybackHelper.isStreamItemId(liveItem.id)
+    ) {
       activeStreamRequest =
         StreamPlaybackBridge.get(liveItem.id)
           ?: StreamPlaybackRequest(item = liveItem)
@@ -414,7 +422,24 @@ private fun VideoDownloaderShell(
         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
       )
 
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+    androidx.compose.foundation.layout.Column {
+      InAppMiniPlayerBar(
+        state = liveEngineState,
+        artworkBitmap = liveEngineArtwork,
+        onExpand = {
+          val liveItem = liveEngineState.currentItem ?: return@InAppMiniPlayerBar
+          if (StreamPlaybackHelper.isStreamItemId(liveItem.id)) {
+            activeStreamRequest =
+              StreamPlaybackBridge.get(liveItem.id)
+                ?: StreamPlaybackRequest(item = liveItem)
+          } else {
+            expandedMiniPlayerRequest = liveItem to liveEngineState.playlist.ifEmpty { listOf(liveItem) }
+          }
+        },
+        onTogglePlayPause = { UnifiedPlayerEngine.togglePlayPause() },
+        onClose = { UnifiedPlayerEngine.stopFromMiniPlayer() },
+      )
+      NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
       NavigationBarItem(
         selected = selectedTab == AppTab.DOWNLOADER,
         onClick = { selectedTab = AppTab.DOWNLOADER },
@@ -476,6 +501,7 @@ private fun VideoDownloaderShell(
         },
         label = { Text(browserLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
+    }
     }
   }
 
@@ -647,6 +673,7 @@ private fun VideoDownloaderShell(
                 mainViewModel.openBatchDialogWithUrls(rawUrls)
                 selectedTab = AppTab.DOWNLOADER
               },
+              archivedUrls = remember(mainState.downloadedItems.size) { app.preferences.getDownloadedUrlArchive() },
               modifier =
                 Modifier
                   .fillMaxSize()
@@ -703,6 +730,25 @@ private fun VideoDownloaderShell(
       },
       onDismiss = {
         activeStreamRequest = null
+      },
+    )
+  }
+
+  expandedMiniPlayerRequest?.let { (miniItem, miniPlaylist) ->
+    InAppMediaPlayerDialog(
+      item = miniItem,
+      playlist = miniPlaylist,
+      onSelectItem = { next ->
+        expandedMiniPlayerRequest = next to miniPlaylist
+      },
+      onOpenExternal = {
+        openMediaItem(context, UnifiedPlayerEngine.state.value.currentItem ?: miniItem)
+      },
+      onShare = {
+        shareMediaItem(context, UnifiedPlayerEngine.state.value.currentItem ?: miniItem)
+      },
+      onDismiss = {
+        expandedMiniPlayerRequest = null
       },
     )
   }

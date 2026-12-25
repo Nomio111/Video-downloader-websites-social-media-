@@ -4,7 +4,13 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
+import com.example.videodownloader.data.BackupMediaPlaylist
+import com.example.videodownloader.data.BackupPlayerPosition
+import com.example.videodownloader.data.BackupPlayerSettings
+import com.example.videodownloader.data.BackupSeriesPlaybackPref
+import com.example.videodownloader.data.BackupVideoBookmark
 import com.example.videodownloader.data.DownloadedItem
+import com.example.videodownloader.data.PlayerLibraryBackup
 import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
@@ -153,6 +159,217 @@ class PlaybackPreferencesStore(context: Context) {
     )
   }
 
+  fun exportBackup(): PlayerLibraryBackup {
+    synchronized(PREFS_LOCK) {
+      val s = loadSettings()
+      val bookmarksByKey =
+        buildMap<String, List<BackupVideoBookmark>> {
+          val raw = prefs.getString(KEY_BOOKMARKS_JSON, null)
+          if (!raw.isNullOrBlank()) {
+            runCatching {
+              val root = JSONObject(raw)
+              val keys = root.keys()
+              while (keys.hasNext()) {
+                val key = keys.next()
+                val arr = root.optJSONArray(key) ?: continue
+                val items =
+                  buildList {
+                    for (i in 0 until arr.length()) {
+                      val obj = arr.optJSONObject(i) ?: continue
+                      val id = obj.optString("id", "").trim()
+                      if (id.isEmpty()) continue
+                      add(
+                        BackupVideoBookmark(
+                          id = id,
+                          positionMs = obj.optLong("pos", 0L).coerceAtLeast(0L),
+                          label = obj.optString("label", ""),
+                          createdAtMs = obj.optLong("ts", 0L),
+                        ),
+                      )
+                    }
+                  }
+                if (items.isNotEmpty()) put(key, items)
+              }
+            }
+          }
+        }
+      val seriesPrefsByKey =
+        loadAllSeriesPrefs().mapValues { (_, p) ->
+          BackupSeriesPlaybackPref(
+            audioLang = p.audioLang,
+            audioLabel = p.audioLabel,
+            subtitleModeCode = p.subtitleMode.code,
+            subtitleLang = p.subtitleLang,
+            subtitleLabel = p.subtitleLabel,
+            skipOpeningSec = p.skipOpeningSec,
+            updatedAtMs = p.updatedAtMs,
+          )
+        }
+      val positionsByKey =
+        loadAllPositions().mapValues { (_, p) ->
+          BackupPlayerPosition(positionMs = p.positionMs, updatedAtMs = p.updatedAtMs)
+        }
+      return PlayerLibraryBackup(
+        settings =
+          BackupPlayerSettings(
+            playbackSpeed = s.playbackSpeed,
+            repeatCycleCode = s.repeatCycle.code,
+            shuffleEnabled = s.shuffleEnabled,
+            resizeMode = s.resizeMode,
+            preferSoftwareDecoder = s.preferSoftwareDecoder,
+            subtitleFontSizeCode = s.subtitleFontSize.code,
+            backgroundVideoAudioEnabled = s.backgroundVideoAudioEnabled,
+            autoPlayNextEnabled = s.autoPlayNextEnabled,
+            volumeBoostPercent = s.volumeBoostPercent,
+            pipControlModeCode = s.pipControlMode.code,
+          ),
+        playlists =
+          loadPlaylists().map { pl ->
+            BackupMediaPlaylist(
+              id = pl.id,
+              name = pl.name,
+              itemUris = pl.itemUris,
+              createdAtMs = pl.createdAtMs,
+            )
+          },
+        bookmarksByKey = bookmarksByKey,
+        seriesPrefsByKey = seriesPrefsByKey,
+        watchedUris = loadWatchedUris(),
+        positionsByKey = positionsByKey,
+        playCountsByKey = loadPlayCounts(),
+        folderAliases = loadFolderAliases(),
+        hiddenFolderKeys = loadHiddenFolderKeys(),
+        pinnedFolderKeys = loadPinnedFolderKeys(),
+        recentWatchedUris = loadRecentWatchedUris(),
+        hiddenContinueUris = loadHiddenContinueUris(),
+        lastWatchedUri = loadLastWatchedUri(),
+      )
+    }
+  }
+
+  fun restoreBackup(backup: PlayerLibraryBackup) {
+    synchronized(PREFS_LOCK) {
+      val s = backup.settings
+      val editor = prefs.edit()
+      val repeatCycle = RepeatCycle.fromCode(s.repeatCycleCode)
+      editor.putFloat(KEY_SPEED, PlayerResumePolicy.sanitizeSpeed(s.playbackSpeed))
+      editor.putInt(KEY_REPEAT_MODE, repeatCycle.code)
+      editor.putBoolean(KEY_LOOPING, repeatCycle == RepeatCycle.ONE)
+      editor.putBoolean(KEY_SHUFFLE, s.shuffleEnabled)
+      editor.putInt(KEY_RESIZE_CODE, PlayerResumePolicy.sanitizeResizeMode(s.resizeMode))
+      editor.putBoolean(KEY_SOFTWARE_DECODER, s.preferSoftwareDecoder)
+      editor.putInt(KEY_SUBTITLE_SIZE, SubtitleFontSize.fromCode(s.subtitleFontSizeCode).code)
+      editor.putBoolean(KEY_BACKGROUND_VIDEO_AUDIO, s.backgroundVideoAudioEnabled)
+      editor.putBoolean(KEY_AUTO_PLAY_NEXT, s.autoPlayNextEnabled)
+      editor.putInt(KEY_VOLUME_BOOST_PERCENT, VolumeBoostHelper.sanitizePercent(s.volumeBoostPercent))
+      editor.putInt(KEY_PIP_CONTROL_MODE, PipControlMode.fromCode(s.pipControlModeCode).code)
+
+      val playlistsArr = JSONArray()
+      backup.playlists.forEach { pl ->
+        val urisArr = JSONArray()
+        pl.itemUris.forEach { urisArr.put(it) }
+        playlistsArr.put(
+          JSONObject()
+            .put("id", pl.id)
+            .put("name", pl.name)
+            .put("uris", urisArr)
+            .put("ts", pl.createdAtMs),
+        )
+      }
+      editor.putString(KEY_USER_PLAYLISTS_JSON, playlistsArr.toString())
+
+      val bookmarksRoot = JSONObject()
+      backup.bookmarksByKey.forEach { (key, list) ->
+        val arr = JSONArray()
+        list.forEach { bm ->
+          arr.put(
+            JSONObject()
+              .put("id", bm.id)
+              .put("pos", bm.positionMs.coerceAtLeast(0L))
+              .put("label", bm.label)
+              .put("ts", bm.createdAtMs),
+          )
+        }
+        bookmarksRoot.put(key, arr)
+      }
+      editor.putString(KEY_BOOKMARKS_JSON, bookmarksRoot.toString())
+
+      val seriesRoot = JSONObject()
+      backup.seriesPrefsByKey.entries
+        .sortedByDescending { it.value.updatedAtMs }
+        .take(MAX_SERIES_PREFS)
+        .forEach { (key, pref) ->
+          seriesRoot.put(
+            key,
+            JSONObject().apply {
+              pref.audioLang?.let { put("audioLang", it) }
+              pref.audioLabel?.let { put("audioLabel", it) }
+              put("subMode", SeriesSubtitleMode.fromCode(pref.subtitleModeCode).code)
+              pref.subtitleLang?.let { put("subLang", it) }
+              pref.subtitleLabel?.let { put("subLabel", it) }
+              put("skipSec", SeriesPlaybackPref.sanitizeSkipSeconds(pref.skipOpeningSec))
+              put("updatedAt", pref.updatedAtMs)
+            },
+          )
+        }
+      editor.putString(KEY_SERIES_TRACK_PREFS_JSON, seriesRoot.toString())
+
+      val watchedArr = JSONArray()
+      backup.watchedUris.take(MAX_WATCHED_URIS).forEach { watchedArr.put(it) }
+      editor.putString(KEY_WATCHED_URIS_JSON, watchedArr.toString())
+
+      val positionsRoot = JSONObject()
+      backup.positionsByKey.entries
+        .sortedByDescending { it.value.updatedAtMs }
+        .take(PlayerResumePolicy.MAX_SAVED_POSITIONS)
+        .forEach { (key, pos) ->
+          positionsRoot.put(
+            key,
+            JSONObject()
+              .put("pos", pos.positionMs.coerceAtLeast(0L))
+              .put("ts", pos.updatedAtMs),
+          )
+        }
+      editor.putString(KEY_POSITIONS_JSON, positionsRoot.toString())
+
+      val countsRoot = JSONObject()
+      backup.playCountsByKey.entries
+        .take(PlayerResumePolicy.MAX_PLAY_COUNT_ENTRIES)
+        .forEach { (key, count) ->
+          if (count > 0) countsRoot.put(key, count)
+        }
+      editor.putString(KEY_PLAY_COUNTS_JSON, countsRoot.toString())
+
+      val aliasesRoot = JSONObject()
+      backup.folderAliases.forEach { (k, v) -> aliasesRoot.put(k, v.take(60)) }
+      editor.putString(KEY_FOLDER_ALIASES_JSON, aliasesRoot.toString())
+
+      val hiddenFoldersArr = JSONArray()
+      backup.hiddenFolderKeys.forEach { hiddenFoldersArr.put(it) }
+      editor.putString(KEY_HIDDEN_FOLDER_KEYS_JSON, hiddenFoldersArr.toString())
+
+      val pinnedFoldersArr = JSONArray()
+      backup.pinnedFolderKeys.forEach { pinnedFoldersArr.put(it) }
+      editor.putString(KEY_PINNED_FOLDER_KEYS_JSON, pinnedFoldersArr.toString())
+
+      val recentArr = JSONArray()
+      backup.recentWatchedUris.take(MAX_RECENT_WATCHED_URIS).forEach { recentArr.put(it) }
+      editor.putString(KEY_RECENT_WATCHED_URIS_JSON, recentArr.toString())
+
+      val hiddenContinueArr = JSONArray()
+      backup.hiddenContinueUris.take(MAX_HIDDEN_CONTINUE_URIS).forEach { hiddenContinueArr.put(it) }
+      editor.putString(KEY_HIDDEN_CONTINUE_URIS_JSON, hiddenContinueArr.toString())
+
+      if (backup.lastWatchedUri.isNullOrBlank()) {
+        editor.remove(KEY_LAST_WATCHED_URI)
+      } else {
+        editor.putString(KEY_LAST_WATCHED_URI, backup.lastWatchedUri)
+      }
+
+      editor.apply()
+    }
+  }
+
   fun savePipControlMode(mode: PipControlMode) {
     prefs.edit().putInt(KEY_PIP_CONTROL_MODE, mode.code).apply()
   }
@@ -259,6 +476,112 @@ class PlaybackPreferencesStore(context: Context) {
       prefs.edit().putString(KEY_WATCHED_URIS_JSON, arr.toString()).apply()
       return nowWatched
     }
+  }
+
+  fun loadSeriesPref(seriesKey: String): SeriesPlaybackPref? {
+    if (seriesKey.isBlank()) return null
+    return loadAllSeriesPrefs()[seriesKey]
+  }
+
+  fun saveSeriesPref(seriesKey: String, pref: SeriesPlaybackPref) {
+    if (seriesKey.isBlank()) return
+    synchronized(PREFS_LOCK) {
+      val current = loadAllSeriesPrefs().toMutableMap()
+      current[seriesKey] = pref.copy(
+        skipOpeningSec = SeriesPlaybackPref.sanitizeSkipSeconds(pref.skipOpeningSec),
+        updatedAtMs = System.currentTimeMillis(),
+      )
+      val trimmed =
+        if (current.size > MAX_SERIES_PREFS) {
+          current.entries
+            .sortedByDescending { it.value.updatedAtMs }
+            .take(MAX_SERIES_PREFS)
+            .associate { it.key to it.value }
+        } else {
+          current
+        }
+      val root = JSONObject()
+      trimmed.forEach { (key, value) ->
+        root.put(
+          key,
+          JSONObject().apply {
+            value.audioLang?.let { put("audioLang", it) }
+            value.audioLabel?.let { put("audioLabel", it) }
+            put("subMode", value.subtitleMode.code)
+            value.subtitleLang?.let { put("subLang", it) }
+            value.subtitleLabel?.let { put("subLabel", it) }
+            put("skipSec", value.skipOpeningSec)
+            put("updatedAt", value.updatedAtMs)
+          },
+        )
+      }
+      prefs.edit().putString(KEY_SERIES_TRACK_PREFS_JSON, root.toString()).apply()
+    }
+  }
+
+  fun updateSeriesAudioPref(seriesKey: String, lang: String?, label: String?) {
+    if (seriesKey.isBlank()) return
+    val base = loadSeriesPref(seriesKey) ?: SeriesPlaybackPref()
+    saveSeriesPref(
+      seriesKey,
+      base.copy(
+        audioLang = SeriesPlaybackHelper.normalizeToken(lang),
+        audioLabel = label?.trim()?.takeIf { it.isNotEmpty() },
+      ),
+    )
+  }
+
+  fun updateSeriesSubtitlePref(
+    seriesKey: String,
+    mode: SeriesSubtitleMode,
+    lang: String? = null,
+    label: String? = null,
+  ) {
+    if (seriesKey.isBlank()) return
+    val base = loadSeriesPref(seriesKey) ?: SeriesPlaybackPref()
+    saveSeriesPref(
+      seriesKey,
+      base.copy(
+        subtitleMode = mode,
+        subtitleLang = if (mode == SeriesSubtitleMode.TRACK) SeriesPlaybackHelper.normalizeToken(lang) else null,
+        subtitleLabel = if (mode == SeriesSubtitleMode.TRACK) label?.trim()?.takeIf { it.isNotEmpty() } else null,
+      ),
+    )
+  }
+
+  fun updateSeriesSkipOpeningSec(seriesKey: String, seconds: Int) {
+    if (seriesKey.isBlank()) return
+    val base = loadSeriesPref(seriesKey) ?: SeriesPlaybackPref()
+    saveSeriesPref(seriesKey, base.copy(skipOpeningSec = SeriesPlaybackPref.sanitizeSkipSeconds(seconds)))
+  }
+
+  private fun loadAllSeriesPrefs(): Map<String, SeriesPlaybackPref> {
+    val raw = prefs.getString(KEY_SERIES_TRACK_PREFS_JSON, null) ?: return emptyMap()
+    return runCatching {
+      val root = JSONObject(raw)
+      buildMap {
+        val keys = root.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          val obj = root.optJSONObject(k) ?: continue
+          put(
+            k,
+            SeriesPlaybackPref(
+              audioLang = obj.optString("audioLang", "").takeIf { it.isNotBlank() },
+              audioLabel = obj.optString("audioLabel", "").takeIf { it.isNotBlank() },
+              subtitleMode = SeriesSubtitleMode.fromCode(obj.optInt("subMode", SeriesSubtitleMode.DEFAULT.code)),
+              subtitleLang = obj.optString("subLang", "").takeIf { it.isNotBlank() },
+              subtitleLabel = obj.optString("subLabel", "").takeIf { it.isNotBlank() },
+              skipOpeningSec =
+                SeriesPlaybackPref.sanitizeSkipSeconds(
+                  obj.optInt("skipSec", SeriesPlaybackPref.DEFAULT_SKIP_OPENING_SEC),
+                ),
+              updatedAtMs = obj.optLong("updatedAt", 0L),
+            ),
+          )
+        }
+      }
+    }.getOrDefault(emptyMap())
   }
 
   fun loadFolderAliases(): Map<String, String> {
@@ -696,6 +1019,8 @@ class PlaybackPreferencesStore(context: Context) {
     private const val KEY_HIDDEN_CONTINUE_URIS_JSON = "hidden_continue_uris_json"
     private const val MAX_HIDDEN_CONTINUE_URIS = 50
     private const val KEY_USER_PLAYLISTS_JSON = "user_media_playlists_json"
+    private const val KEY_SERIES_TRACK_PREFS_JSON = "series_track_prefs_json"
+    private const val MAX_SERIES_PREFS = 100
     private val PREFS_LOCK = Any()
 
     @OptIn(UnstableApi::class)

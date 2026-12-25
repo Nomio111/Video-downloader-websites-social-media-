@@ -227,6 +227,7 @@ internal fun MainScreenContent(
   onUpdateEngineClicked: () -> Unit,
   onClearCacheClicked: () -> Unit,
   onOpenItem: (DownloadedItem) -> Unit,
+  onPlayNextItem: (DownloadedItem) -> Unit = onOpenItem,
   onOpenPlayerFromTopBar: () -> Unit = {},
   onOpenItemExternal: (DownloadedItem) -> Unit = onOpenItem,
   onShareItem: (DownloadedItem) -> Unit,
@@ -1718,6 +1719,7 @@ internal fun MainScreenContent(
                   onOpenItem(item)
                 }
               },
+              onPlayNext = { onPlayNextItem(item) },
               onLongPress = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 selectedItemIds = if (selected) selectedItemIds - item.id else selectedItemIds + item.id

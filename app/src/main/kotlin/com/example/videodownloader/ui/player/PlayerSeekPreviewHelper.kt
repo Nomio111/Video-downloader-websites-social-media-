@@ -37,11 +37,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,13 +82,14 @@ internal fun PlayerSeekThumbnailPopup(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val isPreview = LocalInspectionMode.current
   val bucketSec = (positionMs.coerceAtLeast(0L) / 2_000L) * 2L
   val cacheKey = "${contentUri}_$bucketSec"
-  var previewBitmap by remember(cacheKey) { mutableStateOf(SeekThumbnailCache.get(cacheKey)) }
+  var previewBitmap by remember(cacheKey) { mutableStateOf(if (isPreview) null else SeekThumbnailCache.get(cacheKey)) }
   val popupColor = Color(0xFF1A1A1A).copy(alpha = 0.92f)
 
-  LaunchedEffect(cacheKey) {
-    if (previewBitmap != null) return@LaunchedEffect
+  LaunchedEffect(cacheKey, isPreview) {
+    if (isPreview || previewBitmap != null) return@LaunchedEffect
     val loaded = loadSeekPreviewFrame(context, contentUri, bucketSec * 1_000L)
     if (loaded != null) {
       SeekThumbnailCache.put(cacheKey, loaded)
@@ -120,13 +123,26 @@ internal fun PlayerSeekThumbnailPopup(
                 .clip(RoundedCornerShape(7.dp))
                 .background(Color(0xFF141414)),
           )
+        } else if (isPreview) {
+          Box(
+            modifier =
+              Modifier
+                .width(148.dp)
+                .height(84.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(
+                  Brush.linearGradient(
+                    colors = listOf(Color(0xFF6B4E71), Color(0xFFC297B8), Color(0xFF3E4A61)),
+                  ),
+                ),
+          )
         }
         Text(
           text = formatSeekPreviewLabel(positionMs, currentPositionMs),
           color = Color.White,
           fontSize = 13.sp,
           fontWeight = FontWeight.Medium,
-          modifier = Modifier.padding(top = if (bmp != null) 5.dp else 2.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
+          modifier = Modifier.padding(top = if (bmp != null || isPreview) 5.dp else 2.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
         )
       }
     }

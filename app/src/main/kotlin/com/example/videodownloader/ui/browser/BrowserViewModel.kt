@@ -36,6 +36,7 @@ data class BrowserTabEntry(
   val id: String,
   val url: String? = null,
   val title: String? = null,
+  val isIncognito: Boolean = false,
 )
 
 sealed interface DownloadTriggerOutcome {
@@ -82,6 +83,9 @@ data class BrowserUiState(
 ) {
   val isOnStartPage: Boolean
     get() = currentUrl == null && pendingNavigationUrl == null
+
+  val isIncognito: Boolean
+    get() = openTabs.firstOrNull { it.id == activeTabId }?.isIncognito == true
 }
 
 class BrowserViewModel(
@@ -298,7 +302,11 @@ class BrowserViewModel(
     }
   }
 
-  fun newTab() {
+  fun newTab() = createTab(isIncognito = false)
+
+  fun newIncognitoTab() = createTab(isIncognito = true)
+
+  private fun createTab(isIncognito: Boolean) {
     val newId = "tab-${nextTabCounter++}"
     resetProbeSession()
     _uiState.update { current ->
@@ -316,7 +324,7 @@ class BrowserViewModel(
         detectedMedia = emptyList(),
         suspectedAds = emptyList(),
         detectedEmbeds = emptyList(),
-        openTabs = savedTabs + BrowserTabEntry(id = newId),
+        openTabs = savedTabs + BrowserTabEntry(id = newId, isIncognito = isIncognito),
         activeTabId = newId,
         pendingNavigationUrl = null,
         pendingNavigationReferer = null,
@@ -383,10 +391,14 @@ class BrowserViewModel(
     }
   }
 
-  fun closeTab(tabId: String) {
+  /** Closes [tabId] and returns `true` when it was the last open incognito tab. */
+  fun closeTab(tabId: String): Boolean {
     val current = _uiState.value
     val idx = current.openTabs.indexOfFirst { it.id == tabId }
-    if (idx < 0) return
+    if (idx < 0) return false
+    val closingTab = current.openTabs[idx]
+    val hadOtherIncognito = current.openTabs.any { it.id != tabId && it.isIncognito }
+    val closedLastIncognito = closingTab.isIncognito && !hadOtherIncognito
 
     if (current.openTabs.size <= 1) {
       resetProbeSession()
@@ -410,13 +422,13 @@ class BrowserViewModel(
           blockedPopupUrl = null,
         )
       }
-      return
+      return closedLastIncognito
     }
 
     val remaining = current.openTabs.filterNot { it.id == tabId }
     if (tabId != current.activeTabId) {
       _uiState.update { it.copy(openTabs = remaining) }
-      return
+      return closedLastIncognito
     }
 
     val fallback = remaining[idx.coerceAtMost(remaining.lastIndex)]
@@ -443,6 +455,7 @@ class BrowserViewModel(
         blockedPopupUrl = null,
       )
     }
+    return closedLastIncognito
   }
 
   fun openUrl(url: String, refererUrl: String? = null) {
@@ -577,7 +590,7 @@ class BrowserViewModel(
     _uiState.update { current ->
       val activeUrl = current.currentUrl
       val updatedHistory =
-        if (activeUrl != null) {
+        if (activeUrl != null && !current.isIncognito) {
           val idx = current.historyItems.indexOfFirst { it.url == activeUrl }
           if (idx >= 0 && current.historyItems[idx].title != cleanTitle) {
             val copy = current.historyItems.toMutableList()
@@ -881,6 +894,7 @@ class BrowserViewModel(
     rawTitle: String?,
     visitedAtMs: Long = System.currentTimeMillis(),
   ) {
+    if (_uiState.value.isIncognito) return
     val validUrl = UrlParser.normalizeUserUrl(rawUrl) ?: return
     val fallbackHost =
       runCatching { URI(validUrl).host?.removePrefix("www.") }.getOrNull().orEmpty()

@@ -43,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -653,6 +654,7 @@ internal fun DownloadedItemCard(
   selectionMode: Boolean = false,
   selected: Boolean = false,
   onOpen: () -> Unit,
+  onPlayNext: () -> Unit = {},
   onLongPress: () -> Unit = {},
   onShare: () -> Unit,
   onOpenExternal: () -> Unit = onOpen,
@@ -726,6 +728,14 @@ internal fun DownloadedItemCard(
             },
           )
           if (PlayerFormatHelper.supportsInAppPlayback(item.mimeType)) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.player_hub_play_next)) },
+              leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
+              onClick = {
+                showItemMenu = false
+                onPlayNext()
+              },
+            )
             DropdownMenuItem(
               text = { Text(stringResource(R.string.action_open_external_player)) },
               leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null) },

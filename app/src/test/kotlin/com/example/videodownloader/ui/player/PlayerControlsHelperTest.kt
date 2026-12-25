@@ -162,4 +162,71 @@ class PlayerControlsHelperTest {
     assertEquals(562, landscape[2] - landscape[0])
     assertEquals(719, landscape[0])
   }
+
+  @Test
+  fun enqueuePlayNext_insertsMovesDeduplicatesAndHonorsLifoOrder() {
+    // Empty queue
+    val empty =
+      PlayerPlaylistHelper.enqueuePlayNext(emptyList<String>(), 0, "X", emptyList()) { it }
+    assertEquals(EnqueueNextResult.EMPTY_QUEUE, empty.result)
+
+    // Already playing item is a no-op
+    val same =
+      PlayerPlaylistHelper.enqueuePlayNext(listOf("A", "B", "C"), 1, "B", emptyList()) { it }
+    assertEquals(EnqueueNextResult.ALREADY_PLAYING, same.result)
+    assertEquals(listOf("A", "B", "C"), same.playlist)
+    assertEquals(1, same.currentIndex)
+
+    // Insert new item D right after current index 0 (A)
+    val inserted =
+      PlayerPlaylistHelper.enqueuePlayNext(listOf("A", "B", "C"), 0, "D", emptyList()) { it }
+    assertEquals(EnqueueNextResult.ADDED_NEXT, inserted.result)
+    assertEquals(listOf("A", "D", "B", "C"), inserted.playlist)
+    assertEquals(0, inserted.currentIndex)
+    assertEquals(listOf("D"), inserted.playNextIds)
+
+    // Queue E next -> plays E first, then D (matching playlist order after A)
+    val insertedSecond =
+      PlayerPlaylistHelper.enqueuePlayNext(inserted.playlist, inserted.currentIndex, "E", inserted.playNextIds) { it }
+    assertEquals(listOf("A", "E", "D", "B", "C"), insertedSecond.playlist)
+    assertEquals(listOf("E", "D"), insertedSecond.playNextIds)
+
+    // Move existing item from BEFORE currentIndex -> currentIndex decrements cleanly
+    val movedBefore =
+      PlayerPlaylistHelper.enqueuePlayNext(listOf("A", "B", "C", "D"), 2, "A", emptyList()) { it }
+    assertEquals(EnqueueNextResult.ADDED_NEXT, movedBefore.result)
+    assertEquals(listOf("B", "C", "A", "D"), movedBefore.playlist)
+    assertEquals(1, movedBefore.currentIndex)
+    assertEquals("C", movedBefore.playlist[movedBefore.currentIndex])
+    assertEquals(listOf("A"), movedBefore.playNextIds)
+
+    // Move existing item from AFTER currentIndex -> no duplicate IDs
+    val movedAfter =
+      PlayerPlaylistHelper.enqueuePlayNext(listOf("A", "B", "C", "D"), 0, "D", listOf("C")) { it }
+    assertEquals(listOf("A", "D", "B", "C"), movedAfter.playlist)
+    assertEquals(0, movedAfter.currentIndex)
+    assertEquals(listOf("D", "C"), movedAfter.playNextIds)
+  }
+
+  @Test
+  fun popPlayNextIndex_skipsStaleAndCurrentIdsAndReportsValidity() {
+    val playlist = listOf("A", "B", "C")
+    assertTrue(PlayerPlaylistHelper.hasValidPlayNext(playlist, 0, listOf("MISSING", "C")) { it.toString() })
+    assertTrue(!PlayerPlaylistHelper.hasValidPlayNext(playlist, 0, listOf("MISSING", "A")) { it.toString() })
+
+    val (idx1, rem1) =
+      PlayerPlaylistHelper.popPlayNextIndex(playlist, 0, listOf("MISSING", "A", "C", "B")) { it }
+    assertEquals(2, idx1)
+    assertEquals(listOf("B"), rem1)
+
+    val (idx2, rem2) =
+      PlayerPlaylistHelper.popPlayNextIndex(playlist, 2, rem1) { it }
+    assertEquals(1, idx2)
+    assertEquals(emptyList<String>(), rem2)
+
+    val (idx3, rem3) =
+      PlayerPlaylistHelper.popPlayNextIndex(playlist, 1, rem2) { it }
+    assertNull(idx3)
+    assertEquals(emptyList<String>(), rem3)
+  }
 }

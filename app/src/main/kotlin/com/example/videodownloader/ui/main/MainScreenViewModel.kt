@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.data.AppBackupCodec
 import com.example.videodownloader.data.AppBackupSnapshot
+import com.example.videodownloader.data.PlayerLibraryBackup
 import com.example.videodownloader.data.AppLanguage
 import com.example.videodownloader.data.AppPreferences
 import com.example.videodownloader.data.AppReleaseInfo
@@ -1166,13 +1167,16 @@ class MainScreenViewModel(
     }
   }
 
-  fun exportBackupJson(): String {
-    val encoded = AppBackupCodec.encode(AppBackupSnapshot.fromStore(settings))
+  fun exportBackupJson(playerLibrary: PlayerLibraryBackup? = null): String {
+    val encoded = AppBackupCodec.encode(AppBackupSnapshot.fromStore(settings, playerLibrary))
     localState.update { it.copy(backupStatusMessage = "Backup exported", localErrorMessage = null) }
     return encoded
   }
 
-  fun importBackupJson(rawJson: String): Boolean {
+  fun importBackupJson(
+    rawJson: String,
+    onRestorePlayerLibrary: ((PlayerLibraryBackup) -> Unit)? = null,
+  ): Boolean {
     val snapshot = AppBackupCodec.decode(rawJson)
     if (snapshot == null) {
       localState.update {
@@ -1184,6 +1188,7 @@ class MainScreenViewModel(
       return false
     }
     AppBackupSnapshot.applyToStore(snapshot, settings)
+    snapshot.playerLibrary?.let { lib -> onRestorePlayerLibrary?.invoke(lib) }
     NetworkProxyHelper.proxyUrl = settings.getProxyUrl()
     SpeedLimitParser.globalLimitBytesPerSecond =
       SpeedLimitParser.bytesPerSecond(settings.getDownloadSpeedLimit())

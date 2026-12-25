@@ -516,6 +516,7 @@
     <string name="player_resize_fit">По размеру</string>
     <string name="player_resize_zoom">Обрезка</string>
     <string name="player_resize_fill">Растянуть</string>
+    <string name="player_exit_to_menu">Меню плеера</string>
     <string name="player_speed">Скорость</string>
     <string name="player_loop">Повтор</string>
     <string name="player_mute">Без звука</string>

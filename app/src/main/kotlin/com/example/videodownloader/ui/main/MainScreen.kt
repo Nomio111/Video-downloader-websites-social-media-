@@ -846,8 +846,12 @@ fun MainScreen(
           }
         viewModel.postProcessSavedItem(targetItem, req)
       },
-      onOpenExternal = { openMediaItem(context, item) },
-      onShare = { shareMediaItem(context, item) },
+      onOpenExternal = {
+        openMediaItem(context, com.example.videodownloader.ui.player.UnifiedPlayerEngine.state.value.currentItem ?: item)
+      },
+      onShare = {
+        shareMediaItem(context, com.example.videodownloader.ui.player.UnifiedPlayerEngine.state.value.currentItem ?: item)
+      },
       onDismiss = {
         activePlayerItem = null
         activePlayerCustomPlaylist = null

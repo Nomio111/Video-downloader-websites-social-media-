@@ -117,6 +117,10 @@ class PlayerControlsHelperTest {
       PlayerPipActionsHelper.resolveActionCommands(maxActions = 5, hasPlaylist = true, preferredMode = PipControlMode.SEEK),
     )
     assertEquals(
+      listOf(PlayerPipActionsHelper.CMD_PREV, PlayerPipActionsHelper.CMD_TOGGLE_MUTE, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_FORWARD_10, PlayerPipActionsHelper.CMD_NEXT),
+      PlayerPipActionsHelper.resolveActionCommands(maxActions = 5, hasPlaylist = true, preferredMode = PipControlMode.MUTE_AND_SKIP),
+    )
+    assertEquals(
       listOf(PlayerPipActionsHelper.CMD_REWIND_10, PlayerPipActionsHelper.CMD_TOGGLE_PLAY, PlayerPipActionsHelper.CMD_FORWARD_10, PlayerPipActionsHelper.CMD_TOGGLE_MUTE),
       PlayerPipActionsHelper.resolveActionCommands(maxActions = 4, hasPlaylist = true, preferredMode = PipControlMode.SEEK),
     )

@@ -516,6 +516,7 @@
     <string name="player_resize_fit">Fit</string>
     <string name="player_resize_zoom">Crop</string>
     <string name="player_resize_fill">Stretch</string>
+    <string name="player_exit_to_menu">Player menu</string>
     <string name="player_speed">Speed</string>
     <string name="player_loop">Loop</string>
     <string name="player_mute">Mute</string>

@@ -82,7 +82,9 @@ import com.example.videodownloader.ui.player.InAppMediaPlayerDialog
 import com.example.videodownloader.ui.player.IncomingExternalMedia
 import com.example.videodownloader.ui.player.PlayerFormatHelper
 import com.example.videodownloader.ui.player.StreamPlaybackBridge
+import com.example.videodownloader.ui.player.StreamPlaybackHelper
 import com.example.videodownloader.ui.player.StreamPlaybackRequest
+import com.example.videodownloader.ui.player.UnifiedPlayerEngine
 import com.example.videodownloader.ui.music.MusicViewModel
 import kotlinx.coroutines.launch
 
@@ -237,6 +239,17 @@ private fun VideoDownloaderShell(
 
   var pendingInAppOpenItem by remember { mutableStateOf<DownloadedItem?>(null) }
   var activeStreamRequest by remember { mutableStateOf<StreamPlaybackRequest?>(null) }
+
+  // Restore the browser stream player dialog if MainActivity was recreated while a stream kept playing.
+  val liveEngineState by UnifiedPlayerEngine.state.collectAsStateWithLifecycle()
+  LaunchedEffect(liveEngineState.currentItem?.id) {
+    val liveItem = liveEngineState.currentItem ?: return@LaunchedEffect
+    if (activeStreamRequest == null && StreamPlaybackHelper.isStreamItemId(liveItem.id)) {
+      activeStreamRequest =
+        StreamPlaybackBridge.get(liveItem.id)
+          ?: StreamPlaybackRequest(item = liveItem)
+    }
+  }
 
   LaunchedEffect(mainViewModel) {
     mainViewModel.completedEvents.collect { item ->
@@ -690,7 +703,6 @@ private fun VideoDownloaderShell(
       },
       onDismiss = {
         activeStreamRequest = null
-        StreamPlaybackBridge.remove(streamReq.item.id)
       },
     )
   }

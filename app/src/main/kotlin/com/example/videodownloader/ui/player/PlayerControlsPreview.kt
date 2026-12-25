@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -180,6 +181,9 @@ private fun PlayerOverlayPreviewScaffold(
             Icon(Icons.Default.ScreenRotation, contentDescription = null, tint = Color.White, modifier = Modifier.size(chipRotateIconSize))
           }
           PreviewCircleChip(bg = inactiveTint, border = inactiveBorder, size = chipSize) {
+            Icon(Icons.Outlined.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(chipRotateIconSize))
+          }
+          PreviewCircleChip(bg = inactiveTint, border = inactiveBorder, size = chipSize) {
             Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = Color.White, modifier = Modifier.size(chipIconSize))
           }
           PreviewCircleChip(bg = activeTint, border = activeBorder, size = chipSize) {
@@ -240,10 +244,28 @@ private fun PlayerOverlayPreviewScaffold(
             .padding(top = if (isLandscape) 76.dp else 104.dp, start = 14.dp, end = 14.dp),
       )
 
+      // Left-edge floating pause button (mirrored across from screenshot)
+      Surface(
+        color = Color.Black.copy(alpha = 0.36f),
+        shape = CircleShape,
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+        modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(40.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            Icons.Default.Pause,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.size(22.dp),
+          )
+        }
+      }
+
       // Right-edge floating screenshot button
       Surface(
         color = Color.Black.copy(alpha = 0.36f),
         shape = CircleShape,
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
         modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(40.dp),
       ) {
         Box(contentAlignment = Alignment.Center) {
@@ -341,7 +363,7 @@ private fun PlayerOverlayPreviewScaffold(
           horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
           IconButton(onClick = {}, modifier = Modifier.size(sideBtnSize)) {
-            Icon(Icons.Outlined.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(sideIconSize))
+            Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(sideIconSize))
           }
           IconButton(onClick = {}, modifier = Modifier.size(navBtnSize)) {
             Icon(Icons.Default.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(navIconSize))

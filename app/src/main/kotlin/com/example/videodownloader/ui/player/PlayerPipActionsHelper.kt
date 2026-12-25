@@ -113,7 +113,11 @@ internal object PlayerPipActionsHelper {
     if (cap == 1) return listOf(CMD_TOGGLE_PLAY)
     if (cap == 2) return listOf(CMD_TOGGLE_PLAY, CMD_FORWARD_10)
     if (cap >= 5 && hasPlaylist) {
-      return listOf(CMD_PREV, CMD_REWIND_10, CMD_TOGGLE_PLAY, CMD_FORWARD_10, CMD_NEXT)
+      return if (preferredMode == PipControlMode.MUTE_AND_SKIP) {
+        listOf(CMD_PREV, CMD_TOGGLE_MUTE, CMD_TOGGLE_PLAY, CMD_FORWARD_10, CMD_NEXT)
+      } else {
+        listOf(CMD_PREV, CMD_REWIND_10, CMD_TOGGLE_PLAY, CMD_FORWARD_10, CMD_NEXT)
+      }
     }
     if (cap >= 4) {
       return if (hasPlaylist && preferredMode == PipControlMode.PLAYLIST) {

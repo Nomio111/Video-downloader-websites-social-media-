@@ -67,7 +67,47 @@ object SubtitleOffsetRewriter {
 object AdjacentSubtitleFinder {
   private val CANDIDATE_EXTS = listOf("srt", "vtt", "ass", "ssa")
 
-  /** Writes a shifted copy of [sourceUri] into cacheDir and returns its `file://` Uri. */
+  private const val SUB_SYNC_DIR = "sub_sync"
+  private const val MAX_CACHED_SUB_FILES = 12
+  private const val MAX_CACHED_SUB_AGE_MS = 24L * 60L * 60L * 1000L
+
+  internal fun buildShiftedSubtitleFileName(uriString: String, displayName: String, offsetMs: Long): String {
+    val keyHash = "$uriString|$displayName".hashCode().toUInt().toString(16)
+    val ext = ExternalMediaHelper.extractExtension(displayName) ?: "srt"
+    return "sub_sync_${keyHash}_$offsetMs.$ext"
+  }
+
+  /** Removes expired or excess cached shifted subtitle files, always keeping [keepFileName] if set. */
+  internal fun cleanupShiftedSubtitleCache(
+    cacheDir: File,
+    keepFileName: String? = null,
+    nowMs: Long = System.currentTimeMillis(),
+    maxFiles: Int = MAX_CACHED_SUB_FILES,
+    maxAgeMs: Long = MAX_CACHED_SUB_AGE_MS,
+  ) {
+    val syncDir = File(cacheDir, SUB_SYNC_DIR)
+    if (!syncDir.isDirectory) return
+    val files = syncDir.listFiles()?.filter { it.isFile }.orEmpty()
+    val remaining = mutableListOf<File>()
+    for (file in files) {
+      if (file.name == keepFileName) {
+        remaining += file
+      } else if (nowMs - file.lastModified() > maxAgeMs) {
+        runCatching { file.delete() }
+      } else {
+        remaining += file
+      }
+    }
+    if (remaining.size > maxFiles) {
+      remaining
+        .filter { it.name != keepFileName }
+        .sortedBy { it.lastModified() }
+        .take(remaining.size - maxFiles)
+        .forEach { old -> runCatching { old.delete() } }
+    }
+  }
+
+  /** Writes a shifted copy of [sourceUri] into cacheDir/sub_sync and returns its `file://` Uri. */
   suspend fun createShiftedSubtitleUri(
     context: Context,
     track: ExternalSubtitleTrack,
@@ -80,9 +120,11 @@ object AdjacentSubtitleFinder {
           context.contentResolver.openInputStream(track.uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
             ?: return@withContext null
         val shifted = SubtitleOffsetRewriter.shiftTimestamps(text, offsetMs)
-        val ext = ExternalMediaHelper.extractExtension(track.displayName) ?: "srt"
-        val outFile = File(context.cacheDir, "sub_sync_${track.displayName.hashCode()}_$offsetMs.$ext")
+        val syncDir = File(context.cacheDir, SUB_SYNC_DIR).apply { mkdirs() }
+        val fileName = buildShiftedSubtitleFileName(track.uri.toString(), track.displayName, offsetMs)
+        val outFile = File(syncDir, fileName)
         outFile.writeText(shifted, Charsets.UTF_8)
+        cleanupShiftedSubtitleCache(context.cacheDir, keepFileName = fileName)
         Uri.fromFile(outFile)
       }.getOrNull()
     }

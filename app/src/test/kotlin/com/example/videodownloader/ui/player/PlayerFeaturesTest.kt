@@ -148,4 +148,28 @@ class PlayerFeaturesTest {
     org.junit.Assert.assertFalse(TwoFingerTapHelper.isValidTap(maxPointers = 2, durationMs = 120L, totalMovePx = 40f, maxZoomDelta = 0f))
     org.junit.Assert.assertFalse(TwoFingerTapHelper.isValidTap(maxPointers = 2, durationMs = 120L, totalMovePx = 4f, maxZoomDelta = 0.15f))
   }
+
+  @Test
+  fun shiftedSubtitleCache_distinguishesSameNameByUriAndPrunesOldFiles() {
+    val nameA = AdjacentSubtitleFinder.buildShiftedSubtitleFileName("content://folderA/ep1.srt", "ep1.srt", 500L)
+    val nameB = AdjacentSubtitleFinder.buildShiftedSubtitleFileName("content://folderB/ep1.srt", "ep1.srt", 500L)
+    org.junit.Assert.assertNotEquals(nameA, nameB)
+
+    val tmpDir = kotlin.io.path.createTempDirectory("sub_sync_test").toFile()
+    try {
+      val syncDir = java.io.File(tmpDir, "sub_sync").apply { mkdirs() }
+      val now = 1_000_000_000_000L
+      val expired = java.io.File(syncDir, "old.srt").apply { writeText("old"); setLastModified(now - 48L * 3600L * 1000L) }
+      val f1 = java.io.File(syncDir, "f1.srt").apply { writeText("1"); setLastModified(now - 3000L) }
+      val f2 = java.io.File(syncDir, "f2.srt").apply { writeText("2"); setLastModified(now - 2000L) }
+      val keep = java.io.File(syncDir, "keep.srt").apply { writeText("k"); setLastModified(now - 4000L) }
+      AdjacentSubtitleFinder.cleanupShiftedSubtitleCache(tmpDir, keepFileName = "keep.srt", nowMs = now, maxFiles = 2)
+      org.junit.Assert.assertFalse(expired.exists())
+      org.junit.Assert.assertFalse(f1.exists())
+      assertTrue(f2.exists())
+      assertTrue(keep.exists())
+    } finally {
+      tmpDir.deleteRecursively()
+    }
+  }
 }

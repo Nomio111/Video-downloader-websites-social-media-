@@ -114,13 +114,18 @@ internal fun InAppMiniPlayerBar(
         }
       }
 
+    val miniBarShape = RoundedCornerShape(18.dp)
     Surface(
       color = containerColor,
+      shape = miniBarShape,
       tonalElevation = 4.dp,
-      shadowElevation = 4.dp,
-      modifier = Modifier.fillMaxWidth(),
+      shadowElevation = 6.dp,
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
-      Column(modifier = Modifier.fillMaxWidth()) {
+      Column(modifier = Modifier.fillMaxWidth().clip(miniBarShape)) {
         // Hairline top progress bar
         Box(
           modifier =

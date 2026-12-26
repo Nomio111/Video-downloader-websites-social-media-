@@ -7,8 +7,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,9 +25,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -69,6 +72,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -76,6 +80,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -89,8 +94,11 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -106,6 +114,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.R
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
+import com.example.videodownloader.ui.common.KAWAII_HEADER_ROW_HEIGHT
 import java.util.UUID
 
 internal val HubBg: Color
@@ -506,19 +515,70 @@ fun PlayerLibraryHubDialog(
         Modifier
           .fillMaxSize()
           .background(HubBg)
-          .safeDrawingPadding(),
+          .navigationBarsPadding(),
     ) {
-      // Top Bar (soft rounded surface with pill search & frosted action capsule)
+      // Top Bar (matches BookReaderShelfHeader kawaii gradient style)
+      val headerColors = MaterialTheme.colorScheme
+      val isDarkHeaderSurface = headerColors.surface.luminance() < 0.4f
+      val headerShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+      val headerGradient =
+        remember(
+          headerColors.primaryContainer,
+          headerColors.secondaryContainer,
+          headerColors.tertiaryContainer,
+          isDarkHeaderSurface,
+        ) {
+          Brush.linearGradient(
+            colors =
+              listOf(
+                headerColors.primaryContainer,
+                headerColors.secondaryContainer,
+                headerColors.tertiaryContainer.copy(alpha = if (isDarkHeaderSurface) 0.55f else 0.72f),
+              ),
+            start = Offset(0f, 0f),
+            end = Offset(900f, 260f),
+          )
+        }
+      val headerContentColor = headerColors.onPrimaryContainer
+
       Surface(
-        color = HubBarBg,
-        shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+        color = Color.Transparent,
+        shape = headerShape,
+        shadowElevation = if (isDarkHeaderSurface) 2.dp else 3.dp,
         modifier = Modifier.fillMaxWidth(),
       ) {
+      Box(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .clip(headerShape)
+            .background(headerGradient)
+            .border(
+              width = 1.dp,
+              brush =
+                Brush.horizontalGradient(
+                  listOf(
+                    headerColors.outlineVariant.copy(alpha = 0.20f),
+                    headerColors.primary.copy(alpha = 0.24f),
+                    headerColors.outlineVariant.copy(alpha = 0.20f),
+                  ),
+                ),
+              shape = headerShape,
+            )
+            .statusBarsPadding(),
+      ) {
       Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .height(KAWAII_HEADER_ROW_HEIGHT)
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        IconButton(
+        Surface(
+          color = headerColors.surface.copy(alpha = if (isDarkHeaderSurface) 0.36f else 0.62f),
+          shape = CircleShape,
+          border = BorderStroke(1.dp, headerContentColor.copy(alpha = 0.12f)),
           onClick = {
             if (isSelectionMode) {
               selectedMediaUris = emptySet()
@@ -528,108 +588,154 @@ fun PlayerLibraryHubDialog(
               onDismiss()
             }
           },
+          modifier = Modifier.size(38.dp),
         ) {
-          Icon(
-            Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = stringResource(R.string.action_close),
-            tint = HubText,
-          )
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              Icons.AutoMirrored.Filled.ArrowBack,
+              contentDescription = stringResource(R.string.action_close),
+              tint = headerContentColor,
+              modifier = Modifier.size(20.dp),
+            )
+          }
         }
+        Spacer(modifier = Modifier.width(10.dp))
         if (isSelectionMode) {
           Text(
             text = stringResource(R.string.player_hub_selected_count, selectedMediaUris.size),
-            color = HubText,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f).padding(start = 4.dp),
+            color = headerContentColor,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
           )
-          IconButton(
-            onClick = {
-              val currentList =
-                when (val v = activeView) {
-                  is PlayerHubView.AllItems -> if (v.isAudio) allAudio else allVideos
-                  is PlayerHubView.RecentItems -> if (v.isAudio) recentAudio else recentVideos
-                  is PlayerHubView.FolderDetail -> (if (v.isAudio) allAudio else allVideos).filter { it.folderKey == v.folderKey }
-                  is PlayerHubView.SeriesDetail -> seriesGroups.firstOrNull { it.seriesKey == v.seriesKey }?.episodes.orEmpty()
-                  is PlayerHubView.MusicGroupDetail -> {
-                    val groups = if (v.isAlbum) MusicLibraryGrouper.groupByAlbum(allAudio) else MusicLibraryGrouper.groupByArtist(allAudio)
-                    groups.firstOrNull { it.key == v.key }?.tracks.orEmpty()
-                  }
-                  is PlayerHubView.PlaylistDetail -> {
-                    val pl = v.playlistId?.let { id -> userPlaylists.firstOrNull { it.id == id } }
-                    pl?.itemUris?.mapNotNull { allMediaByUri[it] } ?: v.items
-                  }
-                  PlayerHubView.Root -> if (selectedTab == PlayerHubTab.MUSIC) filterItemsByQuery(allAudio, searchQuery) else emptyList()
+          Surface(
+            color = headerColors.surface.copy(alpha = if (isDarkHeaderSurface) 0.40f else 0.56f),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, headerContentColor.copy(alpha = 0.10f)),
+          ) {
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+              Row(
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                IconButton(
+                  modifier = Modifier.size(40.dp),
+                  onClick = {
+                    val currentList =
+                      when (val v = activeView) {
+                        is PlayerHubView.AllItems -> if (v.isAudio) allAudio else allVideos
+                        is PlayerHubView.RecentItems -> if (v.isAudio) recentAudio else recentVideos
+                        is PlayerHubView.FolderDetail -> (if (v.isAudio) allAudio else allVideos).filter { it.folderKey == v.folderKey }
+                        is PlayerHubView.SeriesDetail -> seriesGroups.firstOrNull { it.seriesKey == v.seriesKey }?.episodes.orEmpty()
+                        is PlayerHubView.MusicGroupDetail -> {
+                          val groups = if (v.isAlbum) MusicLibraryGrouper.groupByAlbum(allAudio) else MusicLibraryGrouper.groupByArtist(allAudio)
+                          groups.firstOrNull { it.key == v.key }?.tracks.orEmpty()
+                        }
+                        is PlayerHubView.PlaylistDetail -> {
+                          val pl = v.playlistId?.let { id -> userPlaylists.firstOrNull { it.id == id } }
+                          pl?.itemUris?.mapNotNull { allMediaByUri[it] } ?: v.items
+                        }
+                        PlayerHubView.Root -> if (selectedTab == PlayerHubTab.MUSIC) filterItemsByQuery(allAudio, searchQuery) else emptyList()
+                      }
+                    selectedMediaUris = currentList.mapTo(LinkedHashSet()) { it.contentUri }
+                  },
+                ) {
+                  Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.player_hub_select_all), tint = headerContentColor, modifier = Modifier.size(21.dp))
                 }
-              selectedMediaUris = currentList.mapTo(LinkedHashSet()) { it.contentUri }
-            },
-          ) {
-            Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.player_hub_select_all), tint = HubText)
-          }
-          IconButton(
-            onClick = {
-              val uris = selectedMediaUris.toList()
-              selectedMediaUris = emptySet()
-              if (uris.isNotEmpty()) pendingAddUrisToPlaylist = uris
-            },
-          ) {
-            Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = stringResource(R.string.player_hub_add_to_playlist), tint = HubText)
-          }
-          IconButton(
-            onClick = {
-              val selected = selectedMediaUris.mapNotNull { allMediaByUri[it] }
-              selectedMediaUris = emptySet()
-              if (selected.size == 1) {
-                onShareItem(selected.first().toDownloadedItem())
-              } else if (selected.size > 1) {
-                val uris = ArrayList(selected.mapNotNull { runCatching { android.net.Uri.parse(it.contentUri) }.getOrNull() })
-                if (uris.isNotEmpty()) {
-                  val shareIntent =
-                    android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
-                      type = "*/*"
-                      putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
-                      addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                IconButton(
+                  modifier = Modifier.size(40.dp),
+                  onClick = {
+                    val uris = selectedMediaUris.toList()
+                    selectedMediaUris = emptySet()
+                    if (uris.isNotEmpty()) pendingAddUrisToPlaylist = uris
+                  },
+                ) {
+                  Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = stringResource(R.string.player_hub_add_to_playlist), tint = headerContentColor, modifier = Modifier.size(21.dp))
+                }
+                IconButton(
+                  modifier = Modifier.size(40.dp),
+                  onClick = {
+                    val selected = selectedMediaUris.mapNotNull { allMediaByUri[it] }
+                    selectedMediaUris = emptySet()
+                    if (selected.size == 1) {
+                      onShareItem(selected.first().toDownloadedItem())
+                    } else if (selected.size > 1) {
+                      val uris = ArrayList(selected.mapNotNull { runCatching { android.net.Uri.parse(it.contentUri) }.getOrNull() })
+                      if (uris.isNotEmpty()) {
+                        val shareIntent =
+                          android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
+                            type = "*/*"
+                            putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                          }
+                        runCatching {
+                          context.startActivity(
+                            android.content.Intent.createChooser(shareIntent, context.getString(R.string.action_share)),
+                          )
+                        }
+                      }
                     }
-                  runCatching {
-                    context.startActivity(
-                      android.content.Intent.createChooser(shareIntent, context.getString(R.string.action_share)),
-                    )
-                  }
+                  },
+                ) {
+                  Icon(Icons.Default.Share, contentDescription = stringResource(R.string.action_share), tint = headerContentColor, modifier = Modifier.size(21.dp))
+                }
+                IconButton(modifier = Modifier.size(40.dp), onClick = { showBulkDeleteConfirm = true }) {
+                  Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.action_delete_file), tint = headerColors.error, modifier = Modifier.size(21.dp))
                 }
               }
-            },
-          ) {
-            Icon(Icons.Default.Share, contentDescription = stringResource(R.string.action_share), tint = HubText)
-          }
-          IconButton(onClick = { showBulkDeleteConfirm = true }) {
-            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.action_delete_file), tint = HubNewRed)
+            }
           }
         } else if (isSearchVisible) {
           OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
             placeholder = {
-              Text(stringResource(R.string.player_hub_search_hint), color = HubMuted, maxLines = 1)
+              Text(stringResource(R.string.player_hub_search_hint), color = headerContentColor.copy(alpha = 0.65f), maxLines = 1)
             },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             colors =
               OutlinedTextFieldDefaults.colors(
-                focusedTextColor = HubText,
-                unfocusedTextColor = HubText,
-                focusedBorderColor = HubGreen,
-                unfocusedBorderColor = HubChipBg,
-                cursorColor = HubGreen,
+                focusedTextColor = headerContentColor,
+                unfocusedTextColor = headerContentColor,
+                focusedContainerColor = headerColors.surface.copy(alpha = if (isDarkHeaderSurface) 0.45f else 0.72f),
+                unfocusedContainerColor = headerColors.surface.copy(alpha = if (isDarkHeaderSurface) 0.35f else 0.62f),
+                focusedBorderColor = headerColors.primary,
+                unfocusedBorderColor = headerContentColor.copy(alpha = 0.16f),
+                cursorColor = headerColors.primary,
               ),
-            modifier = Modifier.weight(1f).padding(end = 4.dp),
+            modifier = Modifier.weight(1f).padding(end = 6.dp),
           )
-          IconButton(onClick = {
-            isSearchVisible = false
-            searchQuery = ""
-          }) {
-            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_close), tint = HubText)
+          Surface(
+            color = headerColors.surface.copy(alpha = if (isDarkHeaderSurface) 0.36f else 0.62f),
+            shape = CircleShape,
+            border = BorderStroke(1.dp, headerContentColor.copy(alpha = 0.12f)),
+            onClick = {
+              isSearchVisible = false
+              searchQuery = ""
+            },
+            modifier = Modifier.size(38.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_close), tint = headerContentColor, modifier = Modifier.size(20.dp))
+            }
           }
         } else {
+          if (activeView is PlayerHubView.Root) {
+            Image(
+              painter = painterResource(R.drawable.ic_player_shortcut_chibi_foreground),
+              contentDescription = null,
+              contentScale = ContentScale.Crop,
+              modifier =
+                Modifier
+                  .size(40.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .border(1.dp, headerColors.primary.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+          }
           val headerTitle =
             when (val v = activeView) {
               PlayerHubView.Root ->
@@ -646,29 +752,78 @@ fun PlayerLibraryHubDialog(
               is PlayerHubView.MusicGroupDetail -> v.title
               is PlayerHubView.PlaylistDetail -> v.title
             }
-          Text(
-            text = headerTitle,
-            color = HubText,
-            fontSize = 21.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(start = 4.dp),
-          )
-          Surface(
-            color = HubChipBg.copy(alpha = 0.72f),
-            shape = RoundedCornerShape(20.dp),
-          ) {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-          IconButton(onClick = { isSearchVisible = true }) {
-            Icon(Icons.Default.Search, contentDescription = stringResource(R.string.player_hub_search), tint = HubText)
+          val headerSubtitle =
+            when (val v = activeView) {
+              PlayerHubView.Root ->
+                when (highlightedHubTab) {
+                  PlayerHubTab.VIDEO -> stringResource(R.string.player_hub_subtitle_videos, allVideos.size)
+                  PlayerHubTab.MUSIC -> stringResource(R.string.player_hub_subtitle_music, allAudio.size)
+                  PlayerHubTab.PLAYLISTS -> stringResource(R.string.player_hub_subtitle_playlists, userPlaylists.size)
+                }
+              is PlayerHubView.AllItems ->
+                if (v.isAudio) {
+                  stringResource(R.string.player_hub_subtitle_music, allAudio.size)
+                } else {
+                  stringResource(R.string.player_hub_subtitle_videos, allVideos.size)
+                }
+              is PlayerHubView.RecentItems ->
+                stringResource(R.string.player_hub_subtitle_items, if (v.isAudio) recentAudio.size else recentVideos.size)
+              is PlayerHubView.FolderDetail -> {
+                val count = (if (v.isAudio) allAudio else allVideos).count { it.folderKey == v.folderKey }
+                stringResource(R.string.player_hub_subtitle_items, count)
+              }
+              is PlayerHubView.SeriesDetail -> {
+                val count = seriesGroups.firstOrNull { it.seriesKey == v.seriesKey }?.episodes?.size ?: 0
+                stringResource(R.string.player_hub_subtitle_items, count)
+              }
+              is PlayerHubView.MusicGroupDetail -> {
+                val groups = if (v.isAlbum) MusicLibraryGrouper.groupByAlbum(allAudio) else MusicLibraryGrouper.groupByArtist(allAudio)
+                val count = groups.firstOrNull { it.key == v.key }?.tracks?.size ?: 0
+                stringResource(R.string.player_hub_subtitle_music, count)
+              }
+              is PlayerHubView.PlaylistDetail -> {
+                val pl = v.playlistId?.let { id -> userPlaylists.firstOrNull { it.id == id } }
+                val count = pl?.itemUris?.count { it in allMediaByUri } ?: v.items.size
+                stringResource(R.string.player_hub_subtitle_items, count)
+              }
+            }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = headerTitle,
+              color = headerContentColor,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = headerSubtitle,
+              color = headerContentColor.copy(alpha = 0.72f),
+              style = MaterialTheme.typography.labelSmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
-          IconButton(onClick = onOpenDeviceFile) {
-            Icon(Icons.Default.FolderOpen, contentDescription = stringResource(R.string.player_open_device_file), tint = HubText)
+          Spacer(modifier = Modifier.width(6.dp))
+          Surface(
+            color = headerColors.surface.copy(alpha = if (isDarkHeaderSurface) 0.40f else 0.56f),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, headerContentColor.copy(alpha = 0.10f)),
+          ) {
+          CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+          Row(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+          IconButton(onClick = { isSearchVisible = true }, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Default.Search, contentDescription = stringResource(R.string.player_hub_search), tint = headerContentColor, modifier = Modifier.size(21.dp))
+          }
+          IconButton(onClick = onOpenDeviceFile, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Default.FolderOpen, contentDescription = stringResource(R.string.player_open_device_file), tint = headerContentColor, modifier = Modifier.size(21.dp))
           }
           Box {
-            IconButton(onClick = { showTopMenu = true }) {
-              Icon(Icons.Default.MoreVert, contentDescription = null, tint = HubText)
+            IconButton(onClick = { showTopMenu = true }, modifier = Modifier.size(40.dp)) {
+              Icon(Icons.Default.MoreVert, contentDescription = null, tint = headerContentColor, modifier = Modifier.size(21.dp))
             }
             DropdownMenu(
               expanded = showTopMenu,
@@ -784,12 +939,14 @@ fun PlayerLibraryHubDialog(
                 },
               )
             }
-          }
-          }
-          }
-        }
-      }
-      }
+          } // Box (menu)
+          } // Row (capsule)
+          } // CompositionLocalProvider
+          } // Surface (capsule)
+        } // else
+      } // Row (header)
+      } // Box (gradient)
+      } // Surface (header)
 
       // Main Content Body
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -1420,10 +1577,34 @@ fun PlayerLibraryHubDialog(
         accentColor = HubGreen,
       )
 
-      // Bottom Navigation Bar (Video / Music / Playlists with vibrant green active state)
-      HorizontalDivider(color = HubDivider)
+      // Bottom Navigation Bar (rounded kawaii surface matching top header)
+      val bottomColors = MaterialTheme.colorScheme
+      val isDarkBottom = bottomColors.surface.luminance() < 0.4f
+      val bottomBarShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+      Surface(
+        color = HubBarBg,
+        shape = bottomBarShape,
+        shadowElevation = if (isDarkBottom) 4.dp else 8.dp,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
       Row(
-        modifier = Modifier.fillMaxWidth().background(HubBarBg).padding(vertical = 8.dp),
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .clip(bottomBarShape)
+            .border(
+              width = 1.dp,
+              brush =
+                Brush.horizontalGradient(
+                  listOf(
+                    bottomColors.outlineVariant.copy(alpha = 0.22f),
+                    bottomColors.primary.copy(alpha = 0.26f),
+                    bottomColors.outlineVariant.copy(alpha = 0.22f),
+                  ),
+                ),
+              shape = bottomBarShape,
+            )
+            .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -1454,6 +1635,7 @@ fun PlayerLibraryHubDialog(
             activeView = PlayerHubView.Root
           },
         )
+      }
       }
     }
 

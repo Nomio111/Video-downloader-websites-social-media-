@@ -10,11 +10,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -41,6 +44,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,9 +57,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -491,10 +500,37 @@ private fun VideoDownloaderShell(
         onTogglePlayPause = { UnifiedPlayerEngine.togglePlayPause() },
         onClose = { UnifiedPlayerEngine.stopFromMiniPlayer() },
       )
-      HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-      )
-      NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+      val navColors = MaterialTheme.colorScheme
+      val isDarkNav = navColors.surface.luminance() < 0.4f
+      val bottomBarShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+      Surface(
+        color = navColors.surfaceContainer,
+        shape = bottomBarShape,
+        shadowElevation = if (isDarkNav) 4.dp else 8.dp,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+      Box(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .clip(bottomBarShape)
+            .border(
+              width = 1.dp,
+              brush =
+                Brush.horizontalGradient(
+                  listOf(
+                    navColors.outlineVariant.copy(alpha = 0.22f),
+                    navColors.primary.copy(alpha = 0.26f),
+                    navColors.outlineVariant.copy(alpha = 0.22f),
+                  ),
+                ),
+              shape = bottomBarShape,
+            ),
+      ) {
+      NavigationBar(
+        containerColor = Color.Transparent,
+        tonalElevation = 0.dp,
+      ) {
       NavigationBarItem(
         selected = highlightedTab == AppTab.DOWNLOADER,
         onClick = { selectAppTab(AppTab.DOWNLOADER) },
@@ -556,6 +592,8 @@ private fun VideoDownloaderShell(
         },
         label = { Text(browserLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
+    }
+    }
     }
     }
   }
@@ -703,7 +741,7 @@ private fun VideoDownloaderShell(
               onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
               onOpenSettings = { showGlobalSettingsSheet = true },
               onOpenBookReader = {
-                context.startActivity(BookReaderShortcutHelper.createOpenReaderIntent(context))
+                context.startActivity(BookReaderShortcutHelper.createOpenReaderIntent(context, fromApp = true))
               },
             )
           }

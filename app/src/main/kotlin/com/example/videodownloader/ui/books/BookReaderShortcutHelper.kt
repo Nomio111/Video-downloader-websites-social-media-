@@ -26,6 +26,7 @@ enum class PinReaderShortcutResult {
  */
 object BookReaderShortcutHelper {
   const val ACTION_OPEN_BOOK_READER = "com.example.videodownloader.ACTION_OPEN_BOOK_READER"
+  const val EXTRA_OPENED_FROM_APP = "opened_from_app"
   const val READER_SHORTCUT_ID = "book_reader_standalone"
   const val READER_LAUNCHER_ALIAS_CLASS = "com.example.videodownloader.BookReaderLauncherAlias"
   const val READER_ACTIVITY_CLASS = "com.example.videodownloader.StandaloneBookReaderActivity"
@@ -47,9 +48,12 @@ object BookReaderShortcutHelper {
     return false
   }
 
-  fun createOpenReaderIntent(context: Context): Intent =
+  fun createOpenReaderIntent(context: Context, fromApp: Boolean = false): Intent =
     Intent(context, StandaloneBookReaderActivity::class.java).apply {
       action = ACTION_OPEN_BOOK_READER
+      if (fromApp) {
+        putExtra(EXTRA_OPENED_FROM_APP, true)
+      }
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 
@@ -58,7 +62,7 @@ object BookReaderShortcutHelper {
       .setShortLabel(context.getString(R.string.reader_shortcut_label))
       .setLongLabel(context.getString(R.string.reader_shortcut_long_label))
       .setIcon(IconCompat.createWithResource(context, R.drawable.ic_book_reader_shortcut))
-      .setIntent(createOpenReaderIntent(context))
+      .setIntent(createOpenReaderIntent(context, fromApp = false))
       .build()
 
   fun syncDynamicReaderShortcut(context: Context) {

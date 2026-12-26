@@ -327,11 +327,21 @@ enum class MangaChapterLanguageFilter(val label: String, val code: String?) {
   EN("EN", "EN"),
 }
 
-enum class MediaLanguagePreference(val label: String) {
+enum class MediaLanguagePreference(
+  val label: String,
+  val isoCode: String? = null,
+) {
   AUTO("Auto"),
-  RU("RU"),
-  EN("EN"),
+  RU("RU", "ru"),
+  EN("EN", "en"),
   ORIGINAL("Original"),
+  UK("UK", "uk"),
+  JA("JA", "ja"),
+  DE("DE", "de"),
+  FR("FR", "fr"),
+  ES("ES", "es"),
+  KO("KO", "ko"),
+  ZH("ZH", "zh"),
 }
 
 enum class SavedMediaKind {

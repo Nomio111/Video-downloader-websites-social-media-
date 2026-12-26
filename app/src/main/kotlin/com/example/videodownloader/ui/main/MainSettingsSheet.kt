@@ -711,7 +711,7 @@ internal fun EngineSettingsSheet(
         }
         OutlinedButton(
           onClick = {
-            context.startActivity(BookReaderShortcutHelper.createOpenReaderIntent(context))
+            context.startActivity(BookReaderShortcutHelper.createOpenReaderIntent(context, fromApp = true))
           },
           modifier = Modifier.fillMaxWidth(),
         ) {

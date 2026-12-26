@@ -63,6 +63,6 @@ class SpeedLimitParserTest {
     assertEquals("ru.*,en.*,ru,en", resolveSubtitleLangsArg(MediaLanguagePreference.AUTO))
     assertEquals("ru.*,ru", resolveSubtitleLangsArg(MediaLanguagePreference.RU))
     assertEquals("en.*,en", resolveSubtitleLangsArg(MediaLanguagePreference.EN))
-    assertEquals("orig.*,orig", resolveSubtitleLangsArg(MediaLanguagePreference.ORIGINAL))
+    assertEquals(".*-orig,orig.*,orig", resolveSubtitleLangsArg(MediaLanguagePreference.ORIGINAL))
   }
 }

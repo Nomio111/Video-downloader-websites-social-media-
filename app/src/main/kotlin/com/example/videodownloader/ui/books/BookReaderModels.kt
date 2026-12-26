@@ -105,7 +105,7 @@ enum class ReaderOrientationMode(val code: Int) {
 data class BookReaderSettings(
   val theme: ReadingTheme = ReadingTheme.DAY,
   val followAppTheme: Boolean = true,
-  val invertPdfInNightMode: Boolean = true,
+  val invertPdfInNightMode: Boolean = false,
   val pageMode: ReaderPageMode = ReaderPageMode.PAGED_LTR,
   val mangaDefaultRtl: Boolean = true,
   val autoCropMargins: Boolean = false,
@@ -130,13 +130,15 @@ data class BookReaderSettings(
 
   /**
    * True only when page bitmap colors should actually be inverted in Night mode.
-   * Never inverts manga/comic (CBZ) artwork so colors and skin tones stay faithful.
+   * Never inverts manga/comic artwork — whether stored as CBZ OR PDF — so colors stay faithful.
    */
   fun shouldInvertPageColors(
     effectiveTheme: ReadingTheme,
     format: BookReaderFormat,
+    isManga: Boolean = false,
   ): Boolean =
-    effectiveTheme == ReadingTheme.NIGHT &&
+    !isManga &&
+      effectiveTheme == ReadingTheme.NIGHT &&
       format == BookReaderFormat.PDF &&
       invertPdfInNightMode
 }

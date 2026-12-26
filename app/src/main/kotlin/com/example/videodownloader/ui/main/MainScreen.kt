@@ -675,7 +675,7 @@ fun MainScreen(
     },
     onOpenPlayerFromTopBar = { showPlayerHub = true },
     onOpenReaderFromTopBar = {
-      context.startActivity(BookReaderShortcutHelper.createOpenReaderIntent(context))
+      context.startActivity(BookReaderShortcutHelper.createOpenReaderIntent(context, fromApp = true))
     },
     onOpenItemExternal = { item -> openMediaItem(context, item) },
     onShareItem = { item -> shareMediaItem(context, item) },

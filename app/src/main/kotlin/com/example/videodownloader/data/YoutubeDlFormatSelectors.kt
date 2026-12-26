@@ -44,9 +44,8 @@ internal fun buildVideoFormatSelector(
   val audioLangFilter =
     when (audioLanguage) {
       MediaLanguagePreference.AUTO -> return defaultSelector
-      MediaLanguagePreference.RU -> "[language^=ru]"
-      MediaLanguagePreference.EN -> "[language^=en]"
       MediaLanguagePreference.ORIGINAL -> "[format_note*=original]"
+      else -> audioLanguage.isoCode?.let { "[language^=$it]" } ?: return defaultSelector
     }
   val preferredPart =
     "bestvideo$heightFilter[ext=mp4]+bestaudio$audioLangFilter/" +
@@ -66,10 +65,12 @@ internal fun buildAudioOnlyFormatSelector(
 ): String? =
   when (audioLanguage) {
     MediaLanguagePreference.AUTO -> null
-    MediaLanguagePreference.RU -> "bestaudio[language^=ru]/bestaudio[ext=m4a]/bestaudio/best"
-    MediaLanguagePreference.EN -> "bestaudio[language^=en]/bestaudio[ext=m4a]/bestaudio/best"
     MediaLanguagePreference.ORIGINAL ->
       "bestaudio[format_note*=original]/bestaudio[language_preference>0]/bestaudio[ext=m4a]/bestaudio/best"
+    else ->
+      audioLanguage.isoCode?.let { code ->
+        "bestaudio[language^=$code]/bestaudio[ext=m4a]/bestaudio/best"
+      }
   }
 
 internal fun resolveSubtitleLangsArg(
@@ -77,7 +78,7 @@ internal fun resolveSubtitleLangsArg(
 ): String =
   when (subtitleLanguage) {
     MediaLanguagePreference.AUTO -> "ru.*,en.*,ru,en"
-    MediaLanguagePreference.RU -> "ru.*,ru"
-    MediaLanguagePreference.EN -> "en.*,en"
-    MediaLanguagePreference.ORIGINAL -> "orig.*,orig"
+    MediaLanguagePreference.ORIGINAL -> ".*-orig,orig.*,orig"
+    else ->
+      subtitleLanguage.isoCode?.let { code -> "$code.*,$code" } ?: "ru.*,en.*,ru,en"
   }

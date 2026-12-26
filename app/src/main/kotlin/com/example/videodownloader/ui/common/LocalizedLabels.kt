@@ -139,9 +139,17 @@ fun EngineUpdateChannel.localizedLabel(): String =
 fun MediaLanguagePreference.localizedLabel(): String =
   when (this) {
     MediaLanguagePreference.AUTO -> stringResource(R.string.lang_pref_auto)
-    MediaLanguagePreference.RU -> label
-    MediaLanguagePreference.EN -> label
     MediaLanguagePreference.ORIGINAL -> stringResource(R.string.lang_pref_original)
+    MediaLanguagePreference.RU,
+    MediaLanguagePreference.EN,
+    MediaLanguagePreference.UK,
+    MediaLanguagePreference.JA,
+    MediaLanguagePreference.DE,
+    MediaLanguagePreference.FR,
+    MediaLanguagePreference.ES,
+    MediaLanguagePreference.KO,
+    MediaLanguagePreference.ZH,
+    -> label
   }
 
 @Composable

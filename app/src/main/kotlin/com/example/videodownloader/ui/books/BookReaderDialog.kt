@@ -172,18 +172,19 @@ private fun themeTextColor(theme: ReadingTheme): Color =
 private fun fixedLayoutColorFilter(
   theme: ReadingTheme,
   format: BookReaderFormat,
+  isManga: Boolean,
   settings: BookReaderSettings,
 ): ColorFilter? {
-  // Never invert or muddy manga/comic (CBZ) artwork in Night or Twilight themes.
-  if (format == BookReaderFormat.CBZ) {
-    return if (theme == ReadingTheme.SEPIA) ColorFilter.colorMatrix(SEPIA_MATRIX) else null
+  // Never invert, tint, or distort manga/comic artwork — neither CBZ nor manga PDFs.
+  if (isManga || format == BookReaderFormat.CBZ) {
+    return null
   }
   return when (theme) {
     ReadingTheme.DAY -> null
     ReadingTheme.SEPIA -> ColorFilter.colorMatrix(SEPIA_MATRIX)
     ReadingTheme.TWILIGHT -> ColorFilter.colorMatrix(TWILIGHT_MATRIX)
     ReadingTheme.NIGHT ->
-      if (settings.shouldInvertPageColors(theme, format)) {
+      if (settings.shouldInvertPageColors(theme, format, isManga)) {
         ColorFilter.colorMatrix(NIGHT_INVERT_MATRIX)
       } else {
         null
@@ -490,11 +491,12 @@ fun BookReaderDialog(
 
   val stepPage: (Int) -> Unit = { delta -> navigateToPage(currentPage + delta) }
 
+  val isMangaItem = remember(item) { BookShelfHelper.isMangaItem(item) }
   val isAppDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
   val effectiveTheme = settings.resolveEffectiveTheme(isAppDarkTheme)
   val bgColor = themeBackgroundColor(effectiveTheme)
   val fgColor = themeTextColor(effectiveTheme)
-  val colorFilter = fixedLayoutColorFilter(effectiveTheme, format, settings)
+  val colorFilter = fixedLayoutColorFilter(effectiveTheme, format, isMangaItem, settings)
 
   val loadFixedPage: suspend (Int) -> Bitmap? =
     remember(pdfSource, cbzSource, bitmapCache, targetWidthPx, settings.autoCropMargins) {

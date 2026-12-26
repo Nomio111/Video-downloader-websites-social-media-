@@ -104,10 +104,15 @@ import kotlinx.coroutines.withContext
  */
 class StandaloneBookReaderActivity : ComponentActivity() {
   private var incomingViewBook by mutableStateOf<DownloadedItem?>(null)
+  private var openedFromApp by mutableStateOf(false)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     applyReaderTaskDescription(this)
+    openedFromApp =
+      savedInstanceState?.getBoolean(KEY_OPENED_FROM_APP)
+        ?: intent?.getBooleanExtra(BookReaderShortcutHelper.EXTRA_OPENED_FROM_APP, false)
+        ?: false
     if (savedInstanceState == null) {
       incomingViewBook = resolveIncomingBookIntent(this, intent)
     }
@@ -208,14 +213,19 @@ class StandaloneBookReaderActivity : ComponentActivity() {
           var activeReaderBook by remember { mutableStateOf<Pair<DownloadedItem, Int?>?>(null) }
 
           val goBackToDownloader: () -> Unit = {
-            val backIntent =
-              Intent(this@StandaloneBookReaderActivity, MainActivity::class.java).apply {
-                action = Intent.ACTION_MAIN
-                addCategory(Intent.CATEGORY_LAUNCHER)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-              }
-            startActivity(backIntent)
-            finish()
+            if (openedFromApp) {
+              val backIntent =
+                Intent(this@StandaloneBookReaderActivity, MainActivity::class.java).apply {
+                  action = Intent.ACTION_MAIN
+                  addCategory(Intent.CATEGORY_LAUNCHER)
+                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+              startActivity(backIntent)
+              finish()
+            } else {
+              // Launched from home-screen shortcut, launcher icon, or external file viewer: return there.
+              finish()
+            }
           }
 
           LaunchedEffect(incomingViewBook) {
@@ -390,14 +400,21 @@ class StandaloneBookReaderActivity : ComponentActivity() {
     }
   }
 
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putBoolean(KEY_OPENED_FROM_APP, openedFromApp)
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    openedFromApp = intent.getBooleanExtra(BookReaderShortcutHelper.EXTRA_OPENED_FROM_APP, false)
     resolveIncomingBookIntent(this, intent)?.let { incomingViewBook = it }
   }
 
   companion object {
     private const val READER_TASK_COLOR = 0xFF231F2B.toInt()
+    private const val KEY_OPENED_FROM_APP = "reader_opened_from_app"
 
     private fun resolveIncomingBookIntent(context: Context, intent: Intent?): DownloadedItem? {
       if (intent?.action != Intent.ACTION_VIEW) return null

@@ -45,7 +45,7 @@
     <string name="action_more">More</string>
     <string name="action_more_selected">More (%1$s)</string>
     <string name="action_subtitles">Subtitles</string>
-    <string name="action_subtitles_full">Subtitles (EN/RU)</string>
+    <string name="action_subtitles_full">Subtitles (incl. auto)</string>
     <string name="action_select_all">Select all</string>
     <string name="action_deselect_all">Deselect all</string>
     <string name="action_open_in_browser">Open in Browser</string>
@@ -118,6 +118,8 @@
     <string name="initializing_engine">Initializing yt-dlp and FFmpeg...</string>
     <string name="engine_init_failed">Failed to initialize engine</string>
     <string name="loading_preview">Loading preview &amp; quality sizes...</string>
+    <string name="ready_to_download_title">Link is ready to download!</string>
+    <string name="ready_to_download_hint">You can tap Download right now — preview and sizes are still loading.</string>
     <string name="estimated_download_size">Estimated size (%1$s): ~%2$s</string>
     <string name="preview_unavailable">Preview unavailable for this link</string>
     <string name="btn_retry_preview">Retry preview</string>
@@ -694,6 +696,10 @@
     <string name="player_hub_tab_video">Video</string>
     <string name="player_hub_tab_music">Music</string>
     <string name="player_hub_tab_playlists">Playlists</string>
+    <string name="player_hub_subtitle_videos">Videos: %1$d</string>
+    <string name="player_hub_subtitle_music">Tracks: %1$d</string>
+    <string name="player_hub_subtitle_playlists">Playlists: %1$d</string>
+    <string name="player_hub_subtitle_items">Items: %1$d</string>
     <string name="player_hub_all_videos">All videos</string>
     <string name="player_hub_all_music">All music</string>
     <string name="player_hub_downloader_chip">Downloader</string>

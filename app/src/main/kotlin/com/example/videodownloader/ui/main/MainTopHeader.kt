@@ -348,23 +348,23 @@ internal fun MainTopHeader(
                 )
               }
               IconButton(
-                onClick = onOpenPlayerClicked,
-                modifier = Modifier.size(40.dp),
-              ) {
-                Icon(
-                  Icons.Default.PlayCircleOutline,
-                  contentDescription = stringResource(R.string.action_open_player),
-                  tint = colors.onPrimaryContainer,
-                  modifier = Modifier.size(22.dp),
-                )
-              }
-              IconButton(
                 onClick = onOpenReaderClicked,
                 modifier = Modifier.size(40.dp),
               ) {
                 Icon(
                   Icons.AutoMirrored.Filled.MenuBook,
                   contentDescription = stringResource(R.string.books_open_reader_action),
+                  tint = colors.onPrimaryContainer,
+                  modifier = Modifier.size(22.dp),
+                )
+              }
+              IconButton(
+                onClick = onOpenPlayerClicked,
+                modifier = Modifier.size(40.dp),
+              ) {
+                Icon(
+                  Icons.Default.PlayCircleOutline,
+                  contentDescription = stringResource(R.string.action_open_player),
                   tint = colors.onPrimaryContainer,
                   modifier = Modifier.size(22.dp),
                 )

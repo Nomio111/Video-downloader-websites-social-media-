@@ -1,6 +1,10 @@
 package com.example.videodownloader.ui.main
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,7 +69,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -246,21 +255,78 @@ internal fun UrlContextActionsSection(
 internal fun UrlPreviewLoadingCard(
   onCancel: () -> Unit,
 ) {
+  val colors = MaterialTheme.colorScheme
+  val cardShape = RoundedCornerShape(18.dp)
   Card(
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    shape = cardShape,
+    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.28f)),
+    colors = CardDefaults.cardColors(containerColor = colors.primaryContainer.copy(alpha = 0.55f)),
     modifier = Modifier.fillMaxWidth(),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .background(
+            Brush.horizontalGradient(
+              listOf(
+                colors.primaryContainer.copy(alpha = 0.72f),
+                colors.secondaryContainer.copy(alpha = 0.45f),
+              ),
+            ),
+          )
+          .padding(horizontal = 12.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-      Text(
-        text = stringResource(R.string.loading_preview),
-        style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.weight(1f),
+      Image(
+        painter = painterResource(R.drawable.ic_chibi_ready_tip),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier =
+          Modifier
+            .size(54.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, colors.primary.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
       )
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        Text(
+          text = stringResource(R.string.ready_to_download_title),
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = colors.onPrimaryContainer,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = stringResource(R.string.ready_to_download_hint),
+          style = MaterialTheme.typography.bodySmall,
+          color = colors.onPrimaryContainer.copy(alpha = 0.84f),
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.padding(top = 2.dp),
+        ) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(12.dp),
+            strokeWidth = 1.8.dp,
+            color = colors.primary,
+          )
+          Text(
+            text = stringResource(R.string.loading_preview),
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onPrimaryContainer.copy(alpha = 0.72f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
       TextButton(onClick = onCancel) {
         Text(stringResource(R.string.action_stop))
       }

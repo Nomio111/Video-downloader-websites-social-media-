@@ -169,7 +169,7 @@ internal object PlayerPipActionsHelper {
             createAction(
               context = context,
               command = CMD_PREV,
-              iconRes = android.R.drawable.ic_media_previous,
+              iconRes = R.drawable.ic_pip_skip_previous,
               title = context.getString(R.string.player_previous),
               enabled = canPrev,
             )
@@ -177,14 +177,14 @@ internal object PlayerPipActionsHelper {
             createAction(
               context = context,
               command = CMD_REWIND_10,
-              iconRes = android.R.drawable.ic_media_rew,
+              iconRes = R.drawable.ic_pip_replay_10,
               title = context.getString(R.string.player_rewind_10),
             )
           CMD_TOGGLE_PLAY ->
             createAction(
               context = context,
               command = CMD_TOGGLE_PLAY,
-              iconRes = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+              iconRes = if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play,
               title =
                 context.getString(
                   if (isPlaying) R.string.player_pip_pause else R.string.player_pip_play,
@@ -194,14 +194,14 @@ internal object PlayerPipActionsHelper {
             createAction(
               context = context,
               command = CMD_FORWARD_10,
-              iconRes = android.R.drawable.ic_media_ff,
+              iconRes = R.drawable.ic_pip_forward_10,
               title = context.getString(R.string.player_forward_10),
             )
           CMD_NEXT ->
             createAction(
               context = context,
               command = CMD_NEXT,
-              iconRes = android.R.drawable.ic_media_next,
+              iconRes = R.drawable.ic_pip_skip_next,
               title = context.getString(R.string.player_next),
               enabled = canNext,
             )
@@ -216,7 +216,7 @@ internal object PlayerPipActionsHelper {
             createAction(
               context = context,
               command = CMD_TOGGLE_PLAY,
-              iconRes = android.R.drawable.ic_media_play,
+              iconRes = R.drawable.ic_pip_play,
               title = context.getString(R.string.player_pip_play),
             )
         }

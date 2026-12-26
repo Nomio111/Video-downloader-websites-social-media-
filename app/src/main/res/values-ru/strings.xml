@@ -45,7 +45,7 @@
     <string name="action_more">Ещё</string>
     <string name="action_more_selected">Ещё (%1$s)</string>
     <string name="action_subtitles">Субтитры</string>
-    <string name="action_subtitles_full">Субтитры (EN/RU)</string>
+    <string name="action_subtitles_full">Субтитры (вкл. авто)</string>
     <string name="action_select_all">Выбрать все</string>
     <string name="action_deselect_all">Сбросить</string>
     <string name="action_open_in_browser">В браузере</string>
@@ -118,6 +118,8 @@
     <string name="initializing_engine">Запуск yt-dlp и FFmpeg...</string>
     <string name="engine_init_failed">Ошибка движка</string>
     <string name="loading_preview">Загрузка превью...</string>
+    <string name="ready_to_download_title">Ссылка готова к скачиванию!</string>
+    <string name="ready_to_download_hint">Можно нажимать «Скачать» прямо сейчас — превью и размеры ещё подгружаются.</string>
     <string name="estimated_download_size">Примерный размер (%1$s): ~%2$s</string>
     <string name="preview_unavailable">Превью недоступно</string>
     <string name="btn_retry_preview">Повторить</string>
@@ -694,6 +696,10 @@
     <string name="player_hub_tab_video">Видео</string>
     <string name="player_hub_tab_music">Музыка</string>
     <string name="player_hub_tab_playlists">Плейлисты</string>
+    <string name="player_hub_subtitle_videos">Видео: %1$d</string>
+    <string name="player_hub_subtitle_music">Треков: %1$d</string>
+    <string name="player_hub_subtitle_playlists">Плейлистов: %1$d</string>
+    <string name="player_hub_subtitle_items">Элементов: %1$d</string>
     <string name="player_hub_all_videos">Все видео</string>
     <string name="player_hub_all_music">Вся музыка</string>
     <string name="player_hub_downloader_chip">Загрузчик</string>

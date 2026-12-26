@@ -52,14 +52,38 @@ class StorageCleanupHelperTest {
 
   @Test
   fun computeBreakdown_aggregatesByCategoryAndCache() {
-    val breakdown = StorageCleanupHelper.computeBreakdown(sampleItems, cacheBytes = 15L * mb)
+    val withSubtitleAndGif =
+      sampleItems +
+        listOf(
+          DownloadedItem(
+            id = "5",
+            fileName = "movie_ru.srt",
+            contentUri = "content://5",
+            mimeType = "application/x-subrip",
+            sizeBytes = 2L * mb,
+            savedLocation = "Movies/VideoDownloader",
+          ),
+          DownloadedItem(
+            id = "6",
+            fileName = "funny.gif",
+            contentUri = "content://6",
+            mimeType = "image/gif",
+            sizeBytes = 3L * mb,
+            savedLocation = "Pictures/VideoDownloader",
+          ),
+        )
+    val breakdown = StorageCleanupHelper.computeBreakdown(withSubtitleAndGif, cacheBytes = 15L * mb)
     assertEquals(330L * mb, breakdown.videoBytes)
     assertEquals(10L * mb, breakdown.audioBytes)
-    assertEquals(5L * mb, breakdown.otherBytes)
+    assertEquals(5L * mb, breakdown.booksBytes)
+    assertEquals(2L * mb, breakdown.subtitlesBytes)
+    assertEquals(1, breakdown.subtitleCount)
+    assertEquals(3L * mb, breakdown.otherBytes)
     assertEquals(15L * mb, breakdown.cacheBytes)
-    assertEquals(345L * mb, breakdown.totalMediaBytes)
-    assertEquals(360L * mb, breakdown.grandTotalBytes)
-    assertEquals(4, breakdown.totalItems)
+    assertEquals(350L * mb, breakdown.totalMediaBytes)
+    assertEquals(365L * mb, breakdown.grandTotalBytes)
+    assertEquals(6, breakdown.totalItems)
+    assertEquals(listOf("5"), StorageCleanupHelper.subtitleItems(withSubtitleAndGif).map { it.id })
   }
 
   @Test

@@ -184,6 +184,9 @@ import com.example.videodownloader.ui.player.EnqueueNextResult
 import com.example.videodownloader.ui.player.ExternalMediaHelper
 import com.example.videodownloader.ui.player.UnifiedPlayerEngine
 import com.example.videodownloader.ui.player.ExternalMediaResolver
+import com.example.videodownloader.ui.books.BookReaderDialog
+import com.example.videodownloader.ui.books.BookReaderFormat
+import com.example.videodownloader.ui.books.BookReaderStore
 import com.example.videodownloader.ui.player.InAppImageViewerDialog
 import com.example.videodownloader.ui.player.InAppImageViewerHelper
 import com.example.videodownloader.ui.player.InAppMediaPlayerDialog
@@ -271,6 +274,10 @@ fun MainScreen(
   var activeImageItem by rememberSaveable(stateSaver = NullableDownloadedItemSaver) {
     mutableStateOf<DownloadedItem?>(null)
   }
+  var activeBookItem by rememberSaveable(stateSaver = NullableDownloadedItemSaver) {
+    mutableStateOf<DownloadedItem?>(null)
+  }
+  val bookReaderStore = remember(context) { BookReaderStore(context) }
 
   LaunchedEffect(pendingOpenPlayerHub) {
     if (pendingOpenPlayerHub) {
@@ -305,6 +312,9 @@ fun MainScreen(
       }
       InAppImageViewerHelper.supportsInAppImageView(item.mimeType, item.fileName) -> {
         activeImageItem = item
+      }
+      BookReaderFormat.isReadableItem(item) -> {
+        activeBookItem = item
       }
       else -> openMediaItem(context, item)
     }
@@ -903,6 +913,15 @@ fun MainScreen(
       onOpenExternal = { openMediaItem(context, item) },
       onShare = { shareMediaItem(context, item) },
       onDismiss = { activeImageItem = null },
+    )
+  }
+
+  activeBookItem?.let { book ->
+    BookReaderDialog(
+      item = book,
+      store = bookReaderStore,
+      onOpenExternal = { openMediaItem(context, book) },
+      onDismiss = { activeBookItem = null },
     )
   }
 

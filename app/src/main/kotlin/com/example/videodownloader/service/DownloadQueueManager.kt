@@ -843,6 +843,12 @@ class DownloadQueueManager(
             } else if (isTransientDownloadError(e) && retryAttempt < MAX_TRANSIENT_RETRIES) {
               transientFailure = e
             } else {
+              val exhaustedNetworkRetries =
+                if (isTransientDownloadError(e) && retryAttempt >= MAX_TRANSIENT_RETRIES) {
+                  MAX_TRANSIENT_RETRIES
+                } else {
+                  0
+                }
               repository.cancel(task.id)
               updateState(
                 persist = true,
@@ -850,7 +856,12 @@ class DownloadQueueManager(
               ) {
                 it.copy(
                   statusMessage = null,
-                  errorMessage = formatDownloadError(e.message, task.options.url),
+                  errorMessage =
+                    formatDownloadError(
+                      rawMessage = e.message,
+                      sourceUrl = task.options.url,
+                      exhaustedNetworkRetries = exhaustedNetworkRetries,
+                    ),
                   lastFailedUrl = task.options.pageUrl ?: task.options.url,
                   lastFailedOrigin = task.options.origin,
                   lastFailedOptions = task.options,

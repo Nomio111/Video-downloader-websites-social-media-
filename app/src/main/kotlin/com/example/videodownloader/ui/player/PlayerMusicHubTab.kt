@@ -177,14 +177,16 @@ internal fun MusicHubRootTab(
   val sortedSongs = remember(allAudio) { allAudio.sortedBy { it.title.lowercase(Locale.ROOT) } }
 
   Column(modifier = Modifier.fillMaxSize()) {
-    // Scrollable subsection tab bar with crisp white underline (matches reference design)
+    // Soft rounded pill-chip subsection bar with instant animated selection feedback
     Row(
       modifier =
         Modifier
           .fillMaxWidth()
           .background(HubBarBg)
-          .horizontalScroll(rememberScrollState()),
+          .horizontalScroll(rememberScrollState())
+          .padding(horizontal = 12.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       tabs.forEachIndexed { index, subTab ->
         val selected = pagerState.currentPage == index
@@ -195,28 +197,28 @@ internal fun MusicHubRootTab(
             MusicSubTab.ALBUMS -> R.string.music_tab_albums
             MusicSubTab.ARTISTS -> R.string.music_tab_artists
           }
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          modifier =
-            Modifier
-              .width(IntrinsicSize.Max)
-              .clickable { coroutineScope.launch { pagerState.animateScrollToPage(index) } },
+        val chipBg by
+          androidx.compose.animation.animateColorAsState(
+            targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else HubChipBg,
+            label = "music_subtab_bg",
+          )
+        val chipText by
+          androidx.compose.animation.animateColorAsState(
+            targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else HubMuted,
+            label = "music_subtab_text",
+          )
+        Surface(
+          color = chipBg,
+          shape = RoundedCornerShape(18.dp),
+          onClick = { coroutineScope.launch { pagerState.animateScrollToPage(index) } },
         ) {
           Text(
-            text = stringResource(labelRes).uppercase(Locale.getDefault()),
-            color = if (selected) HubGreen else HubMuted,
-            fontSize = 14.sp,
+            text = stringResource(labelRes),
+            color = chipText,
+            fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            letterSpacing = 0.5.sp,
             maxLines = 1,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
-          )
-          Box(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .height(2.5.dp)
-                .background(if (selected) HubGreen else Color.Transparent),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
           )
         }
       }

@@ -568,9 +568,23 @@ interface VideoRepository {
 }
 
 /** Formats raw yt-dlp or direct-download error output into a concise, actionable message. */
-fun formatDownloadError(rawMessage: String?, sourceUrl: String? = null): String {
+fun formatDownloadError(
+  rawMessage: String?,
+  sourceUrl: String? = null,
+  exhaustedNetworkRetries: Int = 0,
+): String {
   val text = rawMessage?.trim().orEmpty()
-  if (text.isBlank()) return "Failed to download video"
+  if (text.isBlank()) {
+    return if (exhaustedNetworkRetries > 0) {
+      "Download failed after $exhaustedNetworkRetries automatic network retries.\n\n" +
+        "What you can try:\n" +
+        "1. Check your internet connection or switch/disable your VPN.\n" +
+        "2. Tap Retry to resume the download from where it stopped.\n" +
+        "3. Open the link in the built-in Browser tab if the server keeps dropping requests."
+    } else {
+      "Failed to download video"
+    }
+  }
 
   val isYoutubeSource =
     (sourceUrl == null &&
@@ -585,6 +599,48 @@ fun formatDownloadError(rawMessage: String?, sourceUrl: String? = null): String 
   ) {
     return "This track is DRM-protected (for example SoundCloud Go+) and cannot be downloaded directly.\n\n" +
       "Try another search result for the same song, or switch the Music source to Auto or YouTube."
+  }
+
+  if (
+    text.contains("ENOSPC", ignoreCase = true) ||
+      text.contains("No space left on device", ignoreCase = true) ||
+      text.contains("not enough space", ignoreCase = true) ||
+      text.contains("disk full", ignoreCase = true)
+  ) {
+    return "Not enough storage space on your device (ENOSPC).\n\n" +
+      "What you can try:\n" +
+      "1. Free up space on your phone and tap Retry.\n" +
+      "2. Clear temporary files/cache in Settings (gear icon).\n" +
+      "3. Choose a smaller quality (for example 480p or Audio) or another download folder."
+  }
+
+  if (
+    HTTP_429_REGEX.containsMatchIn(text) ||
+      text.contains("too many requests", ignoreCase = true) ||
+      text.contains("rate limit", ignoreCase = true) ||
+      text.contains("rate-limit", ignoreCase = true)
+  ) {
+    return "Too many requests — the server temporarily rate-limited downloads (HTTP 429).\n\n" +
+      "What you can try:\n" +
+      "1. Wait a few minutes before tapping Retry.\n" +
+      "2. Switch or disable your VPN (shared VPN IPs hit limits quickly).\n" +
+      "3. Lower concurrent fragments or set a speed limit in Settings."
+  }
+
+  if (
+    HTTP_404_OR_410_REGEX.containsMatchIn(text) ||
+      text.contains("private video", ignoreCase = true) ||
+      text.contains("this video is private", ignoreCase = true) ||
+      text.contains("video unavailable", ignoreCase = true) ||
+      text.contains("this video has been removed", ignoreCase = true) ||
+      text.contains("has been deleted", ignoreCase = true) ||
+      text.contains("account associated with this video has been terminated", ignoreCase = true)
+  ) {
+    return "The link is expired, removed, or private (404 / 410 / Private).\n\n" +
+      "What you can try:\n" +
+      "1. Check that the link still opens in your browser.\n" +
+      "2. If it is a private or members-only video, attach cookies.txt in Settings or open it in the built-in Browser tab.\n" +
+      "3. For a direct stream link from the browser, refresh the page and press Play again."
   }
 
   if (
@@ -639,9 +695,21 @@ fun formatDownloadError(rawMessage: String?, sourceUrl: String? = null): String 
       }
       .toList()
 
-  val concise = (errorLines.ifEmpty { listOf(text) }).takeLast(4).joinToString("\n")
-  return if (concise.length > 350) concise.take(347) + "..." else concise
+  val conciseRaw = (errorLines.ifEmpty { listOf(text) }).takeLast(4).joinToString("\n")
+  val concise = if (conciseRaw.length > 350) conciseRaw.take(347) + "..." else conciseRaw
+  if (exhaustedNetworkRetries > 0) {
+    return "Connection failed after $exhaustedNetworkRetries automatic network retries.\n\n" +
+      "What you can try:\n" +
+      "1. Check your internet connection or switch/disable your VPN.\n" +
+      "2. Tap Retry to resume the download from where it stopped.\n" +
+      "3. Open the link in the built-in Browser tab if the server keeps dropping requests.\n\n" +
+      "Details: $concise"
+  }
+  return concise
 }
+
+private val HTTP_429_REGEX = Regex("""(?i)\b(?:http(?:\s+error)?\s*429|429\s*:\s*too\s+many\s+requests|status(?:\s+code)?\s*[:=]?\s*429)\b""")
+private val HTTP_404_OR_410_REGEX = Regex("""(?i)\b(?:http(?:\s+error)?\s*(?:404|410)|404\s*:\s*not\s+found|410\s*:\s*gone|status(?:\s+code)?\s*[:=]?\s*(?:404|410))\b""")
 
 internal fun isYouTubeUrl(url: String?): Boolean {
   val host = runCatching { URI(url ?: return false).host?.lowercase() }.getOrNull() ?: return false

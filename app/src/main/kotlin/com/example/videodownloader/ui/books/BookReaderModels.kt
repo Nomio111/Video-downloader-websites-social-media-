@@ -1,0 +1,360 @@
+package com.example.videodownloader.ui.books
+
+import com.example.videodownloader.data.DownloadedItem
+import java.util.Locale
+
+enum class BookReaderFormat(val badge: String) {
+  PDF("PDF"),
+  CBZ("CBZ"),
+  EPUB("EPUB"),
+  FB2("FB2"),
+  TXT("TXT"),
+  UNSUPPORTED("FILE");
+
+  val isFixedLayout: Boolean
+    get() = this == PDF || this == CBZ
+
+  val isReflowableText: Boolean
+    get() = this == EPUB || this == FB2 || this == TXT
+
+  val isSupported: Boolean
+    get() = this != UNSUPPORTED
+
+  companion object {
+    fun detect(fileName: String, mimeType: String): BookReaderFormat {
+      val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+      val mime = mimeType.lowercase(Locale.ROOT)
+      return when {
+        ext == "pdf" || mime == "application/pdf" -> PDF
+        ext == "cbz" || mime.contains("comicbook+zip") || mime == "application/x-cbz" -> CBZ
+        ext == "epub" || mime == "application/epub+zip" -> EPUB
+        ext == "fb2" || mime.contains("fictionbook") -> FB2
+        ext == "txt" || mime == "text/plain" -> TXT
+        else -> UNSUPPORTED
+      }
+    }
+
+    fun isReadableItem(item: DownloadedItem): Boolean =
+      detect(item.fileName, item.mimeType).isSupported
+
+    fun isBookLikeItem(item: DownloadedItem): Boolean {
+      val ext = item.fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+      val mime = item.mimeType.lowercase(Locale.ROOT)
+      return detect(item.fileName, item.mimeType).isSupported ||
+        ext in setOf("mobi", "azw", "azw3", "djvu", "cbr", "rtf", "doc", "docx") ||
+        mime.contains("mobipocket") ||
+        mime.contains("comicbook") ||
+        mime.contains("djvu")
+    }
+  }
+}
+
+enum class ReadingStatus(val code: Int) {
+  NONE(0),
+  READING(1),
+  TO_READ(2),
+  READ(3);
+
+  companion object {
+    fun fromCode(code: Int): ReadingStatus = entries.firstOrNull { it.code == code } ?: NONE
+  }
+}
+
+enum class ReadingTheme(val code: Int) {
+  DAY(0),
+  SEPIA(1),
+  TWILIGHT(2),
+  NIGHT(3);
+
+  companion object {
+    fun fromCode(code: Int): ReadingTheme = entries.firstOrNull { it.code == code } ?: DAY
+  }
+}
+
+enum class ReaderPageMode(val code: Int) {
+  PAGED_LTR(0),
+  PAGED_RTL(1),
+  VERTICAL_SCROLL(2);
+
+  companion object {
+    fun fromCode(code: Int): ReaderPageMode = entries.firstOrNull { it.code == code } ?: PAGED_LTR
+  }
+}
+
+enum class ReaderFontFamily(val code: Int) {
+  DEFAULT(0),
+  SERIF(1),
+  SANS(2),
+  MONO(3);
+
+  companion object {
+    fun fromCode(code: Int): ReaderFontFamily = entries.firstOrNull { it.code == code } ?: DEFAULT
+  }
+}
+
+enum class ReaderOrientationMode(val code: Int) {
+  AUTO(0),
+  PORTRAIT(1),
+  LANDSCAPE(2);
+
+  companion object {
+    fun fromCode(code: Int): ReaderOrientationMode = entries.firstOrNull { it.code == code } ?: AUTO
+  }
+}
+
+data class BookReaderSettings(
+  val theme: ReadingTheme = ReadingTheme.DAY,
+  val pageMode: ReaderPageMode = ReaderPageMode.PAGED_LTR,
+  val mangaDefaultRtl: Boolean = true,
+  val autoCropMargins: Boolean = false,
+  val fontSizeSp: Int = 18,
+  val lineHeightMultiplier: Float = 1.45f,
+  val horizontalMarginDp: Int = 18,
+  val fontFamily: ReaderFontFamily = ReaderFontFamily.SERIF,
+  val boldText: Boolean = false,
+  val keepScreenOn: Boolean = true,
+  val volumeKeysFlip: Boolean = true,
+  val orientationMode: ReaderOrientationMode = ReaderOrientationMode.AUTO,
+  val brightnessOverride: Float = -1f,
+  val ttsSpeed: Float = 1.0f,
+)
+
+data class BookBookmark(
+  val id: String,
+  val pageIndex: Int,
+  val chapterTitle: String = "",
+  val note: String = "",
+  val createdAtMs: Long = 0L,
+)
+
+data class BookReadingProgress(
+  val key: String,
+  val fileName: String = "",
+  val contentUri: String = "",
+  val lastPage: Int = 0,
+  val totalPages: Int = 0,
+  val lastReadAtMs: Long = 0L,
+  val status: ReadingStatus = ReadingStatus.NONE,
+  val isFavorite: Boolean = false,
+  val collection: String = "",
+  val bookmarks: List<BookBookmark> = emptyList(),
+) {
+  val progressFraction: Float
+    get() =
+      if (totalPages <= 0) {
+        0f
+      } else {
+        ((lastPage + 1).toFloat() / totalPages.toFloat()).coerceIn(0f, 1f)
+      }
+
+  val progressPercent: Int
+    get() = (progressFraction * 100f).toInt().coerceIn(0, 100)
+}
+
+data class BookTocEntry(
+  val title: String,
+  val pageIndex: Int,
+)
+
+data class TextBookPage(
+  val chapterTitle: String,
+  val text: String,
+)
+
+data class ParsedTextBook(
+  val title: String,
+  val author: String = "",
+  val pages: List<TextBookPage>,
+  val toc: List<BookTocEntry>,
+)
+
+data class GlobalBookBookmark(
+  val bookKey: String,
+  val bookTitle: String,
+  val contentUri: String,
+  val bookmark: BookBookmark,
+)
+
+enum class BookShelfFilter {
+  ALL,
+  READING,
+  TO_READ,
+  READ,
+  FAVORITES,
+  MANGA,
+}
+
+enum class BookShelfSortOrder {
+  RECENT,
+  TITLE,
+  FORMAT,
+  PROGRESS,
+}
+
+/** Natural alphanumeric comparator so manga pages sort as 1, 2, 10 instead of 1, 10, 2. */
+object NaturalOrderComparator : Comparator<String> {
+  override fun compare(a: String, b: String): Int {
+    var i = 0
+    var j = 0
+    val lenA = a.length
+    val lenB = b.length
+    while (i < lenA && j < lenB) {
+      val ca = a[i]
+      val cb = b[j]
+      if (ca.isDigit() && cb.isDigit()) {
+        val startA = i
+        val startB = j
+        while (i < lenA && a[i].isDigit()) i++
+        while (j < lenB && b[j].isDigit()) j++
+        val numA = a.substring(startA, i).trimStart('0').ifEmpty { "0" }
+        val numB = b.substring(startB, j).trimStart('0').ifEmpty { "0" }
+        if (numA.length != numB.length) return numA.length.compareTo(numB.length)
+        val cmp = numA.compareTo(numB)
+        if (cmp != 0) return cmp
+        val rawCmp = (i - startA).compareTo(j - startB)
+        if (rawCmp != 0) return rawCmp
+      } else {
+        val cmp = ca.lowercaseChar().compareTo(cb.lowercaseChar())
+        if (cmp != 0) return cmp
+        i++
+        j++
+      }
+    }
+    return lenA.compareTo(lenB)
+  }
+}
+
+object BookShelfHelper {
+  fun buildBookKey(id: String, contentUri: String, fileName: String): String {
+    val cleanUri = contentUri.trim()
+    if (cleanUri.isNotEmpty()) return "uri:$cleanUri"
+    val cleanId = id.trim()
+    if (cleanId.isNotEmpty()) return "id:$cleanId"
+    return "name:${fileName.trim().lowercase(Locale.ROOT)}"
+  }
+
+  fun isMangaItem(item: DownloadedItem): Boolean {
+    val fmt = BookReaderFormat.detect(item.fileName, item.mimeType)
+    if (fmt == BookReaderFormat.CBZ) return true
+    val hay = "${item.fileName} ${item.savedLocation}".lowercase(Locale.ROOT)
+    return hay.contains("manga") || hay.contains("манга") || hay.contains("комикс") || hay.contains("comic")
+  }
+
+  fun effectiveInitialPageMode(
+    settings: BookReaderSettings,
+    item: DownloadedItem,
+  ): ReaderPageMode =
+    if (isMangaItem(item) && settings.mangaDefaultRtl && settings.pageMode == ReaderPageMode.PAGED_LTR) {
+      ReaderPageMode.PAGED_RTL
+    } else {
+      settings.pageMode
+    }
+
+  fun filterAndSort(
+    items: List<DownloadedItem>,
+    progressMap: Map<String, BookReadingProgress>,
+    filter: BookShelfFilter,
+    collectionFilter: String?,
+    searchQuery: String,
+    sortOrder: BookShelfSortOrder,
+  ): List<DownloadedItem> {
+    val q = searchQuery.trim()
+    val coll = collectionFilter?.trim()?.takeIf { it.isNotEmpty() }
+
+    val filtered =
+      items.filter { item ->
+        val key = buildBookKey(item.id, item.contentUri, item.fileName)
+        val prog = progressMap[key]
+        if (coll != null && !prog?.collection.equals(coll, ignoreCase = true)) {
+          return@filter false
+        }
+        if (
+          q.isNotEmpty() &&
+          !item.fileName.contains(q, ignoreCase = true) &&
+          !(prog?.collection.orEmpty().contains(q, ignoreCase = true))
+        ) {
+          return@filter false
+        }
+        when (filter) {
+          BookShelfFilter.ALL -> true
+          BookShelfFilter.READING -> prog?.status == ReadingStatus.READING || (prog != null && prog.lastPage > 0 && prog.status != ReadingStatus.READ)
+          BookShelfFilter.TO_READ -> prog?.status == ReadingStatus.TO_READ
+          BookShelfFilter.READ -> prog?.status == ReadingStatus.READ
+          BookShelfFilter.FAVORITES -> prog?.isFavorite == true
+          BookShelfFilter.MANGA -> isMangaItem(item)
+        }
+      }
+
+    return when (sortOrder) {
+      BookShelfSortOrder.RECENT ->
+        filtered.sortedWith(
+          compareByDescending<DownloadedItem> { item ->
+            val key = buildBookKey(item.id, item.contentUri, item.fileName)
+            maxOf(progressMap[key]?.lastReadAtMs ?: 0L, item.dateAddedMs)
+          }.thenBy { it.fileName.lowercase(Locale.ROOT) },
+        )
+      BookShelfSortOrder.TITLE -> filtered.sortedBy { it.fileName.lowercase(Locale.ROOT) }
+      BookShelfSortOrder.FORMAT ->
+        filtered.sortedWith(
+          compareBy<DownloadedItem> { BookReaderFormat.detect(it.fileName, it.mimeType).badge }
+            .thenBy { it.fileName.lowercase(Locale.ROOT) },
+        )
+      BookShelfSortOrder.PROGRESS ->
+        filtered.sortedWith(
+          compareByDescending<DownloadedItem> { item ->
+            val key = buildBookKey(item.id, item.contentUri, item.fileName)
+            progressMap[key]?.progressFraction ?: 0f
+          }.thenBy { it.fileName.lowercase(Locale.ROOT) },
+        )
+    }
+  }
+
+  fun availableCollections(progressMap: Map<String, BookReadingProgress>): List<String> =
+    progressMap.values
+      .map { it.collection.trim() }
+      .filter { it.isNotEmpty() }
+      .distinct()
+      .sortedWith(String.CASE_INSENSITIVE_ORDER)
+
+  fun nextCropBounds(
+    samplePixels: IntArray,
+    width: Int,
+    height: Int,
+    whiteThreshold: Int = 242,
+    paddingFraction: Float = 0.015f,
+  ): IntArray? {
+    if (width <= 8 || height <= 8 || samplePixels.size < width * height) return null
+    var minX = width
+    var minY = height
+    var maxX = -1
+    var maxY = -1
+    for (y in 0 until height) {
+      val rowOffset = y * width
+      for (x in 0 until width) {
+        val color = samplePixels[rowOffset + x]
+        val r = (color shr 16) and 0xFF
+        val g = (color shr 8) and 0xFF
+        val b = color and 0xFF
+        if (r < whiteThreshold || g < whiteThreshold || b < whiteThreshold) {
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+        }
+      }
+    }
+    if (maxX <= minX || maxY <= minY) return null
+    val padX = (width * paddingFraction).toInt()
+    val padY = (height * paddingFraction).toInt()
+    val left = (minX - padX).coerceAtLeast(0)
+    val top = (minY - padY).coerceAtLeast(0)
+    val right = (maxX + padX).coerceAtMost(width - 1)
+    val bottom = (maxY + padY).coerceAtMost(height - 1)
+    // Skip cropping when margins are negligible (< 3% on both axes) or content would be overly tiny.
+    val cropW = right - left + 1
+    val cropH = bottom - top + 1
+    if (cropW < width / 4 || cropH < height / 4) return null
+    if (cropW >= (width * 0.96f).toInt() && cropH >= (height * 0.96f).toInt()) return null
+    return intArrayOf(left, top, right + 1, bottom + 1)
+  }
+}

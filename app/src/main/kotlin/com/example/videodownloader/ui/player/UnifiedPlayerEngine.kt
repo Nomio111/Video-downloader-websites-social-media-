@@ -6,8 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
@@ -16,11 +14,8 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
-import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -28,14 +23,10 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import com.example.videodownloader.MainActivity
 import com.example.videodownloader.StandalonePlayerActivity
 import com.example.videodownloader.data.DownloadedItem
-import java.io.ByteArrayOutputStream
-import java.util.IdentityHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -1174,65 +1165,8 @@ object UnifiedPlayerEngine {
     val itemKey = st.currentItemKey
     val pref = activeSeriesPref ?: return
     if (st.currentSeriesKey == null || itemKey.isBlank() || appliedSeriesPrefsForKey == itemKey) return
-    val audioSlots = mutableListOf<Triple<Int, Int, TrackCandidate>>()
-    val textSlots = mutableListOf<Triple<Int, Int, TrackCandidate>>()
-    tracks.groups.forEachIndexed { groupIdx, group ->
-      when (group.type) {
-        C.TRACK_TYPE_AUDIO ->
-          for (t in 0 until group.length) {
-            val f = group.getTrackFormat(t)
-            audioSlots += Triple(groupIdx, t, TrackCandidate(f.language, f.label))
-          }
-        C.TRACK_TYPE_TEXT ->
-          for (t in 0 until group.length) {
-            val f = group.getTrackFormat(t)
-            textSlots += Triple(groupIdx, t, TrackCandidate(f.language, f.label))
-          }
-      }
-    }
-    if (audioSlots.isEmpty() && textSlots.isEmpty()) return
-    appliedSeriesPrefsForKey = itemKey
-
-    val builder = exo.trackSelectionParameters.buildUpon()
-    var changed = false
-
-    val audioMatch =
-      SeriesPlaybackHelper.matchTrackIndex(
-        candidates = audioSlots.map { it.third },
-        targetLang = pref.audioLang,
-        targetLabel = pref.audioLabel,
-      )
-    if (audioMatch != null) {
-      val (gIdx, tIdx, _) = audioSlots[audioMatch]
-      builder.setOverrideForType(TrackSelectionOverride(tracks.groups[gIdx].mediaTrackGroup, tIdx))
-      changed = true
-    }
-
-    when (pref.subtitleMode) {
-      SeriesSubtitleMode.OFF -> {
-        builder.clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-        changed = true
-      }
-      SeriesSubtitleMode.TRACK -> {
-        val subMatch =
-          SeriesPlaybackHelper.matchTrackIndex(
-            candidates = textSlots.map { it.third },
-            targetLang = pref.subtitleLang,
-            targetLabel = pref.subtitleLabel,
-          )
-        if (subMatch != null) {
-          val (gIdx, tIdx, _) = textSlots[subMatch]
-          builder
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            .setOverrideForType(TrackSelectionOverride(tracks.groups[gIdx].mediaTrackGroup, tIdx))
-          changed = true
-        }
-      }
-      SeriesSubtitleMode.DEFAULT -> Unit
-    }
-
-    if (changed) {
-      exo.trackSelectionParameters = builder.build()
+    if (PlayerEngineMediaHelpers.applySeriesTrackPrefsIfReady(exo, tracks, pref)) {
+      appliedSeriesPrefsForKey = itemKey
     }
   }
 
@@ -1411,9 +1345,9 @@ object UnifiedPlayerEngine {
       if (_state.value.currentItem?.id != requestedId) return@execute
       val rawResult =
         if (isAudioOnly) {
-          extractCompressedAudioArtwork(ctx, item.contentUri)
+          PlayerArtworkLoader.extractCompressedAudioArtwork(ctx, item.contentUri)
         } else {
-          extractCompressedVideoFrame(ctx, item.contentUri, positionMs)
+          PlayerArtworkLoader.extractCompressedVideoFrame(ctx, item.contentUri, positionMs)
         } ?: return@execute
       mainHandler.post {
         if (_state.value.currentItem?.id != requestedId) {
@@ -1425,64 +1359,6 @@ object UnifiedPlayerEngine {
         if (!isAudioOnly) rawResult.second?.recycle()
         updateSessionPlayerMetadata()
       }
-    }
-  }
-
-  private fun extractCompressedAudioArtwork(context: Context, contentUri: String): Pair<ByteArray, Bitmap?>? {
-    val retriever = MediaMetadataRetriever()
-    return try {
-      retriever.setDataSource(context, Uri.parse(contentUri))
-      val rawBytes = retriever.embeddedPicture?.takeIf { it.isNotEmpty() } ?: return null
-      val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return null
-      compressBitmapForNotification(decoded)
-    } catch (_: Throwable) {
-      null
-    } finally {
-      runCatching { retriever.release() }
-    }
-  }
-
-  private fun extractCompressedVideoFrame(
-    context: Context,
-    contentUri: String,
-    positionMs: Long,
-  ): Pair<ByteArray, Bitmap?>? {
-    val retriever = MediaMetadataRetriever()
-    return try {
-      retriever.setDataSource(context, Uri.parse(contentUri))
-      val raw =
-        retriever.getFrameAtTime(positionMs.coerceAtLeast(0L) * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-          ?: retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-          ?: return null
-      compressBitmapForNotification(raw)
-    } catch (_: Throwable) {
-      null
-    } finally {
-      runCatching { retriever.release() }
-    }
-  }
-
-  private fun compressBitmapForNotification(raw: Bitmap): Pair<ByteArray, Bitmap?>? {
-    val maxSide = 512
-    val scaled =
-      if (raw.width > maxSide || raw.height > maxSide) {
-        val scale = maxSide.toFloat() / maxOf(raw.width, raw.height).toFloat()
-        val w = (raw.width * scale).toInt().coerceAtLeast(1)
-        val h = (raw.height * scale).toInt().coerceAtLeast(1)
-        Bitmap.createScaledBitmap(raw, w, h, true).also {
-          if (it != raw) raw.recycle()
-        }
-      } else {
-        raw
-      }
-    val out = ByteArrayOutputStream()
-    scaled.compress(Bitmap.CompressFormat.JPEG, 78, out)
-    val bytes = out.toByteArray()
-    return if (bytes.isEmpty()) {
-      scaled.recycle()
-      null
-    } else {
-      bytes to scaled
     }
   }
 
@@ -1629,227 +1505,14 @@ object UnifiedPlayerEngine {
   private fun buildSingleMediaItem(
     entry: DownloadedItem,
     subtitleConfig: MediaItem.SubtitleConfiguration?,
-  ): MediaItem =
-    MediaItem.Builder()
-      .setMediaId(entry.id)
-      .setUri(Uri.parse(entry.contentUri))
-      .setMediaMetadata(MediaMetadata.Builder().setTitle(entry.fileName).build())
-      .apply {
-        if (StreamPlaybackHelper.isStreamItemId(entry.id) && entry.mimeType.isNotBlank()) {
-          setMimeType(entry.mimeType)
-        }
-        if (subtitleConfig != null) {
-          setSubtitleConfigurations(listOf(subtitleConfig))
-        }
-      }
-      .build()
+  ): MediaItem = PlayerEngineMediaHelpers.buildSingleMediaItem(entry, subtitleConfig)
 
   private fun createExoPlayer(
     context: Context,
     preferSoftwareDecoder: Boolean,
-  ): ExoPlayer {
-    val renderersFactory =
-      DefaultRenderersFactory(context).apply {
-        setEnableDecoderFallback(true)
-        if (preferSoftwareDecoder) {
-          setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
-            MediaCodecSelector.DEFAULT
-              .getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
-              .sortedBy { info -> if (PlayerErrorHelper.isSoftwareCodecName(info.name)) 0 else 1 }
-          }
-        }
-      }
-    val audioAttrs =
-      AudioAttributes.Builder()
-        .setUsage(C.USAGE_MEDIA)
-        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-        .build()
-    return ExoPlayer.Builder(context, renderersFactory)
-      .setMediaSourceFactory(DynamicStreamMediaSourceFactory(context))
-      .setAudioAttributes(audioAttrs, true)
-      .setHandleAudioBecomingNoisy(true)
-      .setWakeMode(C.WAKE_MODE_NETWORK)
-      .build()
-  }
+  ): ExoPlayer = PlayerEngineMediaHelpers.createExoPlayer(context, preferSoftwareDecoder)
 
   private const val POLL_PLAYING_MS = 200L
   private const val POLL_PAUSED_MS = 600L
   private const val PERSIST_INTERVAL_MS = 5_000L
-}
-
-/**
- * ForwardingPlayer that wraps EVERY registered [Player.Listener] so raw ExoPlayer metadata
- * or command emissions never overwrite custom artwork/title or playlist prev/next availability.
- */
-@OptIn(UnstableApi::class)
-internal class ServiceSessionPlayer(
-  delegate: Player,
-  private val onPrevious: () -> Unit,
-  private val onNext: () -> Unit,
-  private val onSetRepeat: (Int) -> Unit,
-  private val onSetShuffle: (Boolean) -> Unit,
-  private val onSetSpeed: (Float) -> Unit,
-) : ForwardingPlayer(delegate) {
-  private val wrappedListeners = IdentityHashMap<Player.Listener, Player.Listener>()
-
-  @Volatile
-  private var customMetadata: MediaMetadata = MediaMetadata.EMPTY
-
-  @Volatile
-  private var canPrevFlag: Boolean = false
-
-  @Volatile
-  private var canNextFlag: Boolean = false
-
-  fun updateState(
-    title: String,
-    artworkBytes: ByteArray?,
-    canPrev: Boolean,
-    canNext: Boolean,
-  ) {
-    val prevChanged = canPrevFlag != canPrev
-    val nextChanged = canNextFlag != canNext
-    canPrevFlag = canPrev
-    canNextFlag = canNext
-    val nextMeta =
-      MediaMetadata.Builder()
-        .setTitle(title)
-        .apply {
-          if (artworkBytes != null && artworkBytes.isNotEmpty()) {
-            setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-          }
-        }
-        .build()
-    customMetadata = nextMeta
-    val commands = availableCommands
-    val snapshot = synchronized(wrappedListeners) { wrappedListeners.keys.toList() }
-    snapshot.forEach { listener ->
-      listener.onMediaMetadataChanged(nextMeta)
-      if (prevChanged || nextChanged) {
-        listener.onAvailableCommandsChanged(commands)
-      }
-    }
-  }
-
-  override fun addListener(listener: Player.Listener) {
-    val proxy =
-      object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) {
-          listener.onEvents(this@ServiceSessionPlayer, events)
-        }
-
-        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
-          // Never allow raw ExoPlayer metadata to clobber custom title/artwork.
-          listener.onMediaMetadataChanged(customMetadata)
-        }
-
-        override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
-          listener.onAvailableCommandsChanged(this@ServiceSessionPlayer.availableCommands)
-        }
-
-        override fun onPlaybackStateChanged(playbackState: Int) = listener.onPlaybackStateChanged(playbackState)
-
-        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) =
-          listener.onPlayWhenReadyChanged(playWhenReady, reason)
-
-        override fun onIsPlayingChanged(isPlaying: Boolean) = listener.onIsPlayingChanged(isPlaying)
-
-        override fun onIsLoadingChanged(isLoading: Boolean) = listener.onIsLoadingChanged(isLoading)
-
-        override fun onPositionDiscontinuity(
-          oldPosition: Player.PositionInfo,
-          newPosition: Player.PositionInfo,
-          reason: Int,
-        ) = listener.onPositionDiscontinuity(oldPosition, newPosition, reason)
-
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) =
-          listener.onMediaItemTransition(mediaItem, reason)
-
-        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) =
-          listener.onTimelineChanged(timeline, reason)
-
-        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) =
-          listener.onPlaybackParametersChanged(playbackParameters)
-
-        override fun onRepeatModeChanged(repeatMode: Int) = listener.onRepeatModeChanged(repeatMode)
-
-        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) =
-          listener.onShuffleModeEnabledChanged(shuffleModeEnabled)
-
-        override fun onPlayerError(error: PlaybackException) = listener.onPlayerError(error)
-
-        override fun onVolumeChanged(volume: Float) = listener.onVolumeChanged(volume)
-
-        override fun onAudioAttributesChanged(audioAttributes: AudioAttributes) =
-          listener.onAudioAttributesChanged(audioAttributes)
-
-        override fun onTracksChanged(tracks: Tracks) = listener.onTracksChanged(tracks)
-
-        override fun onVideoSizeChanged(videoSize: VideoSize) = listener.onVideoSizeChanged(videoSize)
-      }
-    synchronized(wrappedListeners) {
-      wrappedListeners[listener] = proxy
-    }
-    super.addListener(proxy)
-  }
-
-  override fun removeListener(listener: Player.Listener) {
-    val proxy = synchronized(wrappedListeners) { wrappedListeners.remove(listener) }
-    if (proxy != null) {
-      super.removeListener(proxy)
-    }
-  }
-
-  override fun getMediaMetadata(): MediaMetadata = customMetadata
-
-  override fun getAvailableCommands(): Player.Commands =
-    super.getAvailableCommands()
-      .buildUpon()
-      .apply {
-        if (canPrevFlag) {
-          add(Player.COMMAND_SEEK_TO_PREVIOUS)
-          add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-        } else {
-          remove(Player.COMMAND_SEEK_TO_PREVIOUS)
-          remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-        }
-        if (canNextFlag) {
-          add(Player.COMMAND_SEEK_TO_NEXT)
-          add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-        } else {
-          remove(Player.COMMAND_SEEK_TO_NEXT)
-          remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-        }
-      }
-      .build()
-
-  override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
-
-  override fun hasPreviousMediaItem(): Boolean = canPrevFlag
-
-  override fun hasNextMediaItem(): Boolean = canNextFlag
-
-  override fun seekToPrevious() {
-    if (canPrevFlag) onPrevious()
-  }
-
-  override fun seekToPreviousMediaItem() {
-    if (canPrevFlag) onPrevious()
-  }
-
-  override fun seekToNext() {
-    if (canNextFlag) onNext()
-  }
-
-  override fun seekToNextMediaItem() {
-    if (canNextFlag) onNext()
-  }
-
-  override fun setRepeatMode(repeatMode: Int) = onSetRepeat(repeatMode)
-
-  override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) = onSetShuffle(shuffleModeEnabled)
-
-  override fun setPlaybackSpeed(speed: Float) = onSetSpeed(speed)
-
-  override fun setPlaybackParameters(playbackParameters: PlaybackParameters) = onSetSpeed(playbackParameters.speed)
 }

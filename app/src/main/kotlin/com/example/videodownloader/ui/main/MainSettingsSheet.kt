@@ -1471,37 +1471,20 @@ internal fun EngineSettingsSheet(
         expanded = dataExpanded,
         onToggle = { dataExpanded = !dataExpanded },
       ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text(
-            text = stringResource(R.string.settings_storage_title),
-            style = MaterialTheme.typography.bodyLarge,
-          )
-          StorageBreakdownRow(stringResource(R.string.settings_storage_video), breakdown.videoBytes)
-          StorageBreakdownRow(stringResource(R.string.settings_storage_audio), breakdown.audioBytes)
-          StorageBreakdownRow(stringResource(R.string.settings_storage_other), breakdown.otherBytes)
-          StorageBreakdownRow(stringResource(R.string.settings_storage_cache), breakdown.cacheBytes)
-          Text(
-            text = stringResource(R.string.settings_storage_total, formatFileSize(breakdown.grandTotalBytes)),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-          )
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(
-              onClick = { showStorageCleanupDialog = true },
-              enabled = state.downloadedItems.isNotEmpty() && !state.isDeletingBulk,
-              modifier = Modifier.weight(1f),
-            ) {
-              Text(stringResource(R.string.action_free_up_space), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        StorageCleanupCard(
+          breakdown = breakdown,
+          isClearingCache = state.isClearingCache,
+          isDownloadingOrPaused = state.isDownloading || state.isPaused,
+          isDeletingBulk = state.isDeletingBulk,
+          onClearCacheClicked = onClearCacheClicked,
+          onClearSubtitlesClicked = {
+            val subs = StorageCleanupHelper.subtitleItems(state.downloadedItems)
+            if (subs.isNotEmpty()) {
+              onDeleteItemsBulk(subs)
             }
-            OutlinedButton(
-              onClick = onClearCacheClicked,
-              enabled = !state.isClearingCache && !state.isDownloading && !state.isPaused && breakdown.cacheBytes > 0L,
-              modifier = Modifier.weight(1f),
-            ) {
-              Text(stringResource(R.string.settings_clear_cache), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-          }
-        }
+          },
+          onOpenCleanupDialog = { showStorageCleanupDialog = true },
+        )
         HorizontalDivider()
         Text(
           text = stringResource(R.string.settings_backup_desc),

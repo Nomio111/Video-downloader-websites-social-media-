@@ -162,13 +162,9 @@ fun CinemaScreen(
     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     bottomBar = bottomBar,
     topBar = {
-      TopAppBar(
-        title = {
-          Text(
-            text = stringResource(R.string.title_movies),
-            modifier = Modifier.padding(start = 8.dp),
-          )
-        },
+      com.example.videodownloader.ui.common.KawaiiSectionHeader(
+        title = stringResource(R.string.title_movies),
+        icon = Icons.Default.Movie,
         actions = {
           IconButton(onClick = { showBookmarksSheet = true }) {
             BadgedBox(
@@ -202,12 +198,6 @@ fun CinemaScreen(
             Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
           }
         },
-        colors =
-          TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-          ),
       )
     },
   ) { innerPadding ->

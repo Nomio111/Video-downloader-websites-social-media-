@@ -361,6 +361,8 @@ internal fun MainScreenContent(
   var subLangExpanded by rememberSaveable { mutableStateOf(false) }
   var historySearchExpanded by rememberSaveable { mutableStateOf(false) }
   var nameFolderExpanded by rememberSaveable { mutableStateOf(false) }
+  var storageExpanded by rememberSaveable { mutableStateOf(false) }
+  var showMainStorageCleanupDialog by remember { mutableStateOf(false) }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -399,51 +401,13 @@ internal fun MainScreenContent(
       item { Spacer(modifier = Modifier.height(4.dp)) }
 
       if (state.engineInitState is EngineInitState.Initializing) {
-        item {
-          Card(
-            colors =
-              CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Row(
-              modifier = Modifier.padding(12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-              Spacer(modifier = Modifier.width(12.dp))
-              Text(
-                text = stringResource(R.string.initializing_engine),
-                style = MaterialTheme.typography.bodyMedium,
-              )
-            }
-          }
-        }
+        item { EngineInitializingCard() }
       } else if (state.engineInitState is EngineInitState.Error) {
         item {
-          Card(
-            colors =
-              CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Column(
-              modifier = Modifier.padding(12.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Text(
-                text = stringResource(R.string.engine_init_failed),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-              )
-              Text(
-                text = state.engineInitState.message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-              )
-              Button(onClick = onRetryEngineInit) {
-                Text(stringResource(R.string.action_retry))
-              }
-            }
-          }
+          EngineInitErrorCard(
+            message = state.engineInitState.message,
+            onRetry = onRetryEngineInit,
+          )
         }
       }
 
@@ -459,48 +423,14 @@ internal fun MainScreenContent(
       }
 
       item {
-        OutlinedTextField(
-          value = state.urlInput,
-          onValueChange = onUrlChanged,
-          modifier = Modifier.fillMaxWidth(),
-          shape = RoundedCornerShape(20.dp),
-          label = {
-            Text(
-              text = stringResource(R.string.label_video_link),
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          },
-          placeholder = {
-            Text(
-              text = stringResource(R.string.placeholder_video_link),
-              style = MaterialTheme.typography.bodySmall,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          },
-          singleLine = true,
-          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-          keyboardActions =
-            KeyboardActions(
-              onGo = {
-                focusManager.clearFocus()
-                if (state.urlInput.isNotBlank() && state.engineInitState is EngineInitState.Ready) {
-                  onDownloadClicked()
-                }
-              },
-            ),
-          trailingIcon = {
-            Row {
-              if (state.urlInput.isNotEmpty()) {
-                IconButton(onClick = { onUrlChanged("") }) {
-                  Icon(Icons.Default.Clear, contentDescription = "Clear")
-                }
-              }
-              IconButton(onClick = onPasteClicked) {
-                Icon(Icons.Default.ContentPaste, contentDescription = "Paste")
-              }
-            }
+        MainUrlInputField(
+          urlInput = state.urlInput,
+          canSubmit = state.urlInput.isNotBlank() && state.engineInitState is EngineInitState.Ready,
+          onUrlChanged = onUrlChanged,
+          onPasteClicked = onPasteClicked,
+          onSubmitGo = {
+            focusManager.clearFocus()
+            onDownloadClicked()
           },
         )
       }
@@ -510,73 +440,21 @@ internal fun MainScreenContent(
         state.videoPreview?.takeIf { normalizedInputUrl != null && it.sourceUrl == normalizedInputUrl }
       if (normalizedInputUrl != null) {
         item {
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-              onClick = { onOpenUrlInBrowser(normalizedInputUrl) },
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Icon(
-                Icons.Default.Language,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-              Spacer(modifier = Modifier.width(6.dp))
-              Text(
-                text = stringResource(R.string.btn_open_in_browser),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            if (UrlParser.hasPlaylistHint(normalizedInputUrl)) {
-              FilledTonalButton(
-                onClick = onLoadPlaylistClicked,
-                enabled = !state.isLoadingPlaylist && state.engineInitState is EngineInitState.Ready,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Icon(
-                  Icons.AutoMirrored.Filled.PlaylistPlay,
-                  contentDescription = null,
-                  modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                  if (state.isLoadingPlaylist) {
-                    stringResource(R.string.btn_loading_playlist)
-                  } else {
-                    stringResource(R.string.btn_load_playlist)
-                  },
-                )
-              }
-            }
-          }
+          UrlContextActionsSection(
+            normalizedInputUrl = normalizedInputUrl,
+            showPlaylistButton = UrlParser.hasPlaylistHint(normalizedInputUrl),
+            isLoadingPlaylist = state.isLoadingPlaylist,
+            isEngineReady = state.engineInitState is EngineInitState.Ready,
+            onOpenUrlInBrowser = onOpenUrlInBrowser,
+            onLoadPlaylistClicked = onLoadPlaylistClicked,
+          )
         }
 
         if (!UrlParser.isPurePlaylistUrl(normalizedInputUrl)) {
           when {
             state.isLoadingPreview -> {
               item(key = "preview_loading") {
-                Card(
-                  colors =
-                    CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                  ) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text(
-                      text = stringResource(R.string.loading_preview),
-                      style = MaterialTheme.typography.bodySmall,
-                      modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = onCancelPreviewClicked) {
-                      Text(stringResource(R.string.action_stop))
-                    }
-                  }
-                }
+                UrlPreviewLoadingCard(onCancel = onCancelPreviewClicked)
               }
             }
             activePreview != null -> {
@@ -589,411 +467,57 @@ internal fun MainScreenContent(
             }
             state.previewError && state.engineInitState is EngineInitState.Ready -> {
               item(key = "preview_error") {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                  Text(
-                    text = stringResource(R.string.preview_unavailable),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                  TextButton(onClick = onRefreshPreviewClicked) {
-                    Text(stringResource(R.string.btn_retry_preview))
-                  }
-                }
+                UrlPreviewErrorRow(onRetry = onRefreshPreviewClicked)
               }
             }
           }
         }
         item(key = "name_folder_options") {
-          val hasCustomNameOrFolder =
-            state.customDownloadTitleInput.isNotBlank() || state.customDownloadSubfolderInput.isNotBlank()
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              FilterChip(
-                selected = nameFolderExpanded || hasCustomNameOrFolder,
-                onClick = { nameFolderExpanded = !nameFolderExpanded },
-                leadingIcon = {
-                  Icon(
-                    imageVector = Icons.Default.Folder,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                  )
-                },
-                label = {
-                  val folderTag =
-                    state.customDownloadSubfolderInput.trim().takeIf { it.isNotEmpty() }
-                  val labelText =
-                    if (folderTag != null) {
-                      "${stringResource(R.string.btn_name_and_folder)}: $folderTag"
-                    } else {
-                      stringResource(R.string.btn_name_and_folder)
-                    }
-                  Text(
-                    text = labelText,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                },
-              )
-            }
-            AnimatedVisibility(visible = nameFolderExpanded) {
-              Card(
-                colors =
-                  CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Column(
-                  modifier = Modifier.padding(12.dp),
-                  verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  OutlinedTextField(
-                    value = state.customDownloadTitleInput,
-                    onValueChange = onCustomDownloadTitleChanged,
-                    label = { Text(stringResource(R.string.label_custom_filename)) },
-                    placeholder = {
-                      Text(
-                        text = activePreview?.title ?: stringResource(R.string.hint_custom_filename),
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                  )
-                  OutlinedTextField(
-                    value = state.customDownloadSubfolderInput,
-                    onValueChange = onCustomDownloadSubfolderChanged,
-                    label = { Text(stringResource(R.string.label_custom_subfolder)) },
-                    placeholder = {
-                      Text(
-                        text = stringResource(R.string.hint_custom_subfolder),
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                  )
-                  val presets =
-                    listOf(
-                      stringResource(R.string.preset_folder_movies),
-                      stringResource(R.string.preset_folder_music),
-                      stringResource(R.string.preset_folder_courses),
-                    )
-                  FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                  ) {
-                    presets.forEach { preset ->
-                      FilterChip(
-                        selected = state.customDownloadSubfolderInput.equals(preset, ignoreCase = true),
-                        onClick = {
-                          onCustomDownloadSubfolderChanged(
-                            if (state.customDownloadSubfolderInput.equals(preset, ignoreCase = true)) {
-                              ""
-                            } else {
-                              preset
-                            },
-                          )
-                        },
-                        label = { Text(preset) },
-                      )
-                    }
-                  }
-                }
-              }
-            }
-          }
+          CustomNameFolderSection(
+            customTitleInput = state.customDownloadTitleInput,
+            customSubfolderInput = state.customDownloadSubfolderInput,
+            activePreviewTitle = activePreview?.title,
+            expanded = nameFolderExpanded,
+            onExpandedChange = { nameFolderExpanded = it },
+            onCustomTitleChanged = onCustomDownloadTitleChanged,
+            onCustomSubfolderChanged = onCustomDownloadSubfolderChanged,
+          )
         }
       }
 
       item {
-        val labelFor: @Composable (VideoQuality) -> String = { quality ->
-          val base = quality.localizedLabel()
-          val approxBytes = activePreview?.estimatedSizesByQuality?.get(quality)
-          if (approxBytes != null && approxBytes > 0L) {
-            "$base • ~${formatFileSize(approxBytes)}"
-          } else {
-            base
-          }
-        }
-        val rememberedVideoQuality =
-          state.lastVideoQuality.takeUnless { it.isAudioOnly || it.isGif } ?: VideoQuality.P720
-        val displayedMoreQuality =
-          if (state.selectedQuality.isAudioOnly || state.selectedQuality.isGif) {
-            rememberedVideoQuality
-          } else {
-            state.selectedQuality
-          }
-        val moreLabel =
-          stringResource(R.string.action_more_selected, displayedMoreQuality.localizedLabel())
-        val selectedApproxBytes = activePreview?.estimatedSizesByQuality?.get(state.selectedQuality)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          ScrollableChipRow {
-            FilterChip(
-              selected = state.selectedQuality == VideoQuality.AUDIO,
-              onClick = { onQualitySelected(VideoQuality.AUDIO) },
-              label = {
-                Text(
-                  text = VideoQuality.AUDIO.localizedLabel(),
-                  maxLines = 1,
-                  softWrap = false,
-                )
-              },
-            )
-            FilterChip(
-              selected = state.selectedQuality == VideoQuality.GIF,
-              onClick = { onQualitySelected(VideoQuality.GIF) },
-              label = {
-                Text(
-                  text = VideoQuality.GIF.localizedLabel(),
-                  maxLines = 1,
-                  softWrap = false,
-                )
-              },
-            )
-            val isOnVideoQuality = !state.selectedQuality.isAudioOnly && !state.selectedQuality.isGif
-            ExpandableToggleChip(
-              label = moreLabel,
-              selected = isOnVideoQuality,
-              expanded = moreQualitiesExpanded,
-              onClick = {
-                if (!isOnVideoQuality) {
-                  onQualitySelected(rememberedVideoQuality)
-                  moreQualitiesExpanded = false
-                } else {
-                  moreQualitiesExpanded = !moreQualitiesExpanded
-                }
-              },
-              contentDescription =
-                if (moreQualitiesExpanded) "Hide video qualities" else "Show video qualities",
-            )
-            val formatModeLabel =
-              when (state.formatOverride) {
-                DownloadFormatOverride.AUTO -> stringResource(R.string.format_mode_auto)
-                DownloadFormatOverride.FORCE_GIF -> stringResource(R.string.format_mode_force_gif)
-                DownloadFormatOverride.FORCE_VIDEO -> stringResource(R.string.format_mode_force_video)
-                DownloadFormatOverride.FORCE_AUDIO -> stringResource(R.string.format_mode_force_audio)
-                DownloadFormatOverride.FORCE_RAW -> stringResource(R.string.format_mode_force_raw)
-              }
-            ExpandableToggleChip(
-              label = stringResource(R.string.format_mode_chip, formatModeLabel),
-              selected = state.formatOverride != DownloadFormatOverride.AUTO,
-              expanded = formatModeExpanded,
-              onClick = { formatModeExpanded = !formatModeExpanded },
-              contentDescription = "Select manual download mode",
-            )
-          }
-
-          ExpandableOptionsFlowRow(visible = formatModeExpanded) {
-            listOf(
-              DownloadFormatOverride.AUTO to R.string.format_mode_auto,
-              DownloadFormatOverride.FORCE_GIF to R.string.format_mode_force_gif,
-              DownloadFormatOverride.FORCE_VIDEO to R.string.format_mode_force_video,
-              DownloadFormatOverride.FORCE_AUDIO to R.string.format_mode_force_audio,
-              DownloadFormatOverride.FORCE_RAW to R.string.format_mode_force_raw,
-            ).forEach { (override, labelRes) ->
-              FilterChip(
-                selected = state.formatOverride == override,
-                onClick = {
-                  onFormatOverrideSelected(override)
-                  formatModeExpanded = false
-                },
-                label = { Text(stringResource(labelRes), maxLines = 1, softWrap = false) },
-              )
-            }
-          }
-
-          if (selectedApproxBytes != null && selectedApproxBytes > 0L) {
-            Text(
-              text =
-                stringResource(
-                  R.string.estimated_download_size,
-                  state.selectedQuality.localizedLabel(),
-                  formatFileSize(selectedApproxBytes),
-                ),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.padding(start = 4.dp),
-            )
-          }
-
-          ExpandableOptionsFlowRow(visible = moreQualitiesExpanded) {
-            VideoQuality.entries
-              .filterNot { it.isAudioOnly || it.isGif }
-              .forEach { quality ->
-                FilterChip(
-                  selected = quality == displayedMoreQuality,
-                  onClick = {
-                    onQualitySelected(quality)
-                    moreQualitiesExpanded = false
-                  },
-                  label = { Text(labelFor(quality)) },
-                )
-              }
-          }
-        }
+        QualityAndModeSelectorSection(
+          selectedQuality = state.selectedQuality,
+          lastVideoQuality = state.lastVideoQuality,
+          formatOverride = state.formatOverride,
+          activePreview = activePreview,
+          moreQualitiesExpanded = moreQualitiesExpanded,
+          formatModeExpanded = formatModeExpanded,
+          onMoreQualitiesExpandedChange = { moreQualitiesExpanded = it },
+          onFormatModeExpandedChange = { formatModeExpanded = it },
+          onQualitySelected = onQualitySelected,
+          onFormatOverrideSelected = onFormatOverrideSelected,
+        )
       }
 
       item {
-        if (state.selectedQuality.isAudioOnly) {
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-              itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-              AudioFormat.entries.forEach { format ->
-                FilterChip(
-                  selected = state.selectedAudioFormat == format,
-                  onClick = { onAudioFormatSelected(format) },
-                  label = { Text(stringResource(R.string.format_chip_label, format.label)) },
-                )
-              }
-              ExpandableToggleChip(
-                label = stringResource(R.string.audio_lang_chip_label, state.selectedAudioLanguage.localizedLabel()),
-                selected = state.selectedAudioLanguage != MediaLanguagePreference.AUTO,
-                expanded = audioLangExpanded,
-                onClick = {
-                  audioLangExpanded = !audioLangExpanded
-                  subLangExpanded = false
-                },
-                contentDescription =
-                  if (audioLangExpanded) "Hide audio track options" else "Show audio track options",
-              )
-              FilterChip(
-                selected = state.isCutSectionEnabled,
-                onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
-                leadingIcon = {
-                  Icon(
-                    Icons.Default.ContentCut,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                  )
-                },
-                label = { Text(stringResource(R.string.label_cut_fragment)) },
-              )
-            }
-            ExpandableOptionsFlowRow(visible = audioLangExpanded) {
-              MediaLanguagePreference.entries.forEach { lang ->
-                FilterChip(
-                  selected = state.selectedAudioLanguage == lang,
-                  onClick = {
-                    onAudioLanguageSelected(lang)
-                    audioLangExpanded = false
-                  },
-                  label = { Text(lang.localizedLabel()) },
-                )
-              }
-            }
-          }
-        } else if (state.selectedQuality.isGif) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            FilterChip(
-              selected = state.isCutSectionEnabled,
-              onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
-              leadingIcon = {
-                Icon(
-                  Icons.Default.ContentCut,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
-                )
-              },
-              label = { Text(stringResource(R.string.label_cut_fragment), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            )
-          }
-        } else {
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ScrollableChipRow {
-              FilterChip(
-                selected = state.includeSubtitles,
-                onClick = {
-                  val next = !state.includeSubtitles
-                  onIncludeSubtitlesChanged(next)
-                  if (!next) subLangExpanded = false
-                },
-                label = { Text(stringResource(R.string.action_subtitles_full), maxLines = 1, softWrap = false) },
-              )
-              if (state.includeSubtitles) {
-                ExpandableToggleChip(
-                  label = stringResource(R.string.sub_lang_chip_label, state.selectedSubtitleLanguage.localizedLabel()),
-                  selected = state.selectedSubtitleLanguage != MediaLanguagePreference.AUTO,
-                  expanded = subLangExpanded,
-                  onClick = {
-                    val next = !subLangExpanded
-                    subLangExpanded = next
-                    if (next) audioLangExpanded = false
-                  },
-                  contentDescription =
-                    if (subLangExpanded) "Hide subtitle language options" else "Show subtitle language options",
-                )
-              }
-              ExpandableToggleChip(
-                label = stringResource(R.string.audio_lang_chip_label, state.selectedAudioLanguage.localizedLabel()),
-                selected = state.selectedAudioLanguage != MediaLanguagePreference.AUTO,
-                expanded = audioLangExpanded,
-                onClick = {
-                  val next = !audioLangExpanded
-                  audioLangExpanded = next
-                  if (next) subLangExpanded = false
-                },
-                contentDescription =
-                  if (audioLangExpanded) "Hide audio track options" else "Show audio track options",
-              )
-              FilterChip(
-                selected = state.isCutSectionEnabled,
-                onClick = { onCutSectionEnabledChanged(!state.isCutSectionEnabled) },
-                leadingIcon = {
-                  Icon(
-                    Icons.Default.ContentCut,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                  )
-                },
-                label = { Text(stringResource(R.string.label_cut_fragment), maxLines = 1, softWrap = false) },
-              )
-            }
-            ExpandableOptionsFlowRow(visible = audioLangExpanded) {
-              MediaLanguagePreference.entries.forEach { lang ->
-                FilterChip(
-                  selected = state.selectedAudioLanguage == lang,
-                  onClick = {
-                    onAudioLanguageSelected(lang)
-                    audioLangExpanded = false
-                  },
-                  label = { Text(lang.localizedLabel()) },
-                )
-              }
-            }
-            ExpandableOptionsFlowRow(visible = state.includeSubtitles && subLangExpanded) {
-              MediaLanguagePreference.entries.forEach { lang ->
-                FilterChip(
-                  selected = state.selectedSubtitleLanguage == lang,
-                  onClick = {
-                    onSubtitleLanguageSelected(lang)
-                    subLangExpanded = false
-                  },
-                  label = { Text(lang.localizedLabel()) },
-                )
-              }
-            }
-          }
-        }
+        AudioVideoOptionsSection(
+          selectedQuality = state.selectedQuality,
+          selectedAudioFormat = state.selectedAudioFormat,
+          selectedAudioLanguage = state.selectedAudioLanguage,
+          selectedSubtitleLanguage = state.selectedSubtitleLanguage,
+          includeSubtitles = state.includeSubtitles,
+          isCutSectionEnabled = state.isCutSectionEnabled,
+          audioLangExpanded = audioLangExpanded,
+          subLangExpanded = subLangExpanded,
+          onAudioLangExpandedChange = { audioLangExpanded = it },
+          onSubLangExpandedChange = { subLangExpanded = it },
+          onAudioFormatSelected = onAudioFormatSelected,
+          onAudioLanguageSelected = onAudioLanguageSelected,
+          onSubtitleLanguageSelected = onSubtitleLanguageSelected,
+          onIncludeSubtitlesChanged = onIncludeSubtitlesChanged,
+          onCutSectionEnabledChanged = onCutSectionEnabledChanged,
+        )
       }
 
       if (state.isCutSectionEnabled) {
@@ -1008,100 +532,20 @@ internal fun MainScreenContent(
       }
 
       item {
-        when {
-          state.isDownloading -> {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Button(
-                onClick = {
-                  focusManager.clearFocus()
-                  onDownloadClicked()
-                },
-                enabled = state.urlInput.isNotBlank() && state.engineInitState is EngineInitState.Ready,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.action_add_to_queue))
-              }
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                FilledTonalButton(
-                  onClick = onPauseClicked,
-                  modifier = Modifier.weight(1f),
-                ) {
-                  Icon(Icons.Default.Pause, contentDescription = null)
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(stringResource(R.string.action_pause))
-                }
-                Button(
-                  onClick = onCancelClicked,
-                  colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                  modifier = Modifier.weight(1f),
-                ) {
-                  Icon(Icons.Default.Stop, contentDescription = null)
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(stringResource(R.string.action_cancel))
-                }
-              }
-            }
-          }
-          state.isPaused -> {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              if (state.urlInput.isNotBlank()) {
-                OutlinedButton(
-                  onClick = {
-                    focusManager.clearFocus()
-                    onDownloadClicked()
-                  },
-                  enabled = state.engineInitState is EngineInitState.Ready,
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  Icon(Icons.Default.Add, contentDescription = null)
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(stringResource(R.string.action_add_to_queue))
-                }
-              }
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Button(
-                  onClick = onResumeClicked,
-                  modifier = Modifier.weight(1f),
-                ) {
-                  Icon(Icons.Default.PlayArrow, contentDescription = null)
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(stringResource(R.string.action_resume))
-                }
-                Button(
-                  onClick = onCancelPausedClicked,
-                  colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                  modifier = Modifier.weight(1f),
-                ) {
-                  Icon(Icons.Default.Stop, contentDescription = null)
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(stringResource(R.string.action_cancel))
-                }
-              }
-            }
-          }
-          else -> {
-            Button(
-              onClick = {
-                focusManager.clearFocus()
-                onDownloadClicked()
-              },
-              enabled = state.urlInput.isNotBlank() && state.engineInitState is EngineInitState.Ready,
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Icon(Icons.Default.Download, contentDescription = null)
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(stringResource(R.string.action_download))
-            }
-          }
-        }
+        DownloadActionButtonsSection(
+          isDownloading = state.isDownloading,
+          isPaused = state.isPaused,
+          urlInput = state.urlInput,
+          isEngineReady = state.engineInitState is EngineInitState.Ready,
+          onDownloadClicked = {
+            focusManager.clearFocus()
+            onDownloadClicked()
+          },
+          onPauseClicked = onPauseClicked,
+          onCancelClicked = onCancelClicked,
+          onResumeClicked = onResumeClicked,
+          onCancelPausedClicked = onCancelPausedClicked,
+        )
       }
 
       val hasOngoingWork = state.isDownloading || state.isPaused || state.queuedTasks.isNotEmpty()
@@ -1120,90 +564,11 @@ internal fun MainScreenContent(
       }
 
       if (state.isLoadingPlaylist) {
-        item {
-          Card(
-            colors =
-              CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-              Spacer(modifier = Modifier.width(12.dp))
-              Text(
-                text = stringResource(R.string.loading_playlist_items),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-              )
-              TextButton(onClick = onCancelPlaylistLoad) {
-                Text(stringResource(R.string.action_cancel))
-              }
-            }
-          }
-        }
+        item { PlaylistLoadingCard(onCancel = onCancelPlaylistLoad) }
       }
 
       if (state.isDownloading || state.isPaused || state.statusMessage != null) {
-        item {
-          Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-              modifier = Modifier.padding(14.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              if (state.isDownloading || state.isPaused) {
-                val displayTask = state.activeTask ?: state.pausedTask?.task
-                displayTask?.let { task ->
-                  val rangeTag = task.options.timeRange?.let { " • ${it.displayLabel()}" }.orEmpty()
-                  val sponsorTag = if (task.options.removeSponsors) " • SponsorBlock" else ""
-                  Text(
-                    text = "${task.options.quality.localizedLabel()}$rangeTag$sponsorTag • ${task.options.customTitle ?: task.options.url}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-                LinearProgressIndicator(
-                  progress = { state.progressPercent / 100f },
-                  modifier = Modifier.fillMaxWidth(),
-                )
-                if (state.isPaused) {
-                  Text(
-                    text = stringResource(R.string.progress_paused_percent, state.progressPercent.toInt()),
-                    style = MaterialTheme.typography.labelLarge,
-                  )
-                } else {
-                  val etaFormatted = formatEta(state.etaSeconds)
-                  val etaText =
-                    if (etaFormatted.isNotEmpty()) {
-                      stringResource(R.string.eta_left_suffix, etaFormatted)
-                    } else {
-                      ""
-                    }
-                  Text(
-                    text =
-                      stringResource(
-                        R.string.progress_percent_eta,
-                        state.progressPercent.toInt(),
-                        etaText,
-                      ),
-                    style = MaterialTheme.typography.labelLarge,
-                  )
-                }
-              }
-              if (!state.statusMessage.isNullOrBlank()) {
-                Text(
-                  text = state.statusMessage,
-                  style = MaterialTheme.typography.bodySmall,
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-          }
-        }
+        item { DownloadProgressCard(state = state) }
       }
 
       if (state.queuedTasks.isNotEmpty()) {
@@ -1233,78 +598,35 @@ internal fun MainScreenContent(
 
       if (!state.errorMessage.isNullOrBlank()) {
         item {
-          Card(
-            colors =
-              CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Column(
-              modifier = Modifier.padding(12.dp),
-              verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Text(
-                text = state.errorMessage,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier =
-                  Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
-              )
-              if (state.canRetryLastFailed) {
-                Button(
-                  onClick = onRetryLastFailed,
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  Icon(
-                    Icons.Default.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(stringResource(R.string.action_retry_download))
-                }
-                FlowRow(
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  verticalArrangement = Arrangement.spacedBy(6.dp),
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  OutlinedButton(
-                    onClick = { onRetryLastFailedWithOverride(DownloadFormatOverride.FORCE_GIF) },
-                  ) {
-                    Text(stringResource(R.string.retry_as_gif), maxLines = 1, softWrap = false)
-                  }
-                  OutlinedButton(
-                    onClick = { onRetryLastFailedWithOverride(DownloadFormatOverride.FORCE_VIDEO) },
-                  ) {
-                    Text(stringResource(R.string.retry_as_video), maxLines = 1, softWrap = false)
-                  }
-                  OutlinedButton(
-                    onClick = { onRetryLastFailedWithOverride(DownloadFormatOverride.FORCE_RAW) },
-                  ) {
-                    Text(stringResource(R.string.retry_direct_raw), maxLines = 1, softWrap = false)
-                  }
-                }
+          DownloadErrorCard(
+            errorMessage = state.errorMessage,
+            canRetryLastFailed = state.canRetryLastFailed,
+            lastFailedUrl = state.lastFailedUrl,
+            onRetryLastFailed = onRetryLastFailed,
+            onRetryWithOverride = onRetryLastFailedWithOverride,
+            onOpenUrlInBrowser = onOpenUrlInBrowser,
+          )
+        }
+      }
+
+      if (state.downloadedItems.isNotEmpty() || state.cacheSizeBytes > 0L) {
+        item(key = "storage_cleanup_section") {
+          MainStorageCleanupSection(
+            breakdown = state.storageBreakdown,
+            expanded = storageExpanded,
+            isClearingCache = state.isClearingCache,
+            isDownloadingOrPaused = state.isDownloading || state.isPaused,
+            isDeletingBulk = state.isDeletingBulk,
+            onToggleExpanded = { storageExpanded = !storageExpanded },
+            onClearCacheClicked = onClearCacheClicked,
+            onClearSubtitlesClicked = {
+              val subs = StorageCleanupHelper.subtitleItems(state.downloadedItems)
+              if (subs.isNotEmpty()) {
+                onBulkDeleteWithPolicy(subs)
               }
-              state.lastFailedUrl?.let { failedUrl ->
-                FilledTonalButton(
-                  onClick = { onOpenUrlInBrowser(failedUrl) },
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  Icon(
-                    Icons.Default.Language,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(
-                    text = stringResource(R.string.btn_open_in_browser_detect_video),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-              }
-            }
-          }
+            },
+            onOpenCleanupDialog = { showMainStorageCleanupDialog = true },
+          )
         }
       }
 
@@ -1315,104 +637,53 @@ internal fun MainScreenContent(
         val selectedItems = state.downloadedItems.filter { it.id in selectedItemIds }
         if (isSelectionMode) {
           item(key = "multiselect_bar") {
-            Surface(
-              color = MaterialTheme.colorScheme.secondaryContainer,
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-              ) {
-                IconButton(
-                  onClick = { selectedItemIds = emptySet() },
-                  modifier = Modifier.size(36.dp),
-                ) {
-                  Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_cancel))
+            HistoryMultiSelectBar(
+              selectedCount = selectedItems.size,
+              onClearSelection = { selectedItemIds = emptySet() },
+              onToggleSelectAll = {
+                val allVisibleIds = visibleItemsSnapshot.mapTo(HashSet()) { it.id }
+                selectedItemIds =
+                  if (allVisibleIds.isNotEmpty() && selectedItemIds.containsAll(allVisibleIds)) {
+                    emptySet()
+                  } else {
+                    allVisibleIds
+                  }
+              },
+              onShareSelected = {
+                if (selectedItems.isNotEmpty()) {
+                  onBulkShareItems(selectedItems)
                 }
-                Text(
-                  text = stringResource(R.string.multiselect_count, selectedItems.size),
-                  style = MaterialTheme.typography.titleSmall,
-                  color = MaterialTheme.colorScheme.onSecondaryContainer,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                  onClick = {
-                    val allVisibleIds = visibleItemsSnapshot.mapTo(HashSet()) { it.id }
-                    selectedItemIds =
-                      if (allVisibleIds.isNotEmpty() && selectedItemIds.containsAll(allVisibleIds)) {
-                        emptySet()
-                      } else {
-                        allVisibleIds
-                      }
-                  },
-                  modifier = Modifier.size(36.dp),
-                ) {
-                  Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.multiselect_select_all))
+              },
+              onMoveSelected = {
+                if (selectedItems.isNotEmpty()) {
+                  showBulkMoveDialog = true
                 }
-                IconButton(
-                  onClick = {
-                    if (selectedItems.isNotEmpty()) {
-                      onBulkShareItems(selectedItems)
-                    }
-                  },
-                  modifier = Modifier.size(36.dp),
-                ) {
-                  Icon(Icons.Default.Share, contentDescription = stringResource(R.string.action_share))
+              },
+              onDeleteSelected = {
+                if (selectedItems.isNotEmpty()) {
+                  if (state.confirmBeforeDelete) {
+                    showBulkDeleteConfirm = true
+                  } else {
+                    val toDelete = selectedItems.toList()
+                    selectedItemIds = emptySet()
+                    onBulkDeleteWithPolicy(toDelete)
+                  }
                 }
-                IconButton(
-                  onClick = {
-                    if (selectedItems.isNotEmpty()) {
-                      showBulkMoveDialog = true
-                    }
-                  },
-                  modifier = Modifier.size(36.dp),
-                ) {
-                  Icon(Icons.Default.Folder, contentDescription = stringResource(R.string.multiselect_move))
-                }
-                IconButton(
-                  onClick = {
-                    if (selectedItems.isNotEmpty()) {
-                      if (state.confirmBeforeDelete) {
-                        showBulkDeleteConfirm = true
-                      } else {
-                        val toDelete = selectedItems.toList()
-                        selectedItemIds = emptySet()
-                        onBulkDeleteWithPolicy(toDelete)
-                      }
-                    }
-                  },
-                  modifier = Modifier.size(36.dp),
-                ) {
-                  Icon(
-                    Icons.Default.Delete,
-                    contentDescription = stringResource(R.string.action_delete),
-                    tint = MaterialTheme.colorScheme.error,
-                  )
-                }
-              }
-            }
+              },
+            )
           }
         } else {
-        item {
-          var showSortMenu by remember { mutableStateOf(false) }
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-          ) {
-            Text(
-              text = stringResource(R.string.downloaded_files_header, state.downloadedItems.size),
-              style = MaterialTheme.typography.titleMedium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f),
-            )
-            IconButton(
-              onClick = {
+          item {
+            HistoryHeaderBar(
+              totalCount = state.downloadedItems.size,
+              showSearchBox = showSearchBox,
+              hasActiveHistorySortOrFilter = state.hasActiveHistorySortOrFilter,
+              historySortOrder = state.historySortOrder,
+              historySizeFilter = state.historySizeFilter,
+              historyDateFilter = state.historyDateFilter,
+              historyFolderFilter = state.historyFolderFilter,
+              availableFolders = availableFolders,
+              onToggleSearch = {
                 if (showSearchBox) {
                   historySearchExpanded = false
                   if (state.historySearchQuery.isNotEmpty()) {
@@ -1423,207 +694,14 @@ internal fun MainScreenContent(
                   historySearchExpanded = true
                 }
               },
-              modifier = Modifier.size(36.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = stringResource(R.string.search_history_hint),
-                tint =
-                  if (showSearchBox) {
-                    MaterialTheme.colorScheme.primary
-                  } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                  },
-                modifier = Modifier.size(20.dp),
-              )
-            }
-            Box {
-              IconButton(
-                onClick = { showSortMenu = true },
-                modifier = Modifier.size(36.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.AutoMirrored.Filled.Sort,
-                  contentDescription = stringResource(R.string.history_sort_filter),
-                  tint =
-                    if (state.hasActiveHistorySortOrFilter) {
-                      MaterialTheme.colorScheme.primary
-                    } else {
-                      MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-              DropdownMenu(
-                expanded = showSortMenu,
-                onDismissRequest = { showSortMenu = false },
-              ) {
-                DropdownMenuItem(
-                  text = {
-                    Text(
-                      stringResource(R.string.history_sort_section),
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.primary,
-                    )
-                  },
-                  onClick = {},
-                  enabled = false,
-                )
-                listOf(
-                  HistorySortOrder.NEWEST to R.string.history_sort_newest,
-                  HistorySortOrder.OLDEST to R.string.history_sort_oldest,
-                  HistorySortOrder.LARGEST to R.string.history_sort_largest,
-                  HistorySortOrder.NAME to R.string.history_sort_name,
-                ).forEach { (order, labelRes) ->
-                  DropdownMenuItem(
-                    text = { Text(stringResource(labelRes)) },
-                    trailingIcon = {
-                      if (state.historySortOrder == order) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                      }
-                    },
-                    onClick = {
-                      onHistorySortOrderSelected(order)
-                      showSortMenu = false
-                    },
-                  )
-                }
-                HorizontalDivider()
-                DropdownMenuItem(
-                  text = {
-                    Text(
-                      stringResource(R.string.history_filter_size),
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.primary,
-                    )
-                  },
-                  onClick = {},
-                  enabled = false,
-                )
-                listOf(
-                  HistorySizeFilter.ANY to R.string.history_filter_size_any,
-                  HistorySizeFilter.OVER_50_MB to R.string.history_filter_size_50,
-                  HistorySizeFilter.OVER_200_MB to R.string.history_filter_size_200,
-                ).forEach { (filter, labelRes) ->
-                  DropdownMenuItem(
-                    text = { Text(stringResource(labelRes)) },
-                    trailingIcon = {
-                      if (state.historySizeFilter == filter) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                      }
-                    },
-                    onClick = {
-                      onHistorySizeFilterSelected(filter)
-                      showSortMenu = false
-                    },
-                  )
-                }
-                HorizontalDivider()
-                DropdownMenuItem(
-                  text = {
-                    Text(
-                      stringResource(R.string.history_filter_date),
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.primary,
-                    )
-                  },
-                  onClick = {},
-                  enabled = false,
-                )
-                listOf(
-                  HistoryDateFilter.ANY to R.string.history_filter_date_any,
-                  HistoryDateFilter.LAST_7_DAYS to R.string.history_filter_date_7d,
-                  HistoryDateFilter.OLDER_THAN_30_DAYS to R.string.history_filter_date_30d,
-                ).forEach { (filter, labelRes) ->
-                  DropdownMenuItem(
-                    text = { Text(stringResource(labelRes)) },
-                    trailingIcon = {
-                      if (state.historyDateFilter == filter) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                      }
-                    },
-                    onClick = {
-                      onHistoryDateFilterSelected(filter)
-                      showSortMenu = false
-                    },
-                  )
-                }
-                if (availableFolders.size > 1) {
-                  HorizontalDivider()
-                  DropdownMenuItem(
-                    text = {
-                      Text(
-                        stringResource(R.string.history_filter_folder),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                      )
-                    },
-                    onClick = {},
-                    enabled = false,
-                  )
-                  DropdownMenuItem(
-                    text = { Text(stringResource(R.string.history_filter_folder_all)) },
-                    trailingIcon = {
-                      if (state.historyFolderFilter.isNullOrBlank()) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                      }
-                    },
-                    onClick = {
-                      onHistoryFolderFilterSelected(null)
-                      showSortMenu = false
-                    },
-                  )
-                  availableFolders.forEach { folder ->
-                    DropdownMenuItem(
-                      text = {
-                        Text(
-                          folder.substringAfterLast('/'),
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                      },
-                      trailingIcon = {
-                        if (state.historyFolderFilter.equals(folder, ignoreCase = true)) {
-                          Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                      },
-                      onClick = {
-                        onHistoryFolderFilterSelected(folder)
-                        showSortMenu = false
-                      },
-                    )
-                  }
-                }
-                if (state.hasActiveHistorySortOrFilter) {
-                  HorizontalDivider()
-                  DropdownMenuItem(
-                    text = {
-                      Text(
-                        stringResource(R.string.history_reset_filters),
-                        color = MaterialTheme.colorScheme.primary,
-                      )
-                    },
-                    onClick = {
-                      onResetHistorySortAndFilters()
-                      showSortMenu = false
-                    },
-                  )
-                }
-              }
-            }
-            IconButton(
-              onClick = onClearHistory,
-              modifier = Modifier.size(36.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Default.DeleteSweep,
-                contentDescription = stringResource(R.string.clear_history),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-              )
-            }
+              onHistorySortOrderSelected = onHistorySortOrderSelected,
+              onHistorySizeFilterSelected = onHistorySizeFilterSelected,
+              onHistoryDateFilterSelected = onHistoryDateFilterSelected,
+              onHistoryFolderFilterSelected = onHistoryFolderFilterSelected,
+              onResetHistorySortAndFilters = onResetHistorySortAndFilters,
+              onClearHistory = onClearHistory,
+            )
           }
-        }
         }
 
         if (state.isProcessingLocalMedia) {
@@ -1633,66 +711,22 @@ internal fun MainScreenContent(
         }
 
         item {
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ScrollableChipRow {
-              HistoryMediaFilter.entries.forEach { filter ->
-                FilterChip(
-                  selected = state.historyFilter == filter,
-                  onClick = { onHistoryFilterSelected(filter) },
-                  label = {
-                    Text(
-                      text = filter.localizedLabel(),
-                      maxLines = 1,
-                      softWrap = false,
-                    )
-                  },
-                )
+          HistoryFilterAndSearchSection(
+            historyFilter = state.historyFilter,
+            historySearchQuery = state.historySearchQuery,
+            showSearchBox = showSearchBox,
+            onHistoryFilterSelected = onHistoryFilterSelected,
+            onHistorySearchQueryChanged = onHistorySearchQueryChanged,
+            onClearOrCollapseSearch = {
+              if (state.historySearchQuery.isNotEmpty()) {
+                onHistorySearchQueryChanged("")
+              } else {
+                historySearchExpanded = false
+                focusManager.clearFocus()
               }
-            }
-            AnimatedVisibility(visible = showSearchBox) {
-              OutlinedTextField(
-                value = state.historySearchQuery,
-                onValueChange = onHistorySearchQueryChanged,
-                placeholder = {
-                  Text(
-                    text = stringResource(R.string.search_history_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                },
-                leadingIcon = {
-                  Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                  )
-                },
-                trailingIcon = {
-                  IconButton(
-                    onClick = {
-                      if (state.historySearchQuery.isNotEmpty()) {
-                        onHistorySearchQueryChanged("")
-                      } else {
-                        historySearchExpanded = false
-                        focusManager.clearFocus()
-                      }
-                    },
-                  ) {
-                    Icon(
-                      imageVector = Icons.Default.Close,
-                      contentDescription = stringResource(R.string.action_clear),
-                      modifier = Modifier.size(18.dp),
-                    )
-                  }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-              )
-            }
-          }
+            },
+            onSearchImeDone = { focusManager.clearFocus() },
+          )
         }
 
         val visibleItems = state.filteredDownloadedItems
@@ -1734,6 +768,17 @@ internal fun MainScreenContent(
 
       item { Spacer(modifier = Modifier.height(16.dp)) }
     }
+  }
+
+  if (showMainStorageCleanupDialog) {
+    StorageCleanupDialog(
+      items = state.downloadedItems,
+      onConfirmDelete = { toDelete ->
+        showMainStorageCleanupDialog = false
+        onDeleteItemsBulk(toDelete)
+      },
+      onDismiss = { showMainStorageCleanupDialog = false },
+    )
   }
 
   if (showSettingsSheet) {
@@ -1924,103 +969,6 @@ internal fun MainScreenContent(
       onDeselectAll = onDeselectAllPlaylist,
       onDownloadSelected = onDownloadSelectedPlaylist,
       onDismiss = onDismissPlaylistPreview,
-    )
-  }
-}
-
-@Preview(showBackground = true, showSystemUi = true)
-@Composable
-fun MainScreenPreview() {
-  val sample =
-    DownloadedItem(
-      id = "1",
-      fileName = "Sample_Video.mp4",
-      contentUri = "",
-      mimeType = "video/mp4",
-      sizeBytes = 12_450_000L,
-    )
-  VideoDownloaderTheme(darkTheme = false, dynamicColor = false) {
-    MainScreenContent(
-      state =
-        MainUiState(
-          urlInput = "https://www.youtube.com/watch?v=example",
-          engineVersion = "2026.12.06",
-          engineInitState = EngineInitState.Ready,
-          completedBannerItem = sample,
-          downloadedItems = listOf(sample),
-        ),
-      snackbarHostState = remember { SnackbarHostState() },
-      onUrlChanged = {},
-      onPasteClicked = {},
-      onAcceptClipboardPaste = {},
-      onAcceptClipboardDownload = {},
-      onDismissClipboard = {},
-      onQualitySelected = {},
-      onAudioFormatSelected = {},
-      onIncludeSubtitlesChanged = {},
-      onAutoDownloadSharedChanged = {},
-      onUpdateChannelSelected = {},
-      onDownloadClicked = {},
-      onCancelClicked = {},
-      onRemoveFromQueue = {},
-      onDismissCompletedBanner = {},
-      onAttachCookiesClicked = {},
-      onClearCookiesClicked = {},
-      onUpdateEngineClicked = {},
-      onClearCacheClicked = {},
-      onOpenItem = {},
-      onShareItem = {},
-      onDeleteItem = {},
-    )
-  }
-}
-
-@Preview(name = "Main Screen Dark", showBackground = true, showSystemUi = true)
-@Composable
-fun MainScreenDarkPreview() {
-  val sample =
-    DownloadedItem(
-      id = "1",
-      fileName = "Sample_Video.mp4",
-      contentUri = "",
-      mimeType = "video/mp4",
-      sizeBytes = 12_450_000L,
-    )
-  VideoDownloaderTheme(darkTheme = true, dynamicColor = false) {
-    MainScreenContent(
-      state =
-        MainUiState(
-          urlInput = "https://www.youtube.com/watch?v=example",
-          engineVersion = "2026.12.23",
-          engineInitState = EngineInitState.Ready,
-          isDownloading = true,
-          progressPercent = 64f,
-          watchLaterItems = emptyList(),
-          completedBannerItem = sample,
-          downloadedItems = listOf(sample),
-        ),
-      snackbarHostState = remember { SnackbarHostState() },
-      onUrlChanged = {},
-      onPasteClicked = {},
-      onAcceptClipboardPaste = {},
-      onAcceptClipboardDownload = {},
-      onDismissClipboard = {},
-      onQualitySelected = {},
-      onAudioFormatSelected = {},
-      onIncludeSubtitlesChanged = {},
-      onAutoDownloadSharedChanged = {},
-      onUpdateChannelSelected = {},
-      onDownloadClicked = {},
-      onCancelClicked = {},
-      onRemoveFromQueue = {},
-      onDismissCompletedBanner = {},
-      onAttachCookiesClicked = {},
-      onClearCookiesClicked = {},
-      onUpdateEngineClicked = {},
-      onClearCacheClicked = {},
-      onOpenItem = {},
-      onShareItem = {},
-      onDeleteItem = {},
     )
   }
 }

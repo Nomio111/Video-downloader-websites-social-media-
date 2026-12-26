@@ -138,13 +138,9 @@ fun MusicScreen(
     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     bottomBar = bottomBar,
     topBar = {
-      TopAppBar(
-        title = {
-          Text(
-            text = stringResource(R.string.title_music),
-            modifier = Modifier.padding(start = 8.dp),
-          )
-        },
+      com.example.videodownloader.ui.common.KawaiiSectionHeader(
+        title = stringResource(R.string.title_music),
+        icon = Icons.Default.MusicNote,
         actions = {
           SourcesMenuActionButton(
             allSources = editableMusicSources,
@@ -164,12 +160,6 @@ fun MusicScreen(
             Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
           }
         },
-        colors =
-          TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-          ),
       )
     },
   ) { innerPadding ->

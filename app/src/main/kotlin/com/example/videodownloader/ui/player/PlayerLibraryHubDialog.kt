@@ -9,6 +9,7 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -172,7 +173,53 @@ fun PlayerLibraryHubDialog(
   val prefsStore = remember(context) { PlaybackPreferencesStore(context) }
   val scope = rememberCoroutineScope()
 
+  val hubTabs = PlayerHubTab.entries
   var selectedTab by rememberSaveable { mutableStateOf(PlayerHubTab.VIDEO) }
+  val hubPagerState =
+    rememberPagerState(
+      initialPage = selectedTab.ordinal,
+      pageCount = { hubTabs.size },
+    )
+  val isHubPagerDragged by hubPagerState.interactionSource.collectIsDraggedAsState()
+  var pendingHubTapTab by remember { mutableStateOf<PlayerHubTab?>(null) }
+
+  LaunchedEffect(isHubPagerDragged) {
+    if (isHubPagerDragged) pendingHubTapTab = null
+  }
+
+  LaunchedEffect(selectedTab) {
+    val targetPage = selectedTab.ordinal
+    if (hubPagerState.currentPage != targetPage && !isHubPagerDragged) {
+      pendingHubTapTab = selectedTab
+      try {
+        val dist = kotlin.math.abs(hubPagerState.currentPage - targetPage)
+        if (dist == 1) {
+          hubPagerState.animateScrollToPage(targetPage)
+        } else {
+          hubPagerState.scrollToPage(targetPage)
+        }
+      } finally {
+        if (pendingHubTapTab == selectedTab) {
+          pendingHubTapTab = null
+        }
+      }
+    }
+  }
+
+  LaunchedEffect(hubPagerState.currentPage) {
+    val pageTab = hubTabs.getOrNull(hubPagerState.currentPage) ?: return@LaunchedEffect
+    if (pendingHubTapTab == null && pageTab != selectedTab) {
+      selectedTab = pageTab
+    }
+  }
+
+  val highlightedHubTab = pendingHubTapTab ?: hubTabs.getOrNull(hubPagerState.currentPage) ?: selectedTab
+  val selectHubTab: (PlayerHubTab) -> Unit = { target ->
+    if (selectedTab != target) {
+      pendingHubTapTab = target
+      selectedTab = target
+    }
+  }
   var activeView by rememberSaveable(stateSaver = PlayerHubViewSaver) {
     mutableStateOf<PlayerHubView>(PlayerHubView.Root)
   }
@@ -461,7 +508,12 @@ fun PlayerLibraryHubDialog(
           .background(HubBg)
           .safeDrawingPadding(),
     ) {
-      // Top Bar
+      // Top Bar (soft rounded surface with pill search & frosted action capsule)
+      Surface(
+        color = HubBarBg,
+        shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
       Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -560,6 +612,7 @@ fun PlayerLibraryHubDialog(
               Text(stringResource(R.string.player_hub_search_hint), color = HubMuted, maxLines = 1)
             },
             singleLine = true,
+            shape = RoundedCornerShape(16.dp),
             colors =
               OutlinedTextFieldDefaults.colors(
                 focusedTextColor = HubText,
@@ -580,7 +633,7 @@ fun PlayerLibraryHubDialog(
           val headerTitle =
             when (val v = activeView) {
               PlayerHubView.Root ->
-                when (selectedTab) {
+                when (highlightedHubTab) {
                   PlayerHubTab.VIDEO -> stringResource(R.string.player_hub_tab_video)
                   PlayerHubTab.MUSIC -> stringResource(R.string.player_hub_tab_music)
                   PlayerHubTab.PLAYLISTS -> stringResource(R.string.player_hub_tab_playlists)
@@ -597,11 +650,16 @@ fun PlayerLibraryHubDialog(
             text = headerTitle,
             color = HubText,
             fontSize = 21.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(start = 4.dp),
           )
+          Surface(
+            color = HubChipBg.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(20.dp),
+          ) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
           IconButton(onClick = { isSearchVisible = true }) {
             Icon(Icons.Default.Search, contentDescription = stringResource(R.string.player_hub_search), tint = HubText)
           }
@@ -727,36 +785,16 @@ fun PlayerLibraryHubDialog(
               )
             }
           }
+          }
+          }
         }
+      }
       }
 
       // Main Content Body
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         when (val view = activeView) {
           PlayerHubView.Root -> {
-            val hubTabs = PlayerHubTab.entries
-            val hubPagerState =
-              rememberPagerState(
-                initialPage = selectedTab.ordinal,
-                pageCount = { hubTabs.size },
-              )
-            LaunchedEffect(selectedTab) {
-              val targetPage = selectedTab.ordinal
-              if (hubPagerState.currentPage != targetPage) {
-                val dist = kotlin.math.abs(hubPagerState.currentPage - targetPage)
-                if (dist == 1) {
-                  hubPagerState.animateScrollToPage(targetPage)
-                } else {
-                  hubPagerState.scrollToPage(targetPage)
-                }
-              }
-            }
-            LaunchedEffect(hubPagerState.settledPage) {
-              val settled = hubTabs.getOrNull(hubPagerState.settledPage) ?: return@LaunchedEffect
-              if (settled != selectedTab) {
-                selectedTab = settled
-              }
-            }
             HorizontalPager(
               state = hubPagerState,
               beyondViewportPageCount = 1,
@@ -1392,27 +1430,27 @@ fun PlayerLibraryHubDialog(
         HubBottomNavItem(
           icon = Icons.Default.Movie,
           label = stringResource(R.string.player_hub_tab_video),
-          selected = selectedTab == PlayerHubTab.VIDEO,
+          selected = highlightedHubTab == PlayerHubTab.VIDEO,
           onClick = {
-            selectedTab = PlayerHubTab.VIDEO
+            selectHubTab(PlayerHubTab.VIDEO)
             activeView = PlayerHubView.Root
           },
         )
         HubBottomNavItem(
           icon = Icons.Default.MusicNote,
           label = stringResource(R.string.player_hub_tab_music),
-          selected = selectedTab == PlayerHubTab.MUSIC,
+          selected = highlightedHubTab == PlayerHubTab.MUSIC,
           onClick = {
-            selectedTab = PlayerHubTab.MUSIC
+            selectHubTab(PlayerHubTab.MUSIC)
             activeView = PlayerHubView.Root
           },
         )
         HubBottomNavItem(
           icon = Icons.AutoMirrored.Filled.PlaylistPlay,
           label = stringResource(R.string.player_hub_tab_playlists),
-          selected = selectedTab == PlayerHubTab.PLAYLISTS,
+          selected = highlightedHubTab == PlayerHubTab.PLAYLISTS,
           onClick = {
-            selectedTab = PlayerHubTab.PLAYLISTS
+            selectHubTab(PlayerHubTab.PLAYLISTS)
             activeView = PlayerHubView.Root
           },
         )

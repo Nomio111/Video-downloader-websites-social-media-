@@ -305,6 +305,41 @@ class MainScreenViewModelTest {
   }
 
   @Test
+  fun formatDownloadErrorTranslatesStorageRateLimitExpiredAndExhaustedRetries() {
+    val enospc = formatDownloadError("java.io.IOException: write failed: ENOSPC (No space left on device)")
+    assertTrue(enospc.contains("ENOSPC"))
+    assertTrue(enospc.contains("Free up space"))
+
+    val rateLimit = formatDownloadError("ERROR: unable to download video data: HTTP Error 429: Too Many Requests")
+    assertTrue(rateLimit.contains("HTTP 429"))
+    assertTrue(rateLimit.contains("Wait a few minutes"))
+
+    val notFound = formatDownloadError("ERROR: HTTP Error 404: Not Found")
+    assertTrue(notFound.contains("404 / 410 / Private"))
+    assertTrue(notFound.contains("cookies.txt"))
+
+    val gone = formatDownloadError("ERROR: HTTP Error 410: Gone")
+    assertTrue(gone.contains("404 / 410 / Private"))
+
+    val privateVideo = formatDownloadError("ERROR: [youtube] abc: Private video. Sign in if you've been granted access")
+    assertTrue(privateVideo.contains("404 / 410 / Private"))
+
+    val retriesExhausted =
+      formatDownloadError(
+        rawMessage = "SocketTimeoutException: read timed out",
+        sourceUrl = "https://example.com/video",
+        exhaustedNetworkRetries = 3,
+      )
+    assertTrue(retriesExhausted.contains("3 automatic network retries"))
+    assertTrue(retriesExhausted.contains("read timed out"))
+
+    // Numeric IDs containing 404/410/429 must not trigger HTTP error messages.
+    val unrelated = formatDownloadError("ERROR: Something failed for video 123404999")
+    assertFalse(unrelated.contains("404 / 410 / Private"))
+    assertFalse(unrelated.contains("HTTP 429"))
+  }
+
+  @Test
   fun startDownloadNormalizesBareDomainUrl() = runTest {
     val repo = FakeVideoRepository()
     val (viewModel, queueScope) = createHarness(repo)

@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -65,6 +66,7 @@ import com.example.videodownloader.data.AndroidVideoMetadataExtractor
 import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.HttpMediaProbeClient
+import com.example.videodownloader.ui.books.BookReaderFormat
 import com.example.videodownloader.ui.books.BooksScreen
 import com.example.videodownloader.ui.books.BooksViewModel
 import com.example.videodownloader.ui.browser.BrowserScreen
@@ -216,25 +218,46 @@ private fun VideoDownloaderShell(
   val appTabs = AppTab.entries
   var selectedTab by rememberSaveable { mutableStateOf(AppTab.DOWNLOADER) }
   val pagerState = rememberPagerState(initialPage = selectedTab.ordinal, pageCount = { appTabs.size })
+  val isPagerDragged by pagerState.interactionSource.collectIsDraggedAsState()
+  var pendingTapTab by remember { mutableStateOf<AppTab?>(null) }
+
+  LaunchedEffect(isPagerDragged) {
+    if (isPagerDragged) pendingTapTab = null
+  }
 
   // Sync pager when selectedTab changes via bottom bar, BackHandler, deep links, or browser handoff.
   LaunchedEffect(selectedTab) {
     val targetPage = selectedTab.ordinal
-    if (pagerState.currentPage != targetPage) {
-      val distance = kotlin.math.abs(pagerState.currentPage - targetPage)
-      if (distance == 1) {
-        pagerState.animateScrollToPage(targetPage)
-      } else {
-        pagerState.scrollToPage(targetPage)
+    if (pagerState.currentPage != targetPage && !isPagerDragged) {
+      pendingTapTab = selectedTab
+      try {
+        val distance = kotlin.math.abs(pagerState.currentPage - targetPage)
+        if (distance == 1) {
+          pagerState.animateScrollToPage(targetPage)
+        } else {
+          pagerState.scrollToPage(targetPage)
+        }
+      } finally {
+        if (pendingTapTab == selectedTab) {
+          pendingTapTab = null
+        }
       }
     }
   }
 
-  // Sync selectedTab when the user completes a swipe gesture.
-  LaunchedEffect(pagerState.settledPage) {
-    val settledTab = appTabs.getOrNull(pagerState.settledPage) ?: return@LaunchedEffect
-    if (settledTab != selectedTab) {
-      selectedTab = settledTab
+  // Sync selectedTab immediately as swipe crosses midpoint (zero wait for settledPage spring).
+  LaunchedEffect(pagerState.currentPage) {
+    val pageTab = appTabs.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
+    if (pendingTapTab == null && pageTab != selectedTab) {
+      selectedTab = pageTab
+    }
+  }
+
+  val highlightedTab = pendingTapTab ?: appTabs.getOrNull(pagerState.currentPage) ?: selectedTab
+  val selectAppTab: (AppTab) -> Unit = { target ->
+    if (selectedTab != target) {
+      pendingTapTab = target
+      selectedTab = target
     }
   }
   var pendingAction by remember { mutableStateOf<PendingDownloadAction?>(null) }
@@ -297,7 +320,8 @@ private fun VideoDownloaderShell(
       if (result == SnackbarResult.ActionPerformed) {
         if (
           PlayerFormatHelper.supportsInAppPlayback(item.mimeType) ||
-            InAppImageViewerHelper.supportsInAppImageView(item.mimeType, item.fileName)
+            InAppImageViewerHelper.supportsInAppImageView(item.mimeType, item.fileName) ||
+            BookReaderFormat.isReadableItem(item)
         ) {
           pendingInAppOpenItem = item
           selectedTab = AppTab.DOWNLOADER
@@ -470,8 +494,8 @@ private fun VideoDownloaderShell(
       )
       NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
       NavigationBarItem(
-        selected = selectedTab == AppTab.DOWNLOADER,
-        onClick = { selectedTab = AppTab.DOWNLOADER },
+        selected = highlightedTab == AppTab.DOWNLOADER,
+        onClick = { selectAppTab(AppTab.DOWNLOADER) },
         colors = navItemColors,
         icon = {
           BadgedBox(
@@ -487,8 +511,8 @@ private fun VideoDownloaderShell(
         label = { Text(downloaderLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
       NavigationBarItem(
-        selected = selectedTab == AppTab.MUSIC,
-        onClick = { selectedTab = AppTab.MUSIC },
+        selected = highlightedTab == AppTab.MUSIC,
+        onClick = { selectAppTab(AppTab.MUSIC) },
         colors = navItemColors,
         icon = {
           Icon(Icons.Default.MusicNote, contentDescription = musicLabel)
@@ -496,8 +520,8 @@ private fun VideoDownloaderShell(
         label = { Text(musicLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
       NavigationBarItem(
-        selected = selectedTab == AppTab.MOVIES,
-        onClick = { selectedTab = AppTab.MOVIES },
+        selected = highlightedTab == AppTab.MOVIES,
+        onClick = { selectAppTab(AppTab.MOVIES) },
         colors = navItemColors,
         icon = {
           Icon(Icons.Default.Movie, contentDescription = moviesLabel)
@@ -505,8 +529,8 @@ private fun VideoDownloaderShell(
         label = { Text(moviesLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
       NavigationBarItem(
-        selected = selectedTab == AppTab.BOOKS,
-        onClick = { selectedTab = AppTab.BOOKS },
+        selected = highlightedTab == AppTab.BOOKS,
+        onClick = { selectAppTab(AppTab.BOOKS) },
         colors = navItemColors,
         icon = {
           Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = booksLabel)
@@ -514,8 +538,8 @@ private fun VideoDownloaderShell(
         label = { Text(booksLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
       NavigationBarItem(
-        selected = selectedTab == AppTab.BROWSER,
-        onClick = { selectedTab = AppTab.BROWSER },
+        selected = highlightedTab == AppTab.BROWSER,
+        onClick = { selectAppTab(AppTab.BROWSER) },
         colors = navItemColors,
         icon = {
           BadgedBox(
@@ -547,11 +571,13 @@ private fun VideoDownloaderShell(
           .padding(outerPadding)
           .consumeWindowInsets(outerPadding),
     ) {
-      // Disable swipe inside standalone player mode and on BROWSER (so WebView horizontal scroll/zoom never conflicts).
-      // On all other tabs, Compose nested scrolling lets inner LazyRow/horizontalScroll lists consume drags first.
+      // Disable swipe inside standalone player mode and on active Browser web pages (so WebView scroll/zoom never conflicts).
+      // On the Browser start page and all other tabs, swipe switches tabs cleanly while inner lists keep scroll priority.
+      val isBrowserWebPageActive =
+        appTabs.getOrNull(pagerState.currentPage) == AppTab.BROWSER && !browserState.isOnStartPage
       HorizontalPager(
         state = pagerState,
-        userScrollEnabled = !standalonePlayerMode && appTabs.getOrNull(pagerState.currentPage) != AppTab.BROWSER,
+        userScrollEnabled = !standalonePlayerMode && !isBrowserWebPageActive,
         beyondViewportPageCount = 1,
         modifier = Modifier.fillMaxSize(),
       ) { page ->
@@ -671,6 +697,13 @@ private fun VideoDownloaderShell(
               queueErrorMessage = queueSummary.errorMessage,
               onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
               onOpenSettings = { showGlobalSettingsSheet = true },
+              downloadedBooks =
+                remember(mainState.downloadedItems) {
+                  mainState.downloadedItems.filter(BookReaderFormat::isBookLikeItem)
+                },
+              onOpenExternalBook = { book -> openMediaItem(context, book) },
+              onShareBook = { book -> shareMediaItem(context, book) },
+              onDeleteBook = { book -> mainViewModel.deleteSavedItem(book) },
             )
           }
 

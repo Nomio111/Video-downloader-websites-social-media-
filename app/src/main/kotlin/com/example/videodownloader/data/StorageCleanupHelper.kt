@@ -24,12 +24,15 @@ enum class HistoryDateFilter {
 data class StorageBreakdown(
   val videoBytes: Long = 0L,
   val audioBytes: Long = 0L,
+  val booksBytes: Long = 0L,
+  val subtitlesBytes: Long = 0L,
   val otherBytes: Long = 0L,
   val cacheBytes: Long = 0L,
   val totalItems: Int = 0,
+  val subtitleCount: Int = 0,
 ) {
   val totalMediaBytes: Long
-    get() = videoBytes + audioBytes + otherBytes
+    get() = videoBytes + audioBytes + booksBytes + subtitlesBytes + otherBytes
 
   val grandTotalBytes: Long
     get() = totalMediaBytes + cacheBytes
@@ -40,27 +43,71 @@ object StorageCleanupHelper {
   const val MILLIS_PER_DAY = 86_400_000L
   val OLDER_THAN_DAY_OPTIONS: List<Int> = listOf(7, 14, 30, 90)
 
+  private val BOOK_EXTENSIONS = setOf("epub", "pdf", "fb2", "mobi", "azw", "azw3", "djvu", "cbz", "cbr")
+  private val SUBTITLE_EXTENSIONS = setOf("srt", "vtt", "ass", "ssa", "sub", "lrc")
+  private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "avi", "m4v", "ts", "flv")
+  private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "opus", "ogg", "flac", "wav", "aac")
+
+  fun isBookItem(item: DownloadedItem): Boolean {
+    val mime = item.mimeType.lowercase()
+    val ext = item.fileName.substringAfterLast('.', "").lowercase()
+    return mime.contains("epub") ||
+      mime.contains("pdf") ||
+      mime.contains("fictionbook") ||
+      mime.contains("mobipocket") ||
+      mime.contains("x-cbz") ||
+      mime.contains("x-cbr") ||
+      mime.contains("comicbook") ||
+      ext in BOOK_EXTENSIONS
+  }
+
+  fun isSubtitleItem(item: DownloadedItem): Boolean {
+    val mime = item.mimeType.lowercase()
+    val ext = item.fileName.substringAfterLast('.', "").lowercase()
+    return mime.contains("subrip") ||
+      mime == "text/vtt" ||
+      mime.contains("x-ssa") ||
+      mime.contains("x-ass") ||
+      ext in SUBTITLE_EXTENSIONS
+  }
+
+  fun subtitleItems(items: List<DownloadedItem>): List<DownloadedItem> =
+    items.filter(::isSubtitleItem)
+
   fun computeBreakdown(
     items: List<DownloadedItem>,
     cacheBytes: Long,
   ): StorageBreakdown {
     var video = 0L
     var audio = 0L
+    var books = 0L
+    var subtitles = 0L
+    var subtitleCount = 0
     var other = 0L
     items.forEach { item ->
       val size = item.sizeBytes.coerceAtLeast(0L)
+      val mime = item.mimeType.lowercase()
+      val ext = item.fileName.substringAfterLast('.', "").lowercase()
       when {
-        item.mimeType.startsWith("video/") -> video += size
-        item.mimeType.startsWith("audio/") -> audio += size
+        isSubtitleItem(item) -> {
+          subtitles += size
+          subtitleCount++
+        }
+        isBookItem(item) -> books += size
+        mime.startsWith("video/") || ext in VIDEO_EXTENSIONS -> video += size
+        mime.startsWith("audio/") || ext in AUDIO_EXTENSIONS -> audio += size
         else -> other += size
       }
     }
     return StorageBreakdown(
       videoBytes = video,
       audioBytes = audio,
+      booksBytes = books,
+      subtitlesBytes = subtitles,
       otherBytes = other,
       cacheBytes = cacheBytes.coerceAtLeast(0L),
       totalItems = items.size,
+      subtitleCount = subtitleCount,
     )
   }
 

@@ -189,6 +189,7 @@ import com.example.videodownloader.ui.player.InAppMediaPlayerDialog
 import com.example.videodownloader.ui.player.IncomingExternalMedia
 import com.example.videodownloader.ui.player.PlaybackPreferencesStore
 import com.example.videodownloader.ui.player.PlayerFormatHelper
+import com.example.videodownloader.ui.books.BookReaderShortcutHelper
 import com.example.videodownloader.ui.player.PlayerShortcutHelper
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
 import java.io.File
@@ -383,6 +384,9 @@ internal fun EngineSettingsSheet(
   var playerLauncherIconEnabled by remember(context) {
     mutableStateOf(PlayerShortcutHelper.isPlayerLauncherAliasEnabled(context))
   }
+  var readerLauncherIconEnabled by remember(context) {
+    mutableStateOf(BookReaderShortcutHelper.isReaderLauncherAliasEnabled(context))
+  }
   var showStorageCleanupDialog by remember { mutableStateOf(false) }
   var editingOpdsCatalog by remember { mutableStateOf<OpdsCatalogEntry?>(null) }
   var editingCustomSource by remember { mutableStateOf<CustomSearchSource?>(null) }
@@ -401,6 +405,7 @@ internal fun EngineSettingsSheet(
 
   var appearanceExpanded by rememberSaveable { mutableStateOf(true) }
   var playerShortcutExpanded by rememberSaveable { mutableStateOf(false) }
+  var readerShortcutExpanded by rememberSaveable { mutableStateOf(false) }
   var downloadsExpanded by rememberSaveable { mutableStateOf(true) }
   var networkExpanded by rememberSaveable { mutableStateOf(false) }
   var browserExpanded by rememberSaveable { mutableStateOf(false) }
@@ -415,6 +420,12 @@ internal fun EngineSettingsSheet(
     "${state.themeMode.localizedLabel()} • ${state.appLanguage.localizedLabel()}"
   val playerShortcutSummary =
     if (playerLauncherIconEnabled) {
+      stringResource(R.string.settings_player_shortcut_summary_on)
+    } else {
+      stringResource(R.string.settings_player_shortcut_summary_off)
+    }
+  val readerShortcutSummary =
+    if (readerLauncherIconEnabled) {
       stringResource(R.string.settings_player_shortcut_summary_on)
     } else {
       stringResource(R.string.settings_player_shortcut_summary_off)
@@ -640,6 +651,71 @@ internal fun EngineSettingsSheet(
           )
           Spacer(modifier = Modifier.width(8.dp))
           Text(stringResource(R.string.settings_player_pin_shortcut_button))
+        }
+      }
+
+      SettingsAccordionSection(
+        title = stringResource(R.string.settings_reader_shortcut_section),
+        summary = readerShortcutSummary,
+        expanded = readerShortcutExpanded,
+        onToggle = { readerShortcutExpanded = !readerShortcutExpanded },
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = stringResource(R.string.settings_reader_launcher_icon_title),
+              style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+              text = stringResource(R.string.settings_reader_launcher_icon_desc),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = readerLauncherIconEnabled,
+            onCheckedChange = { enabled ->
+              if (BookReaderShortcutHelper.setReaderLauncherAliasEnabled(context, enabled)) {
+                readerLauncherIconEnabled = enabled
+                val msgRes =
+                  if (enabled) {
+                    R.string.reader_launcher_icon_enabled
+                  } else {
+                    R.string.reader_launcher_icon_disabled
+                  }
+                Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+              } else {
+                Toast.makeText(
+                  context,
+                  context.getString(R.string.reader_launcher_icon_failed),
+                  Toast.LENGTH_LONG,
+                ).show()
+              }
+            },
+          )
+        }
+        FilledTonalButton(
+          onClick = { BookReaderShortcutHelper.requestPinReaderShortcutWithToast(context) },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(
+            Icons.AutoMirrored.Filled.AddToHomeScreen,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(stringResource(R.string.settings_reader_pin_shortcut_button))
+        }
+        OutlinedButton(
+          onClick = {
+            context.startActivity(BookReaderShortcutHelper.createOpenReaderIntent(context))
+          },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(stringResource(R.string.books_open_reader_action))
         }
       }
 

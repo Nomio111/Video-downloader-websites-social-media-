@@ -166,7 +166,7 @@ fun CinemaScreen(
         title = stringResource(R.string.title_movies),
         icon = Icons.Default.Movie,
         actions = {
-          IconButton(onClick = { showBookmarksSheet = true }) {
+          IconButton(onClick = { showBookmarksSheet = true }, modifier = Modifier.size(40.dp)) {
             BadgedBox(
               badge = {
                 val badgeNum = if (totalBookmarkUpdates > 0) totalBookmarkUpdates else state.bookmarks.size
@@ -175,7 +175,11 @@ fun CinemaScreen(
                 }
               },
             ) {
-              Icon(Icons.Default.Bookmarks, contentDescription = "Watch later bookmarks")
+              Icon(
+                Icons.Default.Bookmarks,
+                contentDescription = "Watch later bookmarks",
+                modifier = Modifier.size(22.dp),
+              )
             }
           }
           SourcesMenuActionButton(
@@ -194,8 +198,12 @@ fun CinemaScreen(
               )
             },
           )
-          IconButton(onClick = onOpenSettings) {
-            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
+          IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
+            Icon(
+              Icons.Default.Settings,
+              contentDescription = stringResource(R.string.action_settings),
+              modifier = Modifier.size(22.dp),
+            )
           }
         },
       )

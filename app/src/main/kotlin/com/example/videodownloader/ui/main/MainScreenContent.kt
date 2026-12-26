@@ -361,8 +361,6 @@ internal fun MainScreenContent(
   var subLangExpanded by rememberSaveable { mutableStateOf(false) }
   var historySearchExpanded by rememberSaveable { mutableStateOf(false) }
   var nameFolderExpanded by rememberSaveable { mutableStateOf(false) }
-  var storageExpanded by rememberSaveable { mutableStateOf(false) }
-  var showMainStorageCleanupDialog by remember { mutableStateOf(false) }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -609,27 +607,6 @@ internal fun MainScreenContent(
         }
       }
 
-      if (state.downloadedItems.isNotEmpty() || state.cacheSizeBytes > 0L) {
-        item(key = "storage_cleanup_section") {
-          MainStorageCleanupSection(
-            breakdown = state.storageBreakdown,
-            expanded = storageExpanded,
-            isClearingCache = state.isClearingCache,
-            isDownloadingOrPaused = state.isDownloading || state.isPaused,
-            isDeletingBulk = state.isDeletingBulk,
-            onToggleExpanded = { storageExpanded = !storageExpanded },
-            onClearCacheClicked = onClearCacheClicked,
-            onClearSubtitlesClicked = {
-              val subs = StorageCleanupHelper.subtitleItems(state.downloadedItems)
-              if (subs.isNotEmpty()) {
-                onBulkDeleteWithPolicy(subs)
-              }
-            },
-            onOpenCleanupDialog = { showMainStorageCleanupDialog = true },
-          )
-        }
-      }
-
       if (state.downloadedItems.isNotEmpty()) {
         val showSearchBox = historySearchExpanded || state.historySearchQuery.isNotBlank()
         val availableFolders = state.availableHistoryFolders
@@ -768,17 +745,6 @@ internal fun MainScreenContent(
 
       item { Spacer(modifier = Modifier.height(16.dp)) }
     }
-  }
-
-  if (showMainStorageCleanupDialog) {
-    StorageCleanupDialog(
-      items = state.downloadedItems,
-      onConfirmDelete = { toDelete ->
-        showMainStorageCleanupDialog = false
-        onDeleteItemsBulk(toDelete)
-      },
-      onDismiss = { showMainStorageCleanupDialog = false },
-    )
   }
 
   if (showSettingsSheet) {

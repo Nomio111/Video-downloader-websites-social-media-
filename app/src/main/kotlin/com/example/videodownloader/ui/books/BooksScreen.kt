@@ -1,9 +1,5 @@
 package com.example.videodownloader.ui.books
 
-import android.content.Intent
-import android.provider.OpenableColumns
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -93,7 +89,6 @@ import com.example.videodownloader.data.BookFormat
 import com.example.videodownloader.data.BookMetadataClient
 import com.example.videodownloader.data.BookSearchResult
 import com.example.videodownloader.data.BookSource
-import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.MangaChapter
 import com.example.videodownloader.data.MangaChapterLanguageFilter
@@ -132,10 +127,7 @@ fun BooksScreen(
   queueErrorMessage: String? = null,
   onOpenDownloaderTab: () -> Unit = {},
   onOpenSettings: () -> Unit = {},
-  downloadedBooks: List<DownloadedItem> = emptyList(),
-  onOpenExternalBook: (DownloadedItem) -> Unit = {},
-  onShareBook: (DownloadedItem) -> Unit = {},
-  onDeleteBook: (DownloadedItem) -> Unit = {},
+  onOpenBookReader: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -145,70 +137,6 @@ fun BooksScreen(
   var showManageSourcesDialog by remember { mutableStateOf(false) }
   var formatExpanded by rememberSaveable { mutableStateOf(false) }
   var sourceExpanded by rememberSaveable { mutableStateOf(false) }
-  var showMyShelf by rememberSaveable { mutableStateOf(true) }
-
-  val readerStore = remember(context) { BookReaderStore(context) }
-  val readerRevision by readerStore.revision.collectAsStateWithLifecycle()
-  val progressMap = remember(readerStore, readerRevision) { readerStore.loadAllProgress() }
-  val globalBookmarks = remember(readerStore, readerRevision) { readerStore.loadAllGlobalBookmarks() }
-  val importedLocalBooks = remember(readerStore, readerRevision) { readerStore.loadImportedLocalBooks() }
-  val allShelfBooks =
-    remember(downloadedBooks, importedLocalBooks) {
-      val downloadedUris = downloadedBooks.mapTo(HashSet()) { it.contentUri }
-      val importedItems =
-        importedLocalBooks
-          .filterNot { it.uri in downloadedUris }
-          .map { local ->
-            DownloadedItem(
-              id = "local_book:${local.uri}",
-              fileName = local.fileName,
-              contentUri = local.uri,
-              mimeType = local.mimeType,
-              sizeBytes = local.sizeBytes,
-              dateAddedMs = local.addedAtMs,
-            )
-          }
-      importedItems + downloadedBooks
-    }
-  var activeReaderBook by remember { mutableStateOf<Pair<DownloadedItem, Int?>?>(null) }
-
-  val pickLocalBookLauncher =
-    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-      if (uri != null) {
-        runCatching {
-          context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        var displayName = uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { "book" }
-        var sizeBytes = 0L
-        runCatching {
-          context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-              c.getString(0)?.takeIf { it.isNotBlank() }?.let { displayName = it }
-              if (!c.isNull(1)) sizeBytes = c.getLong(1)
-            }
-          }
-        }
-        val mime = context.contentResolver.getType(uri).orEmpty()
-        val imported =
-          ImportedLocalBook(
-            uri = uri.toString(),
-            fileName = displayName,
-            mimeType = mime,
-            sizeBytes = sizeBytes,
-            addedAtMs = System.currentTimeMillis(),
-          )
-        readerStore.addImportedLocalBook(imported)
-        activeReaderBook =
-          DownloadedItem(
-            id = "local_book:${imported.uri}",
-            fileName = imported.fileName,
-            contentUri = imported.uri,
-            mimeType = imported.mimeType,
-            sizeBytes = imported.sizeBytes,
-            dateAddedMs = imported.addedAtMs,
-          ) to null
-      }
-    }
 
   val appPrefs = remember(context) { (context.applicationContext as? VideoDownloaderApp)?.preferences }
   val sourcesRevision by (appPrefs?.sourcesRevisionFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsStateWithLifecycle()
@@ -237,7 +165,14 @@ fun BooksScreen(
         title = stringResource(R.string.title_books),
         icon = androidx.compose.material.icons.Icons.AutoMirrored.Filled.MenuBook,
         actions = {
-          IconButton(onClick = { showBookmarksSheet = true }) {
+          IconButton(onClick = onOpenBookReader, modifier = Modifier.size(40.dp)) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.MenuBook,
+              contentDescription = stringResource(R.string.books_open_reader_action),
+              modifier = Modifier.size(22.dp),
+            )
+          }
+          IconButton(onClick = { showBookmarksSheet = true }, modifier = Modifier.size(40.dp)) {
             BadgedBox(
               badge = {
                 val badgeNum = if (totalBookmarkUpdates > 0) totalBookmarkUpdates else state.bookmarks.size
@@ -246,7 +181,11 @@ fun BooksScreen(
                 }
               },
             ) {
-              Icon(Icons.Default.Bookmarks, contentDescription = "Read later bookmarks")
+              Icon(
+                Icons.Default.Bookmarks,
+                contentDescription = "Read later bookmarks",
+                modifier = Modifier.size(22.dp),
+              )
             }
           }
           SourcesMenuActionButton(
@@ -263,82 +202,21 @@ fun BooksScreen(
               )
             },
           )
-          IconButton(onClick = onOpenSettings) {
-            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
+          IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
+            Icon(
+              Icons.Default.Settings,
+              contentDescription = stringResource(R.string.action_settings),
+              modifier = Modifier.size(22.dp),
+            )
           }
         },
       )
     },
   ) { innerPadding ->
-    Column(
+    LazyColumn(
       modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Spacer(modifier = Modifier.height(2.dp))
-      BooksModePillTabs(
-        showingShelf = showMyShelf,
-        shelfCount = allShelfBooks.size,
-        onSelectShelf = { showMyShelf = true },
-        onSelectSearch = { showMyShelf = false },
-      )
-      if (showMyShelf) {
-        MyBooksShelfSection(
-          items = allShelfBooks,
-          progressMap = progressMap,
-          globalBookmarks = globalBookmarks,
-          onOpenBook = { book, pageOverride ->
-            if (BookReaderFormat.isReadableItem(book)) {
-              activeReaderBook = book to pageOverride
-            } else {
-              onOpenExternalBook(book)
-            }
-          },
-          onOpenExternal = onOpenExternalBook,
-          onShareBook = onShareBook,
-          onDeleteBook = { book ->
-            if (book.id.startsWith("local_book:")) {
-              readerStore.removeImportedLocalBook(book.contentUri)
-            } else {
-              onDeleteBook(book)
-            }
-          },
-          onToggleFavorite = { book ->
-            val key = BookShelfHelper.buildBookKey(book.id, book.contentUri, book.fileName)
-            readerStore.toggleFavorite(key, book.fileName, book.contentUri)
-          },
-          onSetStatus = { book, status ->
-            val key = BookShelfHelper.buildBookKey(book.id, book.contentUri, book.fileName)
-            readerStore.setStatus(key, book.fileName, book.contentUri, status)
-          },
-          onSetCollection = { book, collection ->
-            val key = BookShelfHelper.buildBookKey(book.id, book.contentUri, book.fileName)
-            readerStore.setCollection(key, book.fileName, book.contentUri, collection)
-          },
-          onRemoveGlobalBookmark = { gb ->
-            readerStore.removeBookmark(gb.bookKey, gb.bookmark.id)
-          },
-          onPickLocalBook = {
-            pickLocalBookLauncher.launch(
-              arrayOf(
-                "application/pdf",
-                "application/epub+zip",
-                "application/vnd.comicbook+zip",
-                "application/x-cbz",
-                "application/x-fictionbook+xml",
-                "application/zip",
-                "text/plain",
-                "application/octet-stream",
-              ),
-            )
-          },
-          onSwitchToSearch = { showMyShelf = false },
-          modifier = Modifier.weight(1f),
-        )
-      } else {
-      LazyColumn(
-        modifier = Modifier.weight(1f).fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
       item { Spacer(modifier = Modifier.height(4.dp)) }
 
       item {
@@ -625,19 +503,7 @@ fun BooksScreen(
       }
 
       item { Spacer(modifier = Modifier.height(16.dp)) }
-      }
-      }
     }
-  }
-
-  activeReaderBook?.let { (book, pageOverride) ->
-    BookReaderDialog(
-      item = book,
-      store = readerStore,
-      initialPageOverride = pageOverride,
-      onOpenExternal = { onOpenExternalBook(book) },
-      onDismiss = { activeReaderBook = null },
-    )
   }
 
   if (showManageSourcesDialog && appPrefs != null) {

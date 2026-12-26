@@ -64,10 +64,14 @@ fun SourcesMenuActionButton(
   val hiddenItems = allSources.filter { it.enumName in hiddenNames }
 
   Box {
-    IconButton(onClick = { expanded = true }) {
+    IconButton(
+      onClick = { expanded = true },
+      modifier = Modifier.size(40.dp),
+    ) {
       Icon(
         Icons.Default.MoreVert,
         contentDescription = stringResource(R.string.sources_manage_title),
+        modifier = Modifier.size(22.dp),
       )
     }
     DropdownMenu(

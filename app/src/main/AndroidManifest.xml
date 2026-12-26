@@ -107,6 +107,48 @@
             </intent-filter>
         </activity-alias>
 
+        <activity
+            android:name=".StandaloneBookReaderActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden|uiMode|density|fontScale|navigation"
+            android:exported="true"
+            android:icon="@drawable/ic_book_reader_shortcut"
+            android:label="@string/reader_shortcut_label"
+            android:launchMode="singleTask"
+            android:roundIcon="@drawable/ic_book_reader_shortcut"
+            android:taskAffinity="${applicationId}.reader"
+            android:theme="@style/Theme.VideoDownloader.Reader">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/x-fictionbook+xml" />
+                <data android:mimeType="application/fb2+xml" />
+                <data android:mimeType="application/x-fb2" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/x-comicbook+zip" />
+                <data android:mimeType="application/x-cbz" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <activity-alias
+            android:name=".BookReaderLauncherAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_book_reader_shortcut"
+            android:label="@string/reader_shortcut_label"
+            android:roundIcon="@drawable/ic_book_reader_shortcut"
+            android:targetActivity=".StandaloneBookReaderActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <service
             android:name=".service.DownloadService"
             android:exported="false"

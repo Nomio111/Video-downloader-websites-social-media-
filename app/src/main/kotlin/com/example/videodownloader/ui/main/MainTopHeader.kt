@@ -187,7 +187,8 @@ internal fun MainTopHeader(
           modifier =
             Modifier
               .fillMaxWidth()
-              .padding(horizontal = 14.dp, vertical = 10.dp),
+              .height(com.example.videodownloader.ui.common.KAWAII_HEADER_ROW_HEIGHT)
+              .padding(horizontal = 14.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {

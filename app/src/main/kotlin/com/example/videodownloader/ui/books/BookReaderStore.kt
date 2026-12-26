@@ -2,102 +2,132 @@ package com.example.videodownloader.ui.books
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Pure SharedPreferences JSON store for the built-in book & manga reader:
- * remembers last page, reading status, favorites, collections, bookmarks/notes,
- * imported local files, and ReadEra-style display preferences.
+ * Thread-safe SharedPreferences store for the built-in book & manga reader.
+ * Uses a process-wide lock and revision [StateFlow] so updates from [MainActivity] and
+ * [com.example.videodownloader.StandaloneBookReaderActivity] stay in sync.
  */
 class BookReaderStore(context: Context) {
   private val prefs: SharedPreferences =
     context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-  private val _revision = MutableStateFlow(0L)
-  val revision: StateFlow<Long> = _revision.asStateFlow()
+  val revision: StateFlow<Long> = sharedRevision.asStateFlow()
 
   private fun bumpRevision() {
-    _revision.value = _revision.value + 1L
+    sharedRevision.update { it + 1L }
   }
 
   fun loadSettings(): BookReaderSettings =
-    BookReaderSettings(
-      theme = ReadingTheme.fromCode(prefs.getInt(KEY_THEME, ReadingTheme.DAY.code)),
-      pageMode = ReaderPageMode.fromCode(prefs.getInt(KEY_PAGE_MODE, ReaderPageMode.PAGED_LTR.code)),
-      mangaDefaultRtl = prefs.getBoolean(KEY_MANGA_DEFAULT_RTL, true),
-      autoCropMargins = prefs.getBoolean(KEY_AUTO_CROP, false),
-      fontSizeSp = prefs.getInt(KEY_FONT_SIZE_SP, 18).coerceIn(12, 32),
-      lineHeightMultiplier = prefs.getFloat(KEY_LINE_HEIGHT, 1.45f).coerceIn(1.15f, 2.1f),
-      horizontalMarginDp = prefs.getInt(KEY_MARGIN_DP, 18).coerceIn(6, 40),
-      fontFamily = ReaderFontFamily.fromCode(prefs.getInt(KEY_FONT_FAMILY, ReaderFontFamily.SERIF.code)),
-      boldText = prefs.getBoolean(KEY_BOLD_TEXT, false),
-      keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, true),
-      volumeKeysFlip = prefs.getBoolean(KEY_VOLUME_KEYS_FLIP, true),
-      orientationMode =
-        ReaderOrientationMode.fromCode(prefs.getInt(KEY_ORIENTATION, ReaderOrientationMode.AUTO.code)),
-      brightnessOverride = prefs.getFloat(KEY_BRIGHTNESS, -1f),
-      ttsSpeed = prefs.getFloat(KEY_TTS_SPEED, 1.0f).coerceIn(0.6f, 2.2f),
-    )
+    synchronized(storeLock) {
+      val rawBrightness = prefs.getFloat(KEY_BRIGHTNESS, -1f)
+      val safeBrightness = if (rawBrightness < 0f) -1f else rawBrightness.coerceIn(0.05f, 1f)
+      BookReaderSettings(
+        theme = ReadingTheme.fromCode(prefs.getInt(KEY_THEME, ReadingTheme.DAY.code)),
+        pageMode = ReaderPageMode.fromCode(prefs.getInt(KEY_PAGE_MODE, ReaderPageMode.PAGED_LTR.code)),
+        mangaDefaultRtl = prefs.getBoolean(KEY_MANGA_DEFAULT_RTL, true),
+        autoCropMargins = prefs.getBoolean(KEY_AUTO_CROP, false),
+        fontSizeSp = prefs.getInt(KEY_FONT_SIZE_SP, 18).coerceIn(12, 32),
+        lineHeightMultiplier = prefs.getFloat(KEY_LINE_HEIGHT, 1.45f).coerceIn(1.15f, 2.1f),
+        horizontalMarginDp = prefs.getInt(KEY_MARGIN_DP, 18).coerceIn(6, 40),
+        fontFamily = ReaderFontFamily.fromCode(prefs.getInt(KEY_FONT_FAMILY, ReaderFontFamily.SERIF.code)),
+        boldText = prefs.getBoolean(KEY_BOLD_TEXT, false),
+        keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, true),
+        volumeKeysFlip = prefs.getBoolean(KEY_VOLUME_KEYS_FLIP, true),
+        orientationMode =
+          ReaderOrientationMode.fromCode(prefs.getInt(KEY_ORIENTATION, ReaderOrientationMode.AUTO.code)),
+        brightnessOverride = safeBrightness,
+        ttsSpeed = prefs.getFloat(KEY_TTS_SPEED, 1.0f).coerceIn(0.6f, 2.2f),
+      )
+    }
 
   fun saveSettings(settings: BookReaderSettings) {
-    prefs.edit()
-      .putInt(KEY_THEME, settings.theme.code)
-      .putInt(KEY_PAGE_MODE, settings.pageMode.code)
-      .putBoolean(KEY_MANGA_DEFAULT_RTL, settings.mangaDefaultRtl)
-      .putBoolean(KEY_AUTO_CROP, settings.autoCropMargins)
-      .putInt(KEY_FONT_SIZE_SP, settings.fontSizeSp.coerceIn(12, 32))
-      .putFloat(KEY_LINE_HEIGHT, settings.lineHeightMultiplier.coerceIn(1.15f, 2.1f))
-      .putInt(KEY_MARGIN_DP, settings.horizontalMarginDp.coerceIn(6, 40))
-      .putInt(KEY_FONT_FAMILY, settings.fontFamily.code)
-      .putBoolean(KEY_BOLD_TEXT, settings.boldText)
-      .putBoolean(KEY_KEEP_SCREEN_ON, settings.keepScreenOn)
-      .putBoolean(KEY_VOLUME_KEYS_FLIP, settings.volumeKeysFlip)
-      .putInt(KEY_ORIENTATION, settings.orientationMode.code)
-      .putFloat(KEY_BRIGHTNESS, settings.brightnessOverride)
-      .putFloat(KEY_TTS_SPEED, settings.ttsSpeed.coerceIn(0.6f, 2.2f))
-      .apply()
+    val safeBrightness = if (settings.brightnessOverride < 0f) -1f else settings.brightnessOverride.coerceIn(0.05f, 1f)
+    synchronized(storeLock) {
+      prefs.edit()
+        .putInt(KEY_THEME, settings.theme.code)
+        .putInt(KEY_PAGE_MODE, settings.pageMode.code)
+        .putBoolean(KEY_MANGA_DEFAULT_RTL, settings.mangaDefaultRtl)
+        .putBoolean(KEY_AUTO_CROP, settings.autoCropMargins)
+        .putInt(KEY_FONT_SIZE_SP, settings.fontSizeSp.coerceIn(12, 32))
+        .putFloat(KEY_LINE_HEIGHT, settings.lineHeightMultiplier.coerceIn(1.15f, 2.1f))
+        .putInt(KEY_MARGIN_DP, settings.horizontalMarginDp.coerceIn(6, 40))
+        .putInt(KEY_FONT_FAMILY, settings.fontFamily.code)
+        .putBoolean(KEY_BOLD_TEXT, settings.boldText)
+        .putBoolean(KEY_KEEP_SCREEN_ON, settings.keepScreenOn)
+        .putBoolean(KEY_VOLUME_KEYS_FLIP, settings.volumeKeysFlip)
+        .putInt(KEY_ORIENTATION, settings.orientationMode.code)
+        .putFloat(KEY_BRIGHTNESS, safeBrightness)
+        .putFloat(KEY_TTS_SPEED, settings.ttsSpeed.coerceIn(0.6f, 2.2f))
+        .apply()
+    }
     bumpRevision()
   }
 
-  fun loadAllProgress(): Map<String, BookReadingProgress> {
-    val raw = prefs.getString(KEY_PROGRESS_JSON, null) ?: return emptyMap()
-    return decodeProgressMap(raw)
-  }
+  fun loadAllProgress(): Map<String, BookReadingProgress> =
+    synchronized(storeLock) {
+      val raw = prefs.getString(KEY_PROGRESS_DATA, null) ?: return@synchronized emptyMap()
+      decodeProgressMap(raw)
+    }
 
   fun loadProgress(key: String): BookReadingProgress? = loadAllProgress()[key]
 
+  /**
+   * Saves reading position. Avoids clobbering an explicit [ReadingStatus.TO_READ] or
+   * [ReadingStatus.READ] status when a book is merely opened without advancing a page.
+   */
   fun savePageProgress(
     key: String,
     fileName: String,
     contentUri: String,
     pageIndex: Int,
     totalPages: Int,
+    userNavigated: Boolean = true,
   ) {
-    val map = loadAllProgress().toMutableMap()
-    val prev = map[key]
-    val safeTotal = totalPages.coerceAtLeast(0)
-    val safePage = if (safeTotal > 0) pageIndex.coerceIn(0, safeTotal - 1) else pageIndex.coerceAtLeast(0)
-    val autoStatus =
-      when {
-        safeTotal > 0 && safePage >= safeTotal - 1 -> ReadingStatus.READ
-        prev?.status == ReadingStatus.NONE || prev?.status == ReadingStatus.TO_READ || prev == null ->
-          ReadingStatus.READING
-        else -> prev.status
+    synchronized(storeLock) {
+      val map = loadAllProgressUnlocked().toMutableMap()
+      val prev = map[key]
+      val safeTotal = totalPages.coerceAtLeast(0)
+      val safePage = if (safeTotal > 0) pageIndex.coerceIn(0, safeTotal - 1) else pageIndex.coerceAtLeast(0)
+      val prevStatus = prev?.status ?: ReadingStatus.NONE
+      val reachedEnd = safeTotal > 1 && safePage >= safeTotal - 1
+      val nextStatus =
+        when {
+          !userNavigated -> prevStatus
+          reachedEnd -> ReadingStatus.READ
+          prevStatus == ReadingStatus.NONE -> ReadingStatus.READING
+          prevStatus == ReadingStatus.TO_READ && safePage > 0 -> ReadingStatus.READING
+          else -> prevStatus
+        }
+      map[key] =
+        (prev ?: BookReadingProgress(key = key)).copy(
+          fileName = fileName.ifBlank { prev?.fileName.orEmpty() },
+          contentUri = contentUri.ifBlank { prev?.contentUri.orEmpty() },
+          lastPage = safePage,
+          totalPages = if (safeTotal > 0) safeTotal else prev?.totalPages ?: 0,
+          lastReadAtMs = System.currentTimeMillis(),
+          status = nextStatus,
+        )
+      persistProgressMapUnlocked(map)
+    }
+    bumpRevision()
+  }
+
+  fun removeProgress(key: String) {
+    synchronized(storeLock) {
+      val map = loadAllProgressUnlocked().toMutableMap()
+      if (map.remove(key) != null) {
+        persistProgressMapUnlocked(map)
+        bumpRevision()
       }
-    map[key] =
-      (prev ?: BookReadingProgress(key = key)).copy(
-        fileName = fileName.ifBlank { prev?.fileName.orEmpty() },
-        contentUri = contentUri.ifBlank { prev?.contentUri.orEmpty() },
-        lastPage = safePage,
-        totalPages = if (safeTotal > 0) safeTotal else prev?.totalPages ?: 0,
-        lastReadAtMs = System.currentTimeMillis(),
-        status = autoStatus,
-      )
-    persistProgressMap(map)
+    }
   }
 
   fun setStatus(
@@ -106,15 +136,18 @@ class BookReaderStore(context: Context) {
     contentUri: String,
     status: ReadingStatus,
   ) {
-    val map = loadAllProgress().toMutableMap()
-    val prev = map[key]
-    map[key] =
-      (prev ?: BookReadingProgress(key = key)).copy(
-        fileName = fileName.ifBlank { prev?.fileName.orEmpty() },
-        contentUri = contentUri.ifBlank { prev?.contentUri.orEmpty() },
-        status = status,
-      )
-    persistProgressMap(map)
+    synchronized(storeLock) {
+      val map = loadAllProgressUnlocked().toMutableMap()
+      val prev = map[key]
+      map[key] =
+        (prev ?: BookReadingProgress(key = key)).copy(
+          fileName = fileName.ifBlank { prev?.fileName.orEmpty() },
+          contentUri = contentUri.ifBlank { prev?.contentUri.orEmpty() },
+          status = status,
+        )
+      persistProgressMapUnlocked(map)
+    }
+    bumpRevision()
   }
 
   fun toggleFavorite(
@@ -122,16 +155,20 @@ class BookReaderStore(context: Context) {
     fileName: String,
     contentUri: String,
   ): Boolean {
-    val map = loadAllProgress().toMutableMap()
-    val prev = map[key]
-    val nextFav = !(prev?.isFavorite ?: false)
-    map[key] =
-      (prev ?: BookReadingProgress(key = key)).copy(
-        fileName = fileName.ifBlank { prev?.fileName.orEmpty() },
-        contentUri = contentUri.ifBlank { prev?.contentUri.orEmpty() },
-        isFavorite = nextFav,
-      )
-    persistProgressMap(map)
+    val nextFav: Boolean
+    synchronized(storeLock) {
+      val map = loadAllProgressUnlocked().toMutableMap()
+      val prev = map[key]
+      nextFav = !(prev?.isFavorite ?: false)
+      map[key] =
+        (prev ?: BookReadingProgress(key = key)).copy(
+          fileName = fileName.ifBlank { prev?.fileName.orEmpty() },
+          contentUri = contentUri.ifBlank { prev?.contentUri.orEmpty() },
+          isFavorite = nextFav,
+        )
+      persistProgressMapUnlocked(map)
+    }
+    bumpRevision()
     return nextFav
   }
 
@@ -141,15 +178,18 @@ class BookReaderStore(context: Context) {
     contentUri: String,
     collection: String,
   ) {
-    val map = loadAllProgress().toMutableMap()
-    val prev = map[key]
-    map[key] =
-      (prev ?: BookReadingProgress(key = key)).copy(
-        fileName = fileName.ifBlank { prev?.fileName.orEmpty() },
-        contentUri = contentUri.ifBlank { prev?.contentUri.orEmpty() },
-        collection = collection.trim(),
-      )
-    persistProgressMap(map)
+    synchronized(storeLock) {
+      val map = loadAllProgressUnlocked().toMutableMap()
+      val prev = map[key]
+      map[key] =
+        (prev ?: BookReadingProgress(key = key)).copy(
+          fileName = fileName.ifBlank { prev?.fileName.orEmpty() },
+          contentUri = contentUri.ifBlank { prev?.contentUri.orEmpty() },
+          collection = collection.trim(),
+        )
+      persistProgressMapUnlocked(map)
+    }
+    bumpRevision()
   }
 
   fun addBookmark(
@@ -160,41 +200,51 @@ class BookReaderStore(context: Context) {
     chapterTitle: String,
     note: String,
   ): BookBookmark {
-    val map = loadAllProgress().toMutableMap()
-    val prev = map[key] ?: BookReadingProgress(key = key, fileName = fileName, contentUri = contentUri)
     val bm =
       BookBookmark(
-        id = "${System.currentTimeMillis()}_$pageIndex",
+        id = UUID.randomUUID().toString(),
         pageIndex = pageIndex.coerceAtLeast(0),
         chapterTitle = chapterTitle.trim(),
         note = note.trim(),
         createdAtMs = System.currentTimeMillis(),
       )
-    val nextList = (prev.bookmarks + bm).sortedBy { it.pageIndex }
-    map[key] =
-      prev.copy(
-        fileName = fileName.ifBlank { prev.fileName },
-        contentUri = contentUri.ifBlank { prev.contentUri },
-        bookmarks = nextList,
-      )
-    persistProgressMap(map)
+    synchronized(storeLock) {
+      val map = loadAllProgressUnlocked().toMutableMap()
+      val prev = map[key] ?: BookReadingProgress(key = key, fileName = fileName, contentUri = contentUri)
+      val nextList = (prev.bookmarks + bm).sortedBy { it.pageIndex }
+      map[key] =
+        prev.copy(
+          fileName = fileName.ifBlank { prev.fileName },
+          contentUri = contentUri.ifBlank { prev.contentUri },
+          bookmarks = nextList,
+        )
+      persistProgressMapUnlocked(map)
+    }
+    bumpRevision()
     return bm
   }
 
   fun removeBookmark(key: String, bookmarkId: String) {
-    val map = loadAllProgress().toMutableMap()
-    val prev = map[key] ?: return
-    map[key] = prev.copy(bookmarks = prev.bookmarks.filterNot { it.id == bookmarkId })
-    persistProgressMap(map)
+    synchronized(storeLock) {
+      val map = loadAllProgressUnlocked().toMutableMap()
+      val prev = map[key] ?: return
+      map[key] = prev.copy(bookmarks = prev.bookmarks.filterNot { it.id == bookmarkId })
+      persistProgressMapUnlocked(map)
+    }
+    bumpRevision()
   }
 
   fun loadAllGlobalBookmarks(): List<GlobalBookBookmark> =
     loadAllProgress().values
       .flatMap { prog ->
+        val friendlyTitle =
+          prog.fileName.substringBeforeLast('.').ifBlank {
+            prog.contentUri.substringAfterLast('/').substringBefore('?').ifBlank { "Book" }
+          }
         prog.bookmarks.map { bm ->
           GlobalBookBookmark(
             bookKey = prog.key,
-            bookTitle = prog.fileName.ifBlank { prog.key },
+            bookTitle = friendlyTitle,
             contentUri = prog.contentUri,
             bookmark = bm,
           )
@@ -202,7 +252,42 @@ class BookReaderStore(context: Context) {
       }
       .sortedByDescending { it.bookmark.createdAtMs }
 
-  fun loadImportedLocalBooks(): List<ImportedLocalBook> {
+  fun loadImportedLocalBooks(): List<ImportedLocalBook> =
+    synchronized(storeLock) { loadImportedLocalBooksUnlocked() }
+
+  fun addImportedLocalBook(book: ImportedLocalBook) {
+    synchronized(storeLock) {
+      val existing = loadImportedLocalBooksUnlocked().filterNot { it.uri == book.uri }
+      val next = (listOf(book) + existing).take(MAX_IMPORTED_BOOKS)
+      persistImportedLocalBooksUnlocked(next)
+    }
+    bumpRevision()
+  }
+
+  fun removeImportedLocalBook(uri: String, removeAssociatedProgress: Boolean = true) {
+    synchronized(storeLock) {
+      val next = loadImportedLocalBooksUnlocked().filterNot { it.uri == uri }
+      persistImportedLocalBooksUnlocked(next)
+      if (removeAssociatedProgress) {
+        val map = loadAllProgressUnlocked().toMutableMap()
+        if (map.remove("uri:${uri.trim()}") != null) {
+          persistProgressMapUnlocked(map)
+        }
+      }
+    }
+    bumpRevision()
+  }
+
+  private fun loadAllProgressUnlocked(): Map<String, BookReadingProgress> {
+    val raw = prefs.getString(KEY_PROGRESS_DATA, null) ?: return emptyMap()
+    return decodeProgressMap(raw)
+  }
+
+  private fun persistProgressMapUnlocked(map: Map<String, BookReadingProgress>) {
+    prefs.edit().putString(KEY_PROGRESS_DATA, encodeProgressMap(map)).apply()
+  }
+
+  private fun loadImportedLocalBooksUnlocked(): List<ImportedLocalBook> {
     val raw = prefs.getString(KEY_IMPORTED_LOCAL, null) ?: return emptyList()
     return runCatching {
       val arr = JSONArray(raw)
@@ -226,11 +311,9 @@ class BookReaderStore(context: Context) {
     }.getOrDefault(emptyList())
   }
 
-  fun addImportedLocalBook(book: ImportedLocalBook) {
-    val existing = loadImportedLocalBooks().filterNot { it.uri == book.uri }
-    val next = listOf(book) + existing
+  private fun persistImportedLocalBooksUnlocked(list: List<ImportedLocalBook>) {
     val arr = JSONArray()
-    next.take(200).forEach { entry ->
+    list.forEach { entry ->
       arr.put(
         JSONObject()
           .put("uri", entry.uri)
@@ -241,32 +324,12 @@ class BookReaderStore(context: Context) {
       )
     }
     prefs.edit().putString(KEY_IMPORTED_LOCAL, arr.toString()).apply()
-    bumpRevision()
-  }
-
-  fun removeImportedLocalBook(uri: String) {
-    val next = loadImportedLocalBooks().filterNot { it.uri == uri }
-    val arr = JSONArray()
-    next.forEach { entry ->
-      arr.put(
-        JSONObject()
-          .put("uri", entry.uri)
-          .put("name", entry.fileName)
-          .put("mime", entry.mimeType)
-          .put("size", entry.sizeBytes)
-          .put("addedAt", entry.addedAtMs),
-      )
-    }
-    prefs.edit().putString(KEY_IMPORTED_LOCAL, arr.toString()).apply()
-    bumpRevision()
-  }
-
-  private fun persistProgressMap(map: Map<String, BookReadingProgress>) {
-    prefs.edit().putString(KEY_PROGRESS_JSON, encodeProgressMap(map)).apply()
-    bumpRevision()
   }
 
   companion object {
+    private val storeLock = Any()
+    private val sharedRevision = MutableStateFlow(0L)
+    private const val MAX_IMPORTED_BOOKS = 200
     private const val PREFS_NAME = "book_reader_prefs"
     private const val KEY_THEME = "theme"
     private const val KEY_PAGE_MODE = "page_mode"
@@ -282,7 +345,7 @@ class BookReaderStore(context: Context) {
     private const val KEY_ORIENTATION = "orientation_mode"
     private const val KEY_BRIGHTNESS = "brightness_override"
     private const val KEY_TTS_SPEED = "tts_speed"
-    private const val KEY_PROGRESS_JSON = "progress_map_v2"
+    private const val KEY_PROGRESS_DATA = "progress_map_v2"
     private const val KEY_IMPORTED_LOCAL = "imported_local_books_json"
 
     private fun esc(s: String): String =

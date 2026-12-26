@@ -9,6 +9,12 @@
         <item name="android:navigationBarColor">@color/player_splash_bg</item>
     </style>
 
+    <style name="Theme.VideoDownloader.Reader" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/reader_splash_bg</item>
+        <item name="android:statusBarColor">@color/reader_splash_bg</item>
+        <item name="android:navigationBarColor">@color/reader_splash_bg</item>
+    </style>
+
     <style name="Theme.VideoDownloader.Transparent" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

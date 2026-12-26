@@ -187,6 +187,7 @@ import com.example.videodownloader.ui.player.ExternalMediaResolver
 import com.example.videodownloader.ui.books.BookReaderDialog
 import com.example.videodownloader.ui.books.BookReaderFormat
 import com.example.videodownloader.ui.books.BookReaderStore
+import com.example.videodownloader.ui.books.BookShelfHelper
 import com.example.videodownloader.ui.player.InAppImageViewerDialog
 import com.example.videodownloader.ui.player.InAppImageViewerHelper
 import com.example.videodownloader.ui.player.InAppMediaPlayerDialog
@@ -917,12 +918,14 @@ fun MainScreen(
   }
 
   activeBookItem?.let { book ->
-    BookReaderDialog(
-      item = book,
-      store = bookReaderStore,
-      onOpenExternal = { openMediaItem(context, book) },
-      onDismiss = { activeBookItem = null },
-    )
+    androidx.compose.runtime.key(BookShelfHelper.buildBookKey(book.id, book.contentUri, book.fileName)) {
+      BookReaderDialog(
+        item = book,
+        store = bookReaderStore,
+        onOpenExternal = { openMediaItem(context, book) },
+        onDismiss = { activeBookItem = null },
+      )
+    }
   }
 
   pendingDeleteItem?.let { item ->

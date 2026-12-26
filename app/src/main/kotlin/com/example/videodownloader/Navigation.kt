@@ -67,6 +67,7 @@ import com.example.videodownloader.data.DownloadOrigin
 import com.example.videodownloader.data.DownloadRequestOptions
 import com.example.videodownloader.data.HttpMediaProbeClient
 import com.example.videodownloader.ui.books.BookReaderFormat
+import com.example.videodownloader.ui.books.BookReaderShortcutHelper
 import com.example.videodownloader.ui.books.BooksScreen
 import com.example.videodownloader.ui.books.BooksViewModel
 import com.example.videodownloader.ui.browser.BrowserScreen
@@ -697,13 +698,9 @@ private fun VideoDownloaderShell(
               queueErrorMessage = queueSummary.errorMessage,
               onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
               onOpenSettings = { showGlobalSettingsSheet = true },
-              downloadedBooks =
-                remember(mainState.downloadedItems) {
-                  mainState.downloadedItems.filter(BookReaderFormat::isBookLikeItem)
-                },
-              onOpenExternalBook = { book -> openMediaItem(context, book) },
-              onShareBook = { book -> shareMediaItem(context, book) },
-              onDeleteBook = { book -> mainViewModel.deleteSavedItem(book) },
+              onOpenBookReader = {
+                context.startActivity(BookReaderShortcutHelper.createOpenReaderIntent(context))
+              },
             )
           }
 

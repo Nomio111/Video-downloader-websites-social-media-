@@ -23,7 +23,7 @@ enum class BookReaderFormat(val badge: String) {
   companion object {
     fun detect(fileName: String, mimeType: String): BookReaderFormat {
       val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-      val mime = mimeType.lowercase(Locale.ROOT)
+      val mime = mimeType.substringBefore(';').trim().lowercase(Locale.ROOT)
       return when {
         ext == "pdf" || mime == "application/pdf" -> PDF
         ext == "cbz" || mime.contains("comicbook+zip") || mime == "application/x-cbz" -> CBZ
@@ -39,7 +39,7 @@ enum class BookReaderFormat(val badge: String) {
 
     fun isBookLikeItem(item: DownloadedItem): Boolean {
       val ext = item.fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-      val mime = item.mimeType.lowercase(Locale.ROOT)
+      val mime = item.mimeType.substringBefore(';').trim().lowercase(Locale.ROOT)
       return detect(item.fileName, item.mimeType).isSupported ||
         ext in setOf("mobi", "azw", "azw3", "djvu", "cbr", "rtf", "doc", "docx") ||
         mime.contains("mobipocket") ||
@@ -277,7 +277,7 @@ object BookShelfHelper {
         }
         when (filter) {
           BookShelfFilter.ALL -> true
-          BookShelfFilter.READING -> prog?.status == ReadingStatus.READING || (prog != null && prog.lastPage > 0 && prog.status != ReadingStatus.READ)
+          BookShelfFilter.READING -> prog?.status == ReadingStatus.READING
           BookShelfFilter.TO_READ -> prog?.status == ReadingStatus.TO_READ
           BookShelfFilter.READ -> prog?.status == ReadingStatus.READ
           BookShelfFilter.FAVORITES -> prog?.isFavorite == true
@@ -332,6 +332,8 @@ object BookShelfHelper {
       val rowOffset = y * width
       for (x in 0 until width) {
         val color = samplePixels[rowOffset + x]
+        val a = (color ushr 24) and 0xFF
+        if (a < 16) continue
         val r = (color shr 16) and 0xFF
         val g = (color shr 8) and 0xFF
         val b = color and 0xFF

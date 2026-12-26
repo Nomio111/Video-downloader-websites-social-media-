@@ -6,7 +6,10 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.LruCache
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -25,14 +28,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -61,16 +67,15 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -103,12 +108,15 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.videodownloader.R
 import com.example.videodownloader.data.DownloadedItem
+import java.io.Closeable
+import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
-import kotlin.math.roundToInt
 
 private val NIGHT_INVERT_MATRIX =
   ColorMatrix(
@@ -171,6 +179,35 @@ private tailrec fun Context.findActivity(): Activity? =
     else -> null
   }
 
+private fun closeQuietlyAsync(source: Closeable?) {
+  if (source == null) return
+  CoroutineScope(Dispatchers.IO).launch {
+    runCatching { source.close() }
+  }
+}
+
+private fun splitForTts(text: String, maxChunkLen: Int = 3400): List<String> {
+  if (text.length <= maxChunkLen) return listOf(text)
+  val chunks = mutableListOf<String>()
+  var pos = 0
+  while (pos < text.length) {
+    val hardEnd = (pos + maxChunkLen).coerceAtMost(text.length)
+    val cut =
+      if (hardEnd < text.length) {
+        text.lastIndexOf('.', hardEnd).takeIf { it > pos + 600 }
+          ?.plus(1)
+          ?: text.lastIndexOf(' ', hardEnd).takeIf { it > pos + 600 }
+          ?: hardEnd
+      } else {
+        hardEnd
+      }
+    val piece = text.substring(pos, cut).trim()
+    if (piece.isNotEmpty()) chunks += piece
+    pos = cut
+  }
+  return chunks
+}
+
 @Composable
 fun BookReaderDialog(
   item: DownloadedItem,
@@ -182,12 +219,12 @@ fun BookReaderDialog(
   val context = LocalContext.current
   val density = LocalDensity.current
   val config = LocalConfiguration.current
-  val coroutineScope = rememberCoroutineScope()
+  val mainHandler = remember { Handler(Looper.getMainLooper()) }
   val bookKey = remember(item) { BookShelfHelper.buildBookKey(item.id, item.contentUri, item.fileName) }
   val format = remember(item) { BookReaderFormat.detect(item.fileName, item.mimeType) }
 
-  var settings by remember { mutableStateOf(store.loadSettings()) }
-  var pageMode by remember(item.contentUri) {
+  var settings by remember(bookKey) { mutableStateOf(store.loadSettings()) }
+  var pageMode by remember(bookKey) {
     mutableStateOf(BookShelfHelper.effectiveInitialPageMode(settings, item))
   }
 
@@ -195,7 +232,9 @@ fun BookReaderDialog(
   var currentPage by remember(bookKey) {
     mutableIntStateOf((initialPageOverride ?: initialProgress?.lastPage ?: 0).coerceAtLeast(0))
   }
+  var sliderDragPage by remember(bookKey) { mutableStateOf<Float?>(null) }
   var totalPages by remember(bookKey) { mutableIntStateOf(0) }
+  var userHasNavigated by remember(bookKey) { mutableStateOf(false) }
   var isFavorite by remember(bookKey) { mutableStateOf(initialProgress?.isFavorite ?: false) }
   var bookmarks by remember(bookKey) { mutableStateOf(initialProgress?.bookmarks.orEmpty()) }
 
@@ -208,45 +247,79 @@ fun BookReaderDialog(
 
   val targetWidthPx =
     remember(config.screenWidthDp, density.density) {
-      (config.screenWidthDp * density.density * 1.35f).roundToInt().coerceIn(720, 2200)
+      (config.screenWidthDp * density.density * 1.25f).roundToInt().coerceIn(720, 1800)
     }
 
-  val bitmapCache = remember(bookKey, settings.autoCropMargins) {
-    object : LruCache<Int, Bitmap>(10 * 1024) {
-      override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+  val bitmapCache =
+    remember(bookKey, settings.autoCropMargins, targetWidthPx) {
+      val maxCacheKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 10L).toInt().coerceIn(12 * 1024, 32 * 1024)
+      object : LruCache<Int, Bitmap>(maxCacheKb) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+      }
     }
-  }
 
-  var overlayVisible by remember { mutableStateOf(true) }
-  var showSettingsSheet by remember { mutableStateOf(false) }
-  var showTocSheet by remember { mutableStateOf(false) }
-  var showAddBookmarkDialog by remember { mutableStateOf(false) }
-  var showJumpPageDialog by remember { mutableStateOf(false) }
+  var overlayVisible by remember(bookKey) { mutableStateOf(true) }
+  var showSettingsSheet by remember(bookKey) { mutableStateOf(false) }
+  var showTocSheet by remember(bookKey) { mutableStateOf(false) }
+  var showAddBookmarkDialog by remember(bookKey) { mutableStateOf(false) }
+  var showJumpPageDialog by remember(bookKey) { mutableStateOf(false) }
 
   // Pinch-zoom & pan for fixed-layout (PDF / CBZ manga)
-  var zoomScale by remember { mutableFloatStateOf(1f) }
-  var panX by remember { mutableFloatStateOf(0f) }
-  var panY by remember { mutableFloatStateOf(0f) }
+  var zoomScale by remember(bookKey) { mutableFloatStateOf(1f) }
+  var panX by remember(bookKey) { mutableFloatStateOf(0f) }
+  var panY by remember(bookKey) { mutableFloatStateOf(0f) }
 
-  // System Text-To-Speech (ReadEra-style Read Aloud for text books)
-  var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
-  var isTtsSpeaking by remember { mutableStateOf(false) }
+  // System Text-To-Speech (initialized ONLY for reflowable text books)
+  var ttsEngine by remember(bookKey) { mutableStateOf<TextToSpeech?>(null) }
+  var isTtsSpeaking by remember(bookKey) { mutableStateOf(false) }
 
-  DisposableEffect(Unit) {
+  DisposableEffect(bookKey, format) {
+    if (!format.isReflowableText) {
+      return@DisposableEffect onDispose {}
+    }
+    var disposed = false
     var instance: TextToSpeech? = null
     instance =
       TextToSpeech(context.applicationContext) { status ->
-        if (status == TextToSpeech.SUCCESS) {
-          val ruLocale = Locale.forLanguageTag("ru-RU")
-          val targetLocale = Locale.getDefault()
-          val res = instance?.setLanguage(targetLocale)
-          if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-            instance?.setLanguage(ruLocale)
+        mainHandler.post {
+          if (disposed) return@post
+          val engine = instance ?: return@post
+          if (status == TextToSpeech.SUCCESS) {
+            val res = engine.setLanguage(Locale.getDefault())
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+              engine.setLanguage(Locale.forLanguageTag("ru-RU"))
+            }
+            engine.setOnUtteranceProgressListener(
+              object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = Unit
+                override fun onDone(utteranceId: String?) {
+                  if (utteranceId?.startsWith("final_") == true) {
+                    mainHandler.post { if (!disposed) isTtsSpeaking = false }
+                  }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                  mainHandler.post { if (!disposed) isTtsSpeaking = false }
+                }
+
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                  mainHandler.post { if (!disposed) isTtsSpeaking = false }
+                }
+
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                  mainHandler.post { if (!disposed) isTtsSpeaking = false }
+                }
+              },
+            )
+            ttsEngine = engine
           }
-          ttsEngine = instance
         }
       }
     onDispose {
+      disposed = true
+      isTtsSpeaking = false
+      ttsEngine = null
       runCatching {
         instance.stop()
         instance.shutdown()
@@ -254,7 +327,7 @@ fun BookReaderDialog(
     }
   }
 
-  val stopTts = {
+  val stopTts: () -> Unit = {
     runCatching { ttsEngine?.stop() }
     isTtsSpeaking = false
   }
@@ -264,70 +337,94 @@ fun BookReaderDialog(
     val tts = ttsEngine
     if (tts != null && pageText.isNotBlank()) {
       tts.setSpeechRate(settings.ttsSpeed)
-      tts.speak(pageText.take(3800), TextToSpeech.QUEUE_FLUSH, null, "page_$currentPage")
-      isTtsSpeaking = true
+      val chunks = splitForTts(pageText)
+      var ok = false
+      chunks.forEachIndexed { idx, chunk ->
+        val mode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        val uttId = if (idx == chunks.lastIndex) "final_${currentPage}_$idx" else "part_${currentPage}_$idx"
+        val result = runCatching { tts.speak(chunk, mode, null, uttId) }.getOrDefault(TextToSpeech.ERROR)
+        if (result == TextToSpeech.SUCCESS) ok = true
+      }
+      isTtsSpeaking = ok
     }
   }
 
-  // Open document source
+  // Open document source cleanly (resets previous sources on book switch and closes on cancellation)
   LaunchedEffect(bookKey, format) {
     isLoading = true
     loadError = null
+    totalPages = 0
+    userHasNavigated = false
+    closeQuietlyAsync(pdfSource)
+    closeQuietlyAsync(cbzSource)
+    pdfSource = null
+    cbzSource = null
+    textBook = null
+
     val uri = runCatching { Uri.parse(item.contentUri) }.getOrNull()
     if (uri == null || !format.isSupported) {
       loadError = context.getString(R.string.reader_unsupported_format)
       isLoading = false
       return@LaunchedEffect
     }
-    when (format) {
-      BookReaderFormat.PDF -> {
-        val src = withContext(Dispatchers.IO) { PdfDocumentSource.open(context, uri) }
-        if (src == null || src.pageCount <= 0) {
-          src?.close()
-          loadError = context.getString(R.string.reader_open_failed)
-        } else {
-          pdfSource = src
-          totalPages = src.pageCount
-          currentPage = currentPage.coerceIn(0, src.pageCount - 1)
+    try {
+      when (format) {
+        BookReaderFormat.PDF -> {
+          val src = withContext(Dispatchers.IO) { PdfDocumentSource.open(context, uri) }
+          if (src == null || src.pageCount <= 0) {
+            closeQuietlyAsync(src)
+            loadError = context.getString(R.string.reader_open_failed)
+          } else {
+            pdfSource = src
+            totalPages = src.pageCount
+            currentPage = currentPage.coerceIn(0, src.pageCount - 1)
+          }
+        }
+        BookReaderFormat.CBZ -> {
+          val src = withContext(Dispatchers.IO) { CbzComicSource.open(context, uri) }
+          if (src == null || src.pageCount <= 0) {
+            closeQuietlyAsync(src)
+            loadError = context.getString(R.string.reader_open_failed)
+          } else {
+            cbzSource = src
+            totalPages = src.pageCount
+            currentPage = currentPage.coerceIn(0, src.pageCount - 1)
+          }
+        }
+        BookReaderFormat.EPUB, BookReaderFormat.FB2, BookReaderFormat.TXT -> {
+          val parsed = TextBookParser.parseBook(context, uri, item.fileName, item.mimeType)
+          if (parsed == null || parsed.pages.isEmpty()) {
+            loadError = context.getString(R.string.reader_open_failed)
+          } else {
+            textBook = parsed
+            totalPages = parsed.pages.size
+            currentPage = currentPage.coerceIn(0, parsed.pages.size - 1)
+          }
+        }
+        BookReaderFormat.UNSUPPORTED -> {
+          loadError = context.getString(R.string.reader_unsupported_format)
         }
       }
-      BookReaderFormat.CBZ -> {
-        val src = withContext(Dispatchers.IO) { CbzComicSource.open(context, uri) }
-        if (src == null || src.pageCount <= 0) {
-          src?.close()
-          loadError = context.getString(R.string.reader_open_failed)
-        } else {
-          cbzSource = src
-          totalPages = src.pageCount
-          currentPage = currentPage.coerceIn(0, src.pageCount - 1)
-        }
-      }
-      BookReaderFormat.EPUB, BookReaderFormat.FB2, BookReaderFormat.TXT -> {
-        val parsed = TextBookParser.parseBook(context, uri, item.fileName, item.mimeType)
-        if (parsed == null || parsed.pages.isEmpty()) {
-          loadError = context.getString(R.string.reader_open_failed)
-        } else {
-          textBook = parsed
-          totalPages = parsed.pages.size
-          currentPage = currentPage.coerceIn(0, parsed.pages.size - 1)
-        }
-      }
-      BookReaderFormat.UNSUPPORTED -> {
-        loadError = context.getString(R.string.reader_unsupported_format)
-      }
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (_: Throwable) {
+      loadError = context.getString(R.string.reader_open_failed)
+    } finally {
+      isLoading = false
     }
-    isLoading = false
   }
 
   DisposableEffect(pdfSource, cbzSource) {
+    val p = pdfSource
+    val c = cbzSource
     onDispose {
-      pdfSource?.close()
-      cbzSource?.close()
+      closeQuietlyAsync(p)
+      closeQuietlyAsync(c)
     }
   }
 
-  // Persist reading position automatically on every page turn
-  LaunchedEffect(currentPage, totalPages) {
+  // Persist reading position safely (never overwrites TO_READ/READ on mere open)
+  LaunchedEffect(currentPage, totalPages, userHasNavigated) {
     if (totalPages > 0) {
       store.savePageProgress(
         key = bookKey,
@@ -335,14 +432,22 @@ fun BookReaderDialog(
         contentUri = item.contentUri,
         pageIndex = currentPage,
         totalPages = totalPages,
+        userNavigated = userHasNavigated,
       )
     }
   }
 
-  // Orientation lock
+  // Separate orientation save/restore from mode switching to prevent rotation flicker
   val activity = remember(context) { context.findActivity() }
-  DisposableEffect(activity, settings.orientationMode) {
+  DisposableEffect(activity) {
     val prevOrientation = activity?.requestedOrientation
+    onDispose {
+      if (activity != null && prevOrientation != null) {
+        activity.requestedOrientation = prevOrientation
+      }
+    }
+  }
+  LaunchedEffect(activity, settings.orientationMode) {
     if (activity != null) {
       activity.requestedOrientation =
         when (settings.orientationMode) {
@@ -351,79 +456,40 @@ fun BookReaderDialog(
           ReaderOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
     }
-    onDispose {
-      if (activity != null && prevOrientation != null) {
-        activity.requestedOrientation = prevOrientation
-      }
-    }
   }
 
-  val pagerState = rememberPagerState(initialPage = currentPage.coerceAtLeast(0)) { totalPages.coerceAtLeast(1) }
-  val verticalListState = rememberLazyListState(initialFirstVisibleItemIndex = currentPage.coerceAtLeast(0))
-
-  // Keep pager / vertical list synced when jumping externally (slider / TOC / volume keys)
-  LaunchedEffect(currentPage, totalPages, pageMode) {
-    if (totalPages <= 0) return@LaunchedEffect
-    val target = currentPage.coerceIn(0, totalPages - 1)
-    zoomScale = 1f
-    panX = 0f
-    panY = 0f
-    if (pageMode == ReaderPageMode.VERTICAL_SCROLL) {
-      if (verticalListState.firstVisibleItemIndex != target) {
-        verticalListState.scrollToItem(target)
-      }
-    } else if (pagerState.currentPage != target) {
-      pagerState.scrollToPage(target)
-    }
-  }
-
-  LaunchedEffect(pagerState, pageMode, totalPages) {
-    if (pageMode != ReaderPageMode.VERTICAL_SCROLL && totalPages > 0) {
-      snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { idx ->
-        if (idx != currentPage) {
-          currentPage = idx
-          if (isTtsSpeaking) stopTts()
-        }
-      }
-    }
-  }
-
-  LaunchedEffect(verticalListState, pageMode, totalPages) {
-    if (pageMode == ReaderPageMode.VERTICAL_SCROLL && totalPages > 0) {
-      snapshotFlow { verticalListState.firstVisibleItemIndex }.distinctUntilChanged().collect { idx ->
-        if (idx != currentPage && idx in 0 until totalPages) {
-          currentPage = idx
-        }
-      }
-    }
-  }
-
-  val stepPage: (Int) -> Unit = { delta ->
+  val navigateToPage: (Int) -> Unit = { target ->
     if (totalPages > 0) {
-      val next = (currentPage + delta).coerceIn(0, totalPages - 1)
-      if (next != currentPage) {
-        currentPage = next
+      val clamped = target.coerceIn(0, totalPages - 1)
+      if (clamped != currentPage) {
+        userHasNavigated = true
+        currentPage = clamped
         if (isTtsSpeaking) stopTts()
       }
     }
   }
 
+  val stepPage: (Int) -> Unit = { delta -> navigateToPage(currentPage + delta) }
+
   val bgColor = themeBackgroundColor(settings.theme)
   val fgColor = themeTextColor(settings.theme)
   val colorFilter = fixedLayoutColorFilter(settings.theme)
 
-  val loadFixedPage: suspend (Int) -> Bitmap? = { idx ->
-    bitmapCache.get(idx)
-      ?: withContext(Dispatchers.IO) {
-        val rendered =
-          pdfSource?.renderPage(idx, targetWidthPx, settings.autoCropMargins)
-            ?: cbzSource?.decodePage(idx, targetWidthPx, settings.autoCropMargins)
-        if (rendered != null) {
-          bitmapCache.put(idx, rendered)
-        }
-        rendered
+  val loadFixedPage: suspend (Int) -> Bitmap? =
+    remember(pdfSource, cbzSource, bitmapCache, targetWidthPx, settings.autoCropMargins) {
+      { idx ->
+        bitmapCache.get(idx)
+          ?: withContext(Dispatchers.IO) {
+            val rendered =
+              pdfSource?.renderPage(idx, targetWidthPx, settings.autoCropMargins)
+                ?: cbzSource?.decodePage(idx, targetWidthPx, settings.autoCropMargins)
+            if (rendered != null) {
+              bitmapCache.put(idx, rendered)
+            }
+            rendered
+          }
       }
-  }
+    }
 
   val currentChapterTitle =
     remember(textBook, currentPage) {
@@ -431,9 +497,16 @@ fun BookReaderDialog(
     }
 
   val handleUpdateSettings: (BookReaderSettings) -> Unit = { next ->
+    val speedChanged = next.ttsSpeed != settings.ttsSpeed
     settings = next
     store.saveSettings(next)
+    if (speedChanged) {
+      runCatching { ttsEngine?.setSpeechRate(next.ttsSpeed) }
+    }
   }
+
+  val latestZoomScale by rememberUpdatedState(zoomScale)
+  val latestPageMode by rememberUpdatedState(pageMode)
 
   Dialog(
     onDismissRequest = {
@@ -470,6 +543,12 @@ fun BookReaderDialog(
         ctrl.hide(WindowInsetsCompat.Type.systemBars())
       }
     }
+    DisposableEffect(dialogWindow) {
+      onDispose {
+        val win = dialogWindow ?: return@onDispose
+        WindowCompat.getInsetsController(win, win.decorView).show(WindowInsetsCompat.Type.systemBars())
+      }
+    }
 
     Box(
       modifier =
@@ -478,18 +557,15 @@ fun BookReaderDialog(
           .background(bgColor)
           .onPreviewKeyEvent { keyEvent ->
             if (!settings.volumeKeysFlip || totalPages <= 0) return@onPreviewKeyEvent false
-            if (keyEvent.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
-            when (keyEvent.nativeKeyEvent.keyCode) {
-              KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                stepPage(+1)
-                true
-              }
-              KeyEvent.KEYCODE_VOLUME_UP -> {
-                stepPage(-1)
-                true
-              }
-              else -> false
+            val code = keyEvent.nativeKeyEvent.keyCode
+            if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
+              return@onPreviewKeyEvent false
             }
+            if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+              stepPage(if (code == KeyEvent.KEYCODE_VOLUME_DOWN) +1 else -1)
+            }
+            // Consume both ACTION_DOWN and ACTION_UP so system volume HUD does not appear.
+            true
           },
     ) {
       when {
@@ -518,26 +594,70 @@ fun BookReaderDialog(
               color = fgColor,
               style = MaterialTheme.typography.bodyLarge,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              Button(onClick = {
-                stopTts()
-                onDismiss()
-                onOpenExternal()
-              }) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.size(6.dp))
-                Text(stringResource(R.string.action_open_external_player))
-              }
+            Button(onClick = {
+              stopTts()
+              onDismiss()
+              onOpenExternal()
+            }) {
+              Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.size(6.dp))
+              Text(stringResource(R.string.action_open_external_player))
             }
           }
         }
         totalPages > 0 -> {
+          // Initialize pager/list ONLY once totalPages > 0 so initialPage is never clamped to 0!
+          val pagerState =
+            rememberPagerState(initialPage = currentPage.coerceIn(0, totalPages - 1)) { totalPages }
+          val verticalListState =
+            rememberLazyListState(initialFirstVisibleItemIndex = currentPage.coerceIn(0, totalPages - 1))
+
+          LaunchedEffect(currentPage, pageMode) {
+            val target = currentPage.coerceIn(0, totalPages - 1)
+            if (pageMode == ReaderPageMode.VERTICAL_SCROLL) {
+              if (verticalListState.firstVisibleItemIndex != target) {
+                verticalListState.scrollToItem(target)
+              }
+            } else {
+              zoomScale = 1f
+              panX = 0f
+              panY = 0f
+              if (pagerState.currentPage != target) {
+                pagerState.scrollToPage(target)
+              }
+            }
+          }
+
+          LaunchedEffect(pagerState, pageMode) {
+            if (pageMode != ReaderPageMode.VERTICAL_SCROLL) {
+              snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { idx ->
+                if (idx != currentPage && idx in 0 until totalPages) {
+                  userHasNavigated = true
+                  currentPage = idx
+                  if (isTtsSpeaking) stopTts()
+                }
+              }
+            }
+          }
+
+          LaunchedEffect(verticalListState, pageMode) {
+            if (pageMode == ReaderPageMode.VERTICAL_SCROLL) {
+              snapshotFlow { verticalListState.firstVisibleItemIndex }.distinctUntilChanged().collect { idx ->
+                if (idx != currentPage && idx in 0 until totalPages) {
+                  userHasNavigated = true
+                  currentPage = idx
+                  if (isTtsSpeaking) stopTts()
+                }
+              }
+            }
+          }
+
           val pageTapModifier =
-            Modifier.pointerInput(pageMode, zoomScale) {
+            Modifier.pointerInput(bookKey, format.isFixedLayout) {
               detectTapGestures(
                 onDoubleTap = {
                   if (format.isFixedLayout) {
-                    if (zoomScale > 1.1f) {
+                    if (latestZoomScale > 1.1f) {
                       zoomScale = 1f
                       panX = 0f
                       panY = 0f
@@ -549,15 +669,17 @@ fun BookReaderDialog(
                   }
                 },
                 onTap = { offset ->
+                  val mode = latestPageMode
+                  val zoomed = latestZoomScale > 1.05f
+                  if (zoomed || mode == ReaderPageMode.VERTICAL_SCROLL) {
+                    overlayVisible = !overlayVisible
+                    return@detectTapGestures
+                  }
                   val w = size.width.toFloat().coerceAtLeast(1f)
                   val ratio = offset.x / w
                   when {
-                    ratio < 0.25f -> {
-                      if (pageMode == ReaderPageMode.PAGED_RTL) stepPage(+1) else stepPage(-1)
-                    }
-                    ratio > 0.75f -> {
-                      if (pageMode == ReaderPageMode.PAGED_RTL) stepPage(-1) else stepPage(+1)
-                    }
+                    ratio < 0.25f -> if (mode == ReaderPageMode.PAGED_RTL) stepPage(+1) else stepPage(-1)
+                    ratio > 0.75f -> if (mode == ReaderPageMode.PAGED_RTL) stepPage(-1) else stepPage(+1)
                     else -> overlayVisible = !overlayVisible
                   }
                 },
@@ -566,12 +688,14 @@ fun BookReaderDialog(
 
           val pinchZoomModifier =
             if (format.isFixedLayout) {
-              Modifier.pointerInput(Unit) {
+              Modifier.pointerInput(bookKey) {
                 awaitEachGesture {
-                  var prevZoom = zoomScale
+                  var hadMultiTouch = false
                   while (true) {
                     val event = awaitPointerEvent()
-                    if (event.changes.count { it.pressed } >= 2) {
+                    val pressedCount = event.changes.count { it.pressed }
+                    if (pressedCount >= 2) {
+                      hadMultiTouch = true
                       val zoom = event.calculateZoom()
                       val pan = event.calculatePan()
                       val next = (zoomScale * zoom).coerceIn(1f, 4f)
@@ -585,16 +709,16 @@ fun BookReaderDialog(
                         panX = 0f
                         panY = 0f
                       }
-                      prevZoom = next
                       event.changes.forEach { it.consume() }
-                    } else if (prevZoom > 1.02f && event.changes.any { it.pressed }) {
+                    } else if (!hadMultiTouch && pressedCount == 1 && zoomScale > 1.05f) {
                       val pan = event.calculatePan()
                       val maxX = size.width * (zoomScale - 1f) * 0.5f
                       val maxY = size.height * (zoomScale - 1f) * 0.5f
                       panX = (panX + pan.x).coerceIn(-maxX, maxX)
                       panY = (panY + pan.y).coerceIn(-maxY, maxY)
+                      event.changes.forEach { it.consume() }
                     }
-                    if (event.changes.none { it.pressed }) break
+                    if (pressedCount == 0) break
                   }
                 }
               }
@@ -603,34 +727,57 @@ fun BookReaderDialog(
             }
 
           if (pageMode == ReaderPageMode.VERTICAL_SCROLL) {
-            LazyColumn(
-              state = verticalListState,
-              modifier = Modifier.fillMaxSize().then(pinchZoomModifier).then(pageTapModifier),
-              verticalArrangement = Arrangement.spacedBy(if (format == BookReaderFormat.CBZ) 0.dp else 8.dp),
+            Box(
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .then(pinchZoomModifier)
+                  .then(pageTapModifier)
+                  .graphicsLayer {
+                    if (format.isFixedLayout) {
+                      scaleX = zoomScale
+                      scaleY = zoomScale
+                      translationX = panX
+                      translationY = panY
+                    }
+                  },
             ) {
-              itemsIndexed(List(totalPages) { it }) { idx, _ ->
-                if (format.isFixedLayout) {
-                  FixedLayoutPageView(
-                    pageIndex = idx,
-                    loadPage = loadFixedPage,
-                    colorFilter = colorFilter,
-                    isManga = format == BookReaderFormat.CBZ,
-                    autoHeight = true,
-                    zoomScale = zoomScale,
-                    panX = panX,
-                    panY = panY,
-                  )
-                } else {
-                  val page = textBook?.pages?.getOrNull(idx)
-                  if (page != null) {
-                    TextBookPageView(
-                      page = page,
+              LazyColumn(
+                state = verticalListState,
+                userScrollEnabled = !format.isFixedLayout || zoomScale <= 1.05f,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(if (format == BookReaderFormat.CBZ) 0.dp else 8.dp),
+              ) {
+                item(key = "top_inset") {
+                  Spacer(modifier = Modifier.windowInsetsTopHeight(WindowInsets.safeDrawing))
+                }
+                items(count = totalPages, key = { it }) { idx ->
+                  if (format.isFixedLayout) {
+                    FixedLayoutPageView(
                       pageIndex = idx,
-                      settings = settings,
-                      textColor = fgColor,
-                      scrollable = false,
+                      loadPage = loadFixedPage,
+                      colorFilter = colorFilter,
+                      isManga = format == BookReaderFormat.CBZ,
+                      autoHeight = true,
+                      zoomScale = 1f,
+                      panX = 0f,
+                      panY = 0f,
                     )
+                  } else {
+                    val page = textBook?.pages?.getOrNull(idx)
+                    if (page != null) {
+                      TextBookPageView(
+                        page = page,
+                        pageIndex = idx,
+                        settings = settings,
+                        textColor = fgColor,
+                        scrollable = false,
+                      )
+                    }
                   }
+                }
+                item(key = "bottom_inset") {
+                  Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.safeDrawing))
                 }
               }
             }
@@ -645,6 +792,7 @@ fun BookReaderDialog(
               HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = zoomScale <= 1.05f,
+                key = { it },
                 modifier = Modifier.fillMaxSize().then(pinchZoomModifier).then(pageTapModifier),
               ) { pageIdx ->
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -678,7 +826,7 @@ fun BookReaderDialog(
         }
       }
 
-      // Slim persistent page indicator at bottom when overlay is hidden
+      // Slim persistent page indicator when overlay is hidden
       if (!overlayVisible && totalPages > 0) {
         val pct = (((currentPage + 1).toFloat() / totalPages.toFloat()) * 100f).toInt().coerceIn(0, 100)
         Surface(
@@ -787,7 +935,7 @@ fun BookReaderDialog(
         }
       }
 
-      // Bottom overlay bar with page slider & quick manga mode toggle
+      // Bottom overlay bar with deferred slider commit
       AnimatedVisibility(
         visible = overlayVisible && totalPages > 0,
         enter = fadeIn(),
@@ -798,6 +946,8 @@ fun BookReaderDialog(
           color = Color.Black.copy(alpha = 0.78f),
           modifier = Modifier.fillMaxWidth(),
         ) {
+          val displayedPageIdx =
+            (sliderDragPage?.roundToInt() ?: currentPage).coerceIn(0, (totalPages - 1).coerceAtLeast(0))
           Column(
             modifier = Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -808,7 +958,7 @@ fun BookReaderDialog(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Text(
-                text = "${currentPage + 1} / $totalPages",
+                text = "${displayedPageIdx + 1} / $totalPages",
                 color = Color.White,
                 style = MaterialTheme.typography.labelLarge,
                 modifier =
@@ -817,8 +967,13 @@ fun BookReaderDialog(
                     .padding(horizontal = 4.dp, vertical = 2.dp),
               )
               Slider(
-                value = currentPage.toFloat(),
-                onValueChange = { val target = it.roundToInt().coerceIn(0, (totalPages - 1).coerceAtLeast(0)); currentPage = target },
+                value = sliderDragPage ?: currentPage.toFloat(),
+                onValueChange = { sliderDragPage = it },
+                onValueChangeFinished = {
+                  val target = sliderDragPage?.roundToInt()
+                  sliderDragPage = null
+                  if (target != null) navigateToPage(target)
+                },
                 valueRange = 0f..(totalPages - 1).coerceAtLeast(1).toFloat(),
                 enabled = totalPages > 1,
                 colors =
@@ -828,7 +983,7 @@ fun BookReaderDialog(
                   ),
                 modifier = Modifier.weight(1f),
               )
-              val pct = (((currentPage + 1).toFloat() / totalPages.toFloat()) * 100f).toInt().coerceIn(0, 100)
+              val pct = (((displayedPageIdx + 1).toFloat() / totalPages.toFloat()) * 100f).toInt().coerceIn(0, 100)
               Text(
                 text = "$pct%",
                 color = Color.White.copy(alpha = 0.8f),
@@ -945,7 +1100,7 @@ fun BookReaderDialog(
       toc = textBook?.toc.orEmpty(),
       bookmarks = bookmarks,
       currentPage = currentPage,
-      onJumpToPage = { idx -> currentPage = idx.coerceIn(0, (totalPages - 1).coerceAtLeast(0)) },
+      onJumpToPage = { idx -> navigateToPage(idx) },
       onAddBookmark = {
         showTocSheet = false
         showAddBookmarkDialog = true
@@ -983,7 +1138,7 @@ fun BookReaderDialog(
       currentPage = currentPage,
       totalPages = totalPages,
       onJump = { idx ->
-        currentPage = idx
+        navigateToPage(idx)
         showJumpPageDialog = false
       },
       onDismiss = { showJumpPageDialog = false },
@@ -1002,10 +1157,11 @@ private fun FixedLayoutPageView(
   panX: Float,
   panY: Float,
 ) {
-  var bitmap by remember(pageIndex, loadPage) { mutableStateOf<Bitmap?>(null) }
-  var failed by remember(pageIndex, loadPage) { mutableStateOf(false) }
+  var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
+  var failed by remember(pageIndex) { mutableStateOf(false) }
 
   LaunchedEffect(pageIndex, loadPage) {
+    failed = false
     val loaded = loadPage(pageIndex)
     bitmap = loaded
     failed = loaded == null
@@ -1024,7 +1180,7 @@ private fun FixedLayoutPageView(
   ) {
     val bmp = bitmap
     when {
-      bmp != null -> {
+      bmp != null && !bmp.isRecycled -> {
         Image(
           bitmap = bmp.asImageBitmap(),
           contentDescription = "Page ${pageIndex + 1}",
@@ -1076,13 +1232,17 @@ private fun TextBookPageView(
       ReaderFontFamily.MONO -> FontFamily.Monospace
     }
   val colModifier =
-    Modifier
-      .fillMaxWidth()
-      .then(if (scrollable) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier)
-      .padding(
-        horizontal = settings.horizontalMarginDp.dp,
-        vertical = if (scrollable) 56.dp else 18.dp,
-      )
+    if (scrollable) {
+      Modifier
+        .fillMaxSize()
+        .verticalScroll(rememberScrollState())
+        .safeDrawingPadding()
+        .padding(horizontal = settings.horizontalMarginDp.dp, vertical = 56.dp)
+    } else {
+      Modifier
+        .fillMaxWidth()
+        .padding(horizontal = settings.horizontalMarginDp.dp, vertical = 14.dp)
+    }
   Column(
     modifier = colModifier,
     verticalArrangement = Arrangement.spacedBy(10.dp),

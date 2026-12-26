@@ -10,8 +10,8 @@
 
     <!-- Screen Titles -->
     <string name="title_music">Музыка</string>
-    <string name="title_movies">Кино и Аниме</string>
-    <string name="title_books">Книги и Аудио</string>
+    <string name="title_movies">Кино</string>
+    <string name="title_books">Книги</string>
 
     <!-- Common Actions & Labels -->
     <string name="action_download">Скачать</string>
@@ -555,6 +555,19 @@
     <string name="reader_jump_page_title">Перейти к странице (1–%1$d)</string>
     <string name="reader_page_number_hint">Номер страницы</string>
     <string name="reader_go">Перейти</string>
+    <string name="reader_shortcut_label">Book Reader</string>
+    <string name="reader_shortcut_long_label">Открыть Book Reader</string>
+    <string name="reader_shortcut_pin_requested">Запрос на закрепление ярлыка отправлен</string>
+    <string name="reader_shortcut_pin_unsupported">Лаунчер не поддерживает ярлыки. Включите отдельную иконку в Настройках.</string>
+    <string name="reader_shortcut_pin_failed">Не удалось создать ярлык Book Reader</string>
+    <string name="settings_reader_shortcut_section">Ярлык читалки (Book Reader)</string>
+    <string name="settings_reader_launcher_icon_title">Отдельная иконка приложения</string>
+    <string name="settings_reader_launcher_icon_desc">Показывать отдельную иконку Book Reader в меню приложений</string>
+    <string name="settings_reader_pin_shortcut_button">Добавить ярлык на рабочий стол</string>
+    <string name="reader_launcher_icon_enabled">Иконка Book Reader включена</string>
+    <string name="reader_launcher_icon_disabled">Иконка Book Reader скрыта</string>
+    <string name="reader_launcher_icon_failed">Не удалось обновить иконку Book Reader</string>
+    <string name="books_open_reader_action">Открыть читалку</string>
     <string name="dialog_cleanup_title">Освободить место</string>
     <string name="cleanup_mode_older">Старше N дней</string>
     <string name="cleanup_mode_manual">Выбрать вручную</string>

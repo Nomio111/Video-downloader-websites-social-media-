@@ -74,98 +74,6 @@ import com.example.videodownloader.ui.common.KawaiiEmptyState
 import com.example.videodownloader.ui.common.ScrollableChipRow
 
 @Composable
-internal fun BooksModePillTabs(
-  showingShelf: Boolean,
-  shelfCount: Int,
-  onSelectShelf: () -> Unit,
-  onSelectSearch: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  Row(
-    modifier = modifier.fillMaxWidth().padding(vertical = 2.dp),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    val shelfBg by animateColorAsState(
-      if (showingShelf) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-      label = "booksShelfBg",
-    )
-    val shelfFg by animateColorAsState(
-      if (showingShelf) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-      label = "booksShelfFg",
-    )
-    val searchBg by animateColorAsState(
-      if (!showingShelf) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-      label = "booksSearchBg",
-    )
-    val searchFg by animateColorAsState(
-      if (!showingShelf) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-      label = "booksSearchFg",
-    )
-    Surface(
-      color = shelfBg,
-      shape = RoundedCornerShape(18.dp),
-      onClick = onSelectShelf,
-      modifier = Modifier.weight(1f),
-    ) {
-      Row(
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = Icons.AutoMirrored.Filled.MenuBook,
-          contentDescription = null,
-          tint = shelfFg,
-          modifier = Modifier.size(16.dp),
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-          text =
-            if (shelfCount > 0) {
-              stringResource(R.string.books_tab_my_shelf_count, shelfCount)
-            } else {
-              stringResource(R.string.books_tab_my_shelf)
-            },
-          color = shelfFg,
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-    }
-    Surface(
-      color = searchBg,
-      shape = RoundedCornerShape(18.dp),
-      onClick = onSelectSearch,
-      modifier = Modifier.weight(1f),
-    ) {
-      Row(
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = Icons.Default.Search,
-          contentDescription = null,
-          tint = searchFg,
-          modifier = Modifier.size(16.dp),
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-          text = stringResource(R.string.books_tab_search),
-          color = searchFg,
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-    }
-  }
-}
-
-@Composable
 internal fun MyBooksShelfSection(
   items: List<DownloadedItem>,
   progressMap: Map<String, BookReadingProgress>,
@@ -191,6 +99,11 @@ internal fun MyBooksShelfSection(
   var editingCollectionItem by remember { mutableStateOf<DownloadedItem?>(null) }
 
   val collections = remember(progressMap) { BookShelfHelper.availableCollections(progressMap) }
+  LaunchedEffect(collections) {
+    if (collectionFilter != null && collections.none { it.equals(collectionFilter, ignoreCase = true) }) {
+      collectionFilter = null
+    }
+  }
   val visibleBooks =
     remember(items, progressMap, filter, collectionFilter, searchQuery, sortOrder) {
       BookShelfHelper.filterAndSort(items, progressMap, filter, collectionFilter, searchQuery, sortOrder)

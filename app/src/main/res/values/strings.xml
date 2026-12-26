@@ -10,8 +10,8 @@
 
     <!-- Screen Titles -->
     <string name="title_music">Music</string>
-    <string name="title_movies">Movies &amp; Anime</string>
-    <string name="title_books">Books, Manga &amp; Audio</string>
+    <string name="title_movies">Movies</string>
+    <string name="title_books">Books</string>
 
     <!-- Common Actions & Labels -->
     <string name="action_download">Download</string>
@@ -555,6 +555,19 @@
     <string name="reader_jump_page_title">Go to page (1–%1$d)</string>
     <string name="reader_page_number_hint">Page number</string>
     <string name="reader_go">Go</string>
+    <string name="reader_shortcut_label">Book Reader</string>
+    <string name="reader_shortcut_long_label">Open Book Reader</string>
+    <string name="reader_shortcut_pin_requested">Shortcut pin request sent to your home screen</string>
+    <string name="reader_shortcut_pin_unsupported">Your launcher does not support pinned shortcuts. You can enable the app icon in Settings.</string>
+    <string name="reader_shortcut_pin_failed">Could not pin the Book Reader shortcut</string>
+    <string name="settings_reader_shortcut_section">Book Reader shortcut</string>
+    <string name="settings_reader_launcher_icon_title">Separate app icon</string>
+    <string name="settings_reader_launcher_icon_desc">Show a standalone Book Reader icon in your launcher</string>
+    <string name="settings_reader_pin_shortcut_button">Add shortcut to home screen</string>
+    <string name="reader_launcher_icon_enabled">Book Reader icon enabled</string>
+    <string name="reader_launcher_icon_disabled">Book Reader icon hidden</string>
+    <string name="reader_launcher_icon_failed">Could not update the Book Reader icon</string>
+    <string name="books_open_reader_action">Open Book Reader</string>
     <string name="dialog_cleanup_title">Free up space</string>
     <string name="cleanup_mode_older">Older than N days</string>
     <string name="cleanup_mode_manual">Select manually</string>

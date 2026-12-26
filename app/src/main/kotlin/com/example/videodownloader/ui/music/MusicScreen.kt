@@ -156,8 +156,12 @@ fun MusicScreen(
               )
             },
           )
-          IconButton(onClick = onOpenSettings) {
-            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
+          IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
+            Icon(
+              Icons.Default.Settings,
+              contentDescription = stringResource(R.string.action_settings),
+              modifier = Modifier.size(22.dp),
+            )
           }
         },
       )

@@ -166,4 +166,66 @@ class BookReaderTest {
     val fullBleed = IntArray(w * h) { black }
     assertNull(BookShelfHelper.nextCropBounds(fullBleed, w, h))
   }
+
+  @Test
+  fun shortcutHelper_recognizesStandaloneReaderIntents() {
+    assertTrue(BookReaderShortcutHelper.isReaderShortcutIntent(BookReaderShortcutHelper.ACTION_OPEN_BOOK_READER, null))
+    assertTrue(BookReaderShortcutHelper.isReaderShortcutIntent(null, BookReaderShortcutHelper.READER_LAUNCHER_ALIAS_CLASS))
+    assertTrue(BookReaderShortcutHelper.isReaderShortcutIntent(null, BookReaderShortcutHelper.READER_ACTIVITY_CLASS))
+    assertFalse(BookReaderShortcutHelper.isReaderShortcutIntent("android.intent.action.MAIN", "com.example.videodownloader.MainActivity"))
+  }
+
+  @Test
+  fun regression_auditFixesForParsersFiltersAndCrop() {
+    // MIME parameters stripped
+    assertEquals(BookReaderFormat.TXT, BookReaderFormat.detect("notes", "text/plain; charset=utf-8"))
+
+    // Nested FB2 <section> preserves inner chapters cleanly
+    val nestedFb2 =
+      """
+      <FictionBook><body>
+        <section><title><p>Part 1</p></title>
+          <section><title><p>Ch 1</p></title><p>First chapter body.</p></section>
+          <section><title><p>Ch 2</p></title><p>Second chapter body.</p></section>
+        </section>
+      </body></FictionBook>
+      """.trimIndent()
+    val parsedNested = TextBookParser.parseFb2Text(nestedFb2, "nested.fb2")
+    assertNotNull(parsedNested)
+    assertEquals(listOf("Ch 1", "Ch 2"), parsedNested!!.toc.map { it.title })
+
+    // stripHtmlAndDecode preserves <header>, handles self-closing <script/>, no double-decode of &amp;lt;
+    val html = "<header><p>Keep me</p></header><script src=\"a.js\"/><p>&amp;lt;literal&amp;gt; &#x1F600;</p>"
+    val stripped = TextBookParser.stripHtmlAndDecode(html)
+    assertTrue(stripped.contains("Keep me"))
+    assertTrue(stripped.contains("&lt;literal&gt;"))
+    assertTrue(stripped.contains("😀"))
+
+    // TXT parser does not split ordinary prose starting with "Том сказал" or "Part of"
+    val prose = "Пролог\nТом сказал привет.\nPart of the team left.\n\nГлава 1\nНастоящая глава."
+    val parsedProse = TextBookParser.parsePlainText(prose, "prose.txt")
+    assertEquals(listOf("Пролог", "Глава 1"), parsedProse!!.toc.map { it.title })
+
+    // Transparent margins are ignored (not treated as black content)
+    val w = 40
+    val h = 40
+    val transparent = 0x00000000
+    val black = 0xFF000000.toInt()
+    val pixels = IntArray(w * h) { transparent }
+    for (y in 10..29) for (x in 10..29) pixels[y * w + x] = black
+    val crop = BookShelfHelper.nextCropBounds(pixels, w, h)
+    assertNotNull(crop)
+    assertTrue(crop!![0] in 8..10 && crop[2] in 30..32)
+
+    // Reading filter respects explicit TO_READ even if lastPage > 0
+    val item = DownloadedItem(id = "9", fileName = "Book.pdf", contentUri = "content://9", mimeType = "application/pdf", sizeBytes = 100L)
+    val key = BookShelfHelper.buildBookKey(item.id, item.contentUri, item.fileName)
+    val progress = mapOf(key to BookReadingProgress(key = key, lastPage = 5, totalPages = 50, status = ReadingStatus.TO_READ))
+    assertTrue(BookShelfHelper.filterAndSort(listOf(item), progress, BookShelfFilter.READING, null, "", BookShelfSortOrder.TITLE).isEmpty())
+
+    // Archive image filter rejects AppleDouble and __MACOSX entries
+    assertFalse(CbzComicSource.isValidArchiveImagePath("__MACOSX/._page_01.jpg"))
+    assertFalse(CbzComicSource.isValidArchiveImagePath("vol1\\._cover.jpg"))
+    assertTrue(CbzComicSource.isValidArchiveImagePath("vol1\\page_01.webp"))
+  }
 }

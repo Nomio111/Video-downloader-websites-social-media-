@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.data.AppLanguage
 import com.example.videodownloader.data.AppThemeMode
+import com.example.videodownloader.ui.books.BookReaderShortcutHelper
 import com.example.videodownloader.ui.player.ExternalMediaHelper
 import com.example.videodownloader.ui.player.IncomingExternalMedia
 import com.example.videodownloader.ui.player.PlayerShortcutHelper
@@ -100,6 +101,7 @@ open class MainActivity : ComponentActivity() {
 
       LaunchedEffect(localizedContext) {
         PlayerShortcutHelper.syncDynamicPlayerShortcut(localizedContext)
+        BookReaderShortcutHelper.syncDynamicReaderShortcut(localizedContext)
         if (forceStandalonePlayerMode) {
           applyLocalizedTaskDescription(localizedContext.getString(R.string.player_shortcut_label))
         }
@@ -210,13 +212,13 @@ open class MainActivity : ComponentActivity() {
       }
     }
   }
+}
 
-  private fun createLocalizedContext(base: Context, language: AppLanguage): Context {
-    val tag = language.languageTag ?: return base
-    val locale = Locale.forLanguageTag(tag)
-    val config = Configuration(base.resources.configuration)
-    config.setLocale(locale)
-    val resContext = base.createConfigurationContext(config)
-    return LocalizedActivityContext(base, resContext.resources)
-  }
+internal fun createLocalizedContext(base: Context, language: AppLanguage): Context {
+  val tag = language.languageTag ?: return base
+  val locale = Locale.forLanguageTag(tag)
+  val config = Configuration(base.resources.configuration)
+  config.setLocale(locale)
+  val resContext = base.createConfigurationContext(config)
+  return LocalizedActivityContext(base, resContext.resources)
 }

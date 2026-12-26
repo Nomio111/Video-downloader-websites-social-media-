@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -50,11 +52,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.videodownloader.R
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -180,8 +184,9 @@ internal fun BookReaderSettingsSheet(
           )
           Slider(
             value = settings.fontSizeSp.toFloat(),
-            onValueChange = { onSettingsChange(settings.copy(fontSizeSp = it.toInt().coerceIn(12, 32))) },
+            onValueChange = { onSettingsChange(settings.copy(fontSizeSp = it.roundToInt().coerceIn(12, 32))) },
             valueRange = 12f..32f,
+            steps = 19,
             modifier = Modifier.weight(1f),
           )
         }
@@ -214,7 +219,7 @@ internal fun BookReaderSettingsSheet(
           )
           Slider(
             value = settings.horizontalMarginDp.toFloat(),
-            onValueChange = { onSettingsChange(settings.copy(horizontalMarginDp = it.toInt().coerceIn(6, 40))) },
+            onValueChange = { onSettingsChange(settings.copy(horizontalMarginDp = it.roundToInt().coerceIn(6, 40))) },
             valueRange = 6f..40f,
             modifier = Modifier.weight(1f),
           )
@@ -439,12 +444,9 @@ internal fun BookTocAndBookmarksSheet(
           )
         } else {
           LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            items(toc) { entry ->
-              val active =
-                toc.indexOf(entry).let { idx ->
-                  val nextStart = toc.getOrNull(idx + 1)?.pageIndex ?: Int.MAX_VALUE
-                  currentPage >= entry.pageIndex && currentPage < nextStart
-                }
+            itemsIndexed(toc) { idx, entry ->
+              val nextStart = toc.getOrNull(idx + 1)?.pageIndex ?: Int.MAX_VALUE
+              val active = currentPage >= entry.pageIndex && currentPage < nextStart
               Row(
                 modifier =
                   Modifier
@@ -584,6 +586,13 @@ internal fun JumpToPageDialog(
   onDismiss: () -> Unit,
 ) {
   var input by remember { mutableStateOf((currentPage + 1).toString()) }
+  val parsed = input.toIntOrNull()
+  val isValid = parsed != null && parsed in 1..totalPages.coerceAtLeast(1)
+  val submit: () -> Unit = {
+    if (isValid && parsed != null) {
+      onJump(parsed - 1)
+    }
+  }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(stringResource(R.string.reader_jump_page_title, totalPages)) },
@@ -592,17 +601,17 @@ internal fun JumpToPageDialog(
         value = input,
         onValueChange = { input = it.filter(Char::isDigit).take(6) },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        isError = input.isNotEmpty() && !isValid,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { submit() }),
         label = { Text(stringResource(R.string.reader_page_number_hint)) },
         modifier = Modifier.fillMaxWidth(),
       )
     },
     confirmButton = {
       Button(
-        onClick = {
-          val target = input.toIntOrNull()?.coerceIn(1, totalPages.coerceAtLeast(1)) ?: (currentPage + 1)
-          onJump(target - 1)
-        },
+        onClick = submit,
+        enabled = isValid,
       ) {
         Text(stringResource(R.string.reader_go))
       }

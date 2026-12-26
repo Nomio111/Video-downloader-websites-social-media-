@@ -31,6 +31,8 @@ class BookReaderStore(context: Context) {
       val safeBrightness = if (rawBrightness < 0f) -1f else rawBrightness.coerceIn(0.05f, 1f)
       BookReaderSettings(
         theme = ReadingTheme.fromCode(prefs.getInt(KEY_THEME, ReadingTheme.DAY.code)),
+        followAppTheme = prefs.getBoolean(KEY_FOLLOW_APP_THEME, true),
+        invertPdfInNightMode = prefs.getBoolean(KEY_INVERT_PDF_NIGHT, true),
         pageMode = ReaderPageMode.fromCode(prefs.getInt(KEY_PAGE_MODE, ReaderPageMode.PAGED_LTR.code)),
         mangaDefaultRtl = prefs.getBoolean(KEY_MANGA_DEFAULT_RTL, true),
         autoCropMargins = prefs.getBoolean(KEY_AUTO_CROP, false),
@@ -53,6 +55,8 @@ class BookReaderStore(context: Context) {
     synchronized(storeLock) {
       prefs.edit()
         .putInt(KEY_THEME, settings.theme.code)
+        .putBoolean(KEY_FOLLOW_APP_THEME, settings.followAppTheme)
+        .putBoolean(KEY_INVERT_PDF_NIGHT, settings.invertPdfInNightMode)
         .putInt(KEY_PAGE_MODE, settings.pageMode.code)
         .putBoolean(KEY_MANGA_DEFAULT_RTL, settings.mangaDefaultRtl)
         .putBoolean(KEY_AUTO_CROP, settings.autoCropMargins)
@@ -332,6 +336,8 @@ class BookReaderStore(context: Context) {
     private const val MAX_IMPORTED_BOOKS = 200
     private const val PREFS_NAME = "book_reader_prefs"
     private const val KEY_THEME = "theme"
+    private const val KEY_FOLLOW_APP_THEME = "follow_app_theme"
+    private const val KEY_INVERT_PDF_NIGHT = "invert_pdf_night"
     private const val KEY_PAGE_MODE = "page_mode"
     private const val KEY_MANGA_DEFAULT_RTL = "manga_default_rtl"
     private const val KEY_AUTO_CROP = "auto_crop"

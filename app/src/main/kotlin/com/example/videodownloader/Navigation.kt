@@ -89,6 +89,7 @@ import com.example.videodownloader.ui.player.InAppMediaPlayerDialog
 import com.example.videodownloader.ui.player.InAppMiniPlayerBar
 import com.example.videodownloader.ui.player.IncomingExternalMedia
 import com.example.videodownloader.ui.player.PlayerFormatHelper
+import com.example.videodownloader.ui.player.PlayerShortcutHelper
 import com.example.videodownloader.ui.player.StreamPlaybackBridge
 import com.example.videodownloader.ui.player.StreamPlaybackHelper
 import com.example.videodownloader.ui.player.StreamPlaybackRequest
@@ -671,6 +672,9 @@ private fun VideoDownloaderShell(
               queueErrorMessage = queueSummary.errorMessage,
               onOpenDownloaderTab = { selectedTab = AppTab.DOWNLOADER },
               onOpenSettings = { showGlobalSettingsSheet = true },
+              onOpenVideoPlayer = {
+                context.startActivity(PlayerShortcutHelper.createOpenPlayerIntent(context))
+              },
             )
           }
 

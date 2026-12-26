@@ -229,6 +229,7 @@ internal fun MainScreenContent(
   onOpenItem: (DownloadedItem) -> Unit,
   onPlayNextItem: (DownloadedItem) -> Unit = onOpenItem,
   onOpenPlayerFromTopBar: () -> Unit = {},
+  onOpenReaderFromTopBar: () -> Unit = {},
   onOpenItemExternal: (DownloadedItem) -> Unit = onOpenItem,
   onShareItem: (DownloadedItem) -> Unit,
   onDeleteItem: (DownloadedItem) -> Unit,
@@ -388,6 +389,7 @@ internal fun MainScreenContent(
         },
         onBatchLinksClicked = { showBatchDialog = true },
         onOpenPlayerClicked = onOpenPlayerFromTopBar,
+        onOpenReaderClicked = onOpenReaderFromTopBar,
         onSettingsClicked = { showSettingsSheet = true },
       )
     },

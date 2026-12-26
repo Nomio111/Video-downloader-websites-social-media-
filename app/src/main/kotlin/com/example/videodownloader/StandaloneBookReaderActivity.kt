@@ -9,22 +9,45 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,10 +58,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -53,9 +86,9 @@ import com.example.videodownloader.ui.books.BookReaderFormat
 import com.example.videodownloader.ui.books.BookReaderShortcutHelper
 import com.example.videodownloader.ui.books.BookReaderStore
 import com.example.videodownloader.ui.books.BookShelfHelper
+import com.example.videodownloader.ui.books.BookReaderShelfHeader
 import com.example.videodownloader.ui.books.ImportedLocalBook
 import com.example.videodownloader.ui.books.MyBooksShelfSection
-import com.example.videodownloader.ui.common.KawaiiSectionHeader
 import com.example.videodownloader.ui.main.openMediaItem
 import com.example.videodownloader.ui.main.shareMediaItem
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
@@ -66,8 +99,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Dedicated top-level Activity for the standalone Book Reader shortcut & launcher icon
- * (mirroring [StandalonePlayerActivity]). Has its own Recents card, taskAffinity, and
- * handles ACTION_VIEW for PDF / CBZ / EPUB / FB2 / TXT files directly.
+ * (mirroring [StandalonePlayerActivity]). Follows the main app's theme automatically,
+ * provides a proper back arrow, home-screen shortcut pin action, and handles ACTION_VIEW.
  */
 class StandaloneBookReaderActivity : ComponentActivity() {
   private var incomingViewBook by mutableStateOf<DownloadedItem?>(null)
@@ -104,7 +137,10 @@ class StandaloneBookReaderActivity : ComponentActivity() {
 
       LaunchedEffect(localizedContext) {
         BookReaderShortcutHelper.syncDynamicReaderShortcut(localizedContext)
-        applyReaderTaskDescription(this@StandaloneBookReaderActivity, localizedContext.getString(R.string.reader_shortcut_label))
+        applyReaderTaskDescription(
+          this@StandaloneBookReaderActivity,
+          localizedContext.getString(R.string.reader_shortcut_label),
+        )
       }
 
       CompositionLocalProvider(
@@ -118,6 +154,11 @@ class StandaloneBookReaderActivity : ComponentActivity() {
           val progressMap = remember(readerStore, readerRevision) { readerStore.loadAllProgress() }
           val globalBookmarks = remember(readerStore, readerRevision) { readerStore.loadAllGlobalBookmarks() }
           val importedLocalBooks = remember(readerStore, readerRevision) { readerStore.loadImportedLocalBooks() }
+
+          var launcherIconEnabled by remember {
+            mutableStateOf(BookReaderShortcutHelper.isReaderLauncherAliasEnabled(localizedContext))
+          }
+          var showMoreMenu by remember { mutableStateOf(false) }
 
           var downloadedBooks by remember { mutableStateOf<List<DownloadedItem>>(emptyList()) }
           var refreshTick by remember { mutableIntStateOf(0) }
@@ -166,11 +207,21 @@ class StandaloneBookReaderActivity : ComponentActivity() {
 
           var activeReaderBook by remember { mutableStateOf<Pair<DownloadedItem, Int?>?>(null) }
 
+          val goBackToDownloader: () -> Unit = {
+            val backIntent =
+              Intent(this@StandaloneBookReaderActivity, MainActivity::class.java).apply {
+                action = Intent.ACTION_MAIN
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+              }
+            startActivity(backIntent)
+            finish()
+          }
+
           LaunchedEffect(incomingViewBook) {
             val book = incomingViewBook ?: return@LaunchedEffect
             incomingViewBook = null
             if (BookReaderFormat.isReadableItem(book)) {
-              // Persist on the shelf only when the sender actually granted persistable read access.
               val persisted =
                 runCatching {
                   contentResolver.takePersistableUriPermission(
@@ -222,29 +273,26 @@ class StandaloneBookReaderActivity : ComponentActivity() {
 
           Scaffold(
             modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-              KawaiiSectionHeader(
-                title = stringResource(R.string.reader_shortcut_label),
-                icon = Icons.AutoMirrored.Filled.MenuBook,
-                actions = {
-                  IconButton(
-                    modifier = androidx.compose.ui.Modifier.size(40.dp),
-                    onClick = {
-                      val intent =
-                        Intent(this@StandaloneBookReaderActivity, MainActivity::class.java).apply {
-                          action = Intent.ACTION_MAIN
-                          addCategory(Intent.CATEGORY_LAUNCHER)
-                          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                        }
-                      startActivity(intent)
-                      finish()
-                    },
-                  ) {
-                    Icon(
-                      imageVector = Icons.Default.Download,
-                      contentDescription = stringResource(R.string.tab_downloader),
-                      modifier = androidx.compose.ui.Modifier.size(22.dp),
-                    )
+              BookReaderShelfHeader(
+                totalBooks = allShelfBooks.size,
+                launcherIconEnabled = launcherIconEnabled,
+                onBack = goBackToDownloader,
+                onPinShortcut = { BookReaderShortcutHelper.requestPinReaderShortcutWithToast(localizedContext) },
+                onToggleLauncherIcon = {
+                  val next = !launcherIconEnabled
+                  if (BookReaderShortcutHelper.setReaderLauncherAliasEnabled(localizedContext, next)) {
+                    launcherIconEnabled = next
+                    val msgRes =
+                      if (next) R.string.reader_launcher_icon_enabled else R.string.reader_launcher_icon_disabled
+                    Toast.makeText(localizedContext, localizedContext.getString(msgRes), Toast.LENGTH_SHORT).show()
+                  } else {
+                    Toast.makeText(
+                      localizedContext,
+                      localizedContext.getString(R.string.reader_launcher_icon_failed),
+                      Toast.LENGTH_LONG,
+                    ).show()
                   }
                 },
               )
@@ -321,16 +369,7 @@ class StandaloneBookReaderActivity : ComponentActivity() {
                     ),
                   )
                 },
-                onSwitchToSearch = {
-                  val intent =
-                    Intent(this@StandaloneBookReaderActivity, MainActivity::class.java).apply {
-                      action = Intent.ACTION_MAIN
-                      addCategory(Intent.CATEGORY_LAUNCHER)
-                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    }
-                  startActivity(intent)
-                  finish()
-                },
+                onSwitchToSearch = goBackToDownloader,
               )
             }
           }

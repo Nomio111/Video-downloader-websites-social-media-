@@ -568,6 +568,16 @@
     <string name="reader_launcher_icon_disabled">Иконка Book Reader скрыта</string>
     <string name="reader_launcher_icon_failed">Не удалось обновить иконку Book Reader</string>
     <string name="books_open_reader_action">Открыть читалку</string>
+    <string name="reader_theme_follow_app">Как в приложении</string>
+    <string name="reader_invert_pdf_title">Инвертировать PDF ночью</string>
+    <string name="reader_invert_pdf_desc">Цвета манги и комиксов не искажаются</string>
+    <string name="reader_continue_reading">Продолжить чтение</string>
+    <string name="reader_continue_button">Продолжить</string>
+    <string name="reader_menu_pin_shortcut">Добавить ярлык на рабочий стол</string>
+    <string name="reader_menu_launcher_icon">Отдельная иконка в меню</string>
+    <string name="reader_exit_to_app">Назад в загрузчик</string>
+    <string name="reader_total_books">Книг: %1$d</string>
+    <string name="reader_shelf_subtitle">Уютное чтение книг и манги</string>
     <string name="dialog_cleanup_title">Освободить место</string>
     <string name="cleanup_mode_older">Старше N дней</string>
     <string name="cleanup_mode_manual">Выбрать вручную</string>

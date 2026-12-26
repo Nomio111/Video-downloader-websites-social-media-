@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subtitles
@@ -127,6 +128,7 @@ fun CinemaScreen(
   queueErrorMessage: String? = null,
   onOpenDownloaderTab: () -> Unit = {},
   onOpenSettings: () -> Unit = {},
+  onOpenVideoPlayer: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -166,6 +168,13 @@ fun CinemaScreen(
         title = stringResource(R.string.title_movies),
         icon = Icons.Default.Movie,
         actions = {
+          IconButton(onClick = onOpenVideoPlayer, modifier = Modifier.size(40.dp)) {
+            Icon(
+              imageVector = Icons.Default.PlayCircleOutline,
+              contentDescription = stringResource(R.string.action_open_player),
+              modifier = Modifier.size(22.dp),
+            )
+          }
           IconButton(onClick = { showBookmarksSheet = true }, modifier = Modifier.size(40.dp)) {
             BadgedBox(
               badge = {

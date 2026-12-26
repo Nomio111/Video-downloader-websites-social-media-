@@ -186,6 +186,7 @@ import com.example.videodownloader.ui.player.UnifiedPlayerEngine
 import com.example.videodownloader.ui.player.ExternalMediaResolver
 import com.example.videodownloader.ui.books.BookReaderDialog
 import com.example.videodownloader.ui.books.BookReaderFormat
+import com.example.videodownloader.ui.books.BookReaderShortcutHelper
 import com.example.videodownloader.ui.books.BookReaderStore
 import com.example.videodownloader.ui.books.BookShelfHelper
 import com.example.videodownloader.ui.player.InAppImageViewerDialog
@@ -673,6 +674,9 @@ fun MainScreen(
       }
     },
     onOpenPlayerFromTopBar = { showPlayerHub = true },
+    onOpenReaderFromTopBar = {
+      context.startActivity(BookReaderShortcutHelper.createOpenReaderIntent(context))
+    },
     onOpenItemExternal = { item -> openMediaItem(context, item) },
     onShareItem = { item -> shareMediaItem(context, item) },
     onRemoveFromHistory = { item ->

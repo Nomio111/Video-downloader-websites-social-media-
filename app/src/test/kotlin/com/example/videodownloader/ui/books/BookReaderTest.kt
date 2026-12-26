@@ -228,4 +228,21 @@ class BookReaderTest {
     assertFalse(CbzComicSource.isValidArchiveImagePath("vol1\\._cover.jpg"))
     assertTrue(CbzComicSource.isValidArchiveImagePath("vol1\\page_01.webp"))
   }
+
+  @Test
+  fun readerTheme_followsAppThemeAndNeverInvertsMangaColors() {
+    val followSettings = BookReaderSettings(followAppTheme = true, invertPdfInNightMode = true)
+    assertEquals(ReadingTheme.NIGHT, followSettings.resolveEffectiveTheme(isAppDarkTheme = true))
+    assertEquals(ReadingTheme.DAY, followSettings.resolveEffectiveTheme(isAppDarkTheme = false))
+
+    val manualSepia = followSettings.copy(followAppTheme = false, theme = ReadingTheme.SEPIA)
+    assertEquals(ReadingTheme.SEPIA, manualSepia.resolveEffectiveTheme(isAppDarkTheme = true))
+
+    // Manga/comic (CBZ) artwork MUST NEVER be inverted in Night mode.
+    assertFalse(followSettings.shouldInvertPageColors(ReadingTheme.NIGHT, BookReaderFormat.CBZ))
+    // PDF follows invertPdfInNightMode flag.
+    assertTrue(followSettings.shouldInvertPageColors(ReadingTheme.NIGHT, BookReaderFormat.PDF))
+    assertFalse(followSettings.copy(invertPdfInNightMode = false).shouldInvertPageColors(ReadingTheme.NIGHT, BookReaderFormat.PDF))
+    assertFalse(followSettings.shouldInvertPageColors(ReadingTheme.DAY, BookReaderFormat.PDF))
+  }
 }

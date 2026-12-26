@@ -568,6 +568,16 @@
     <string name="reader_launcher_icon_disabled">Book Reader icon hidden</string>
     <string name="reader_launcher_icon_failed">Could not update the Book Reader icon</string>
     <string name="books_open_reader_action">Open Book Reader</string>
+    <string name="reader_theme_follow_app">App theme</string>
+    <string name="reader_invert_pdf_title">Invert PDF pages in night mode</string>
+    <string name="reader_invert_pdf_desc">Manga &amp; comic colors are never inverted</string>
+    <string name="reader_continue_reading">Continue reading</string>
+    <string name="reader_continue_button">Resume</string>
+    <string name="reader_menu_pin_shortcut">Add shortcut to home screen</string>
+    <string name="reader_menu_launcher_icon">Separate icon in launcher</string>
+    <string name="reader_exit_to_app">Back to Downloader</string>
+    <string name="reader_total_books">%1$d books</string>
+    <string name="reader_shelf_subtitle">Cozy offline books &amp; manga</string>
     <string name="dialog_cleanup_title">Free up space</string>
     <string name="cleanup_mode_older">Older than N days</string>
     <string name="cleanup_mode_manual">Select manually</string>

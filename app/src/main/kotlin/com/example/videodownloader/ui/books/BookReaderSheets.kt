@@ -89,12 +89,18 @@ internal fun BookReaderSettingsSheet(
         fontWeight = FontWeight.Bold,
       )
 
-      // Color theme selector (Day / Sepia / Twilight / Night inversion)
-      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      // Color theme selector (Follow App Theme / Day / Sepia / Twilight / Night)
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
           text = stringResource(R.string.reader_theme_label),
           style = MaterialTheme.typography.labelLarge,
           color = MaterialTheme.colorScheme.primary,
+        )
+        ReaderSwitchRow(
+          title = stringResource(R.string.reader_theme_follow_app),
+          subtitle = null,
+          checked = settings.followAppTheme,
+          onCheckedChange = { onSettingsChange(settings.copy(followAppTheme = it)) },
         )
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -106,7 +112,7 @@ internal fun BookReaderSettingsSheet(
             Triple(ReadingTheme.TWILIGHT, R.string.reader_theme_twilight, Color(0xFF2B2735) to Color(0xFFDCD6E4)),
             Triple(ReadingTheme.NIGHT, R.string.reader_theme_night, Color(0xFF101014) to Color(0xFFCCCCCC)),
           ).forEach { (theme, labelRes, colors) ->
-            val selected = settings.theme == theme
+            val selected = !settings.followAppTheme && settings.theme == theme
             Surface(
               color = colors.first,
               shape = RoundedCornerShape(14.dp),
@@ -115,7 +121,7 @@ internal fun BookReaderSettingsSheet(
                   width = if (selected) 2.dp else 1.dp,
                   color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                 ),
-              onClick = { onSettingsChange(settings.copy(theme = theme)) },
+              onClick = { onSettingsChange(settings.copy(followAppTheme = false, theme = theme)) },
               modifier = Modifier.weight(1f),
             ) {
               Text(
@@ -162,6 +168,12 @@ internal fun BookReaderSettingsSheet(
           subtitle = stringResource(R.string.reader_auto_crop_desc),
           checked = settings.autoCropMargins,
           onCheckedChange = { onSettingsChange(settings.copy(autoCropMargins = it)) },
+        )
+        ReaderSwitchRow(
+          title = stringResource(R.string.reader_invert_pdf_title),
+          subtitle = stringResource(R.string.reader_invert_pdf_desc),
+          checked = settings.invertPdfInNightMode,
+          onCheckedChange = { onSettingsChange(settings.copy(invertPdfInNightMode = it)) },
         )
       }
 

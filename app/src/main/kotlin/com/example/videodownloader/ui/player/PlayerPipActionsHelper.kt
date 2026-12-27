@@ -153,6 +153,7 @@ internal object PlayerPipActionsHelper {
     preferredMode: PipControlMode,
     autoEnterEnabled: Boolean = false,
     sourceRectHint: Rect? = null,
+    seekStepSeconds: Int = SeekStepHelper.DEFAULT_STEP_SECONDS,
   ): PictureInPictureParams {
     val (w, h) = computeSafeAspectRatio(videoWidth, videoHeight)
     val maxActions = runCatching { activity?.maxNumPictureInPictureActions ?: 3 }.getOrDefault(3)
@@ -178,7 +179,7 @@ internal object PlayerPipActionsHelper {
               context = context,
               command = CMD_REWIND_10,
               iconRes = R.drawable.ic_pip_replay_10,
-              title = context.getString(R.string.player_rewind_10),
+              title = context.getString(R.string.player_pip_rewind_sec, seekStepSeconds),
             )
           CMD_TOGGLE_PLAY ->
             createAction(
@@ -195,7 +196,7 @@ internal object PlayerPipActionsHelper {
               context = context,
               command = CMD_FORWARD_10,
               iconRes = R.drawable.ic_pip_forward_10,
-              title = context.getString(R.string.player_forward_10),
+              title = context.getString(R.string.player_pip_forward_sec, seekStepSeconds),
             )
           CMD_NEXT ->
             createAction(

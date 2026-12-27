@@ -1992,19 +1992,7 @@ class YoutubeDlVideoRepository(
     throw IllegalStateException(response.err.ifBlank { "Downloaded file was not found" })
   }
 
-  private fun formatYtDlpStatusLine(rawLine: String): String {
-    val trimmed = rawLine.trim()
-    if (trimmed.isEmpty()) return ""
-    val downloadMatch =
-      Regex("""\[download]\s+[0-9.]+%\s+of\s+~?\s*([^\s]+)\s+at\s+([^\s]+)(?:\s+ETA\s+([^\s]+))?""")
-        .find(trimmed)
-    if (downloadMatch != null) {
-      val size = downloadMatch.groupValues[1]
-      val speed = downloadMatch.groupValues[2]
-      return "$size • $speed"
-    }
-    return trimmed
-  }
+  private fun formatYtDlpStatusLine(rawLine: String): String = formatYtDlpProgressLine(rawLine)
 
   private fun isRemoteComponentsUnsupportedError(lowerMsg: String): Boolean =
     lowerMsg.contains("no such option: --remote-components") ||

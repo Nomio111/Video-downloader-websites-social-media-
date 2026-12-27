@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
 import com.example.videodownloader.VideoDownloaderApp
+import com.example.videodownloader.data.QueuedDownloadTask
 import com.example.videodownloader.notifications.DownloadNotifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,7 @@ class DownloadService : Service() {
 
   private var clearedPausedNotification = false
   private var lastNotifiedStatusCategory: String? = null
+  private var lastNotifiedTaskId: String? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -36,6 +38,7 @@ class DownloadService : Service() {
     }
 
     val current = app.queueManager.state.value
+    val initialTitle = resolveTaskTitle(current.activeTask)
     val initialNotification =
       DownloadNotifier.buildProgressNotification(
         context = this,
@@ -43,6 +46,7 @@ class DownloadService : Service() {
         etaSeconds = current.etaSeconds,
         queuedCount = current.queuedTasks.size,
         statusLine = current.statusMessage,
+        taskTitle = initialTitle,
       )
     val foregroundType =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -129,21 +133,34 @@ class DownloadService : Service() {
               val now = System.currentTimeMillis()
               val category = statusCategory(state.statusMessage)
               val categoryChanged = category != lastNotifiedStatusCategory
-              if (categoryChanged || now - lastNotificationUpdateMs >= 350L) {
+              val taskChanged = state.activeTask?.id != lastNotifiedTaskId
+              if (taskChanged || categoryChanged || now - lastNotificationUpdateMs >= 350L) {
                 lastNotificationUpdateMs = now
                 lastNotifiedStatusCategory = category
+                lastNotifiedTaskId = state.activeTask?.id
                 DownloadNotifier.updateProgressNotification(
                   context = this@DownloadService,
                   percent = state.progressPercent,
                   etaSeconds = state.etaSeconds,
                   queuedCount = state.queuedTasks.size,
                   statusLine = state.statusMessage,
+                  taskTitle = resolveTaskTitle(state.activeTask),
                 )
               }
             }
           }
         }
       }
+  }
+
+  private fun resolveTaskTitle(task: QueuedDownloadTask?): String? {
+    val opts = task?.options ?: return null
+    val custom = opts.customTitle?.trim()?.takeIf { it.isNotEmpty() }
+    if (custom != null) return custom
+    return runCatching {
+      val host = android.net.Uri.parse(opts.url).host?.removePrefix("www.")
+      host?.takeIf { it.isNotBlank() }
+    }.getOrNull() ?: opts.url
   }
 
   private fun statusCategory(statusMessage: String?): String {

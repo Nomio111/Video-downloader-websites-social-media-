@@ -185,11 +185,13 @@ object DirectMediaDownloader {
                       } else {
                         -1L
                       }
+                    val speedLabel = formatDownloadSpeed(bytesPerSec)
+                    val speedSuffix = if (speedLabel.isNotEmpty()) " • $speedLabel" else ""
                     val statusLine =
                       if (totalBytes > 0L) {
-                        "Direct download: ${formatFileSize(currentTotalDownloaded)} / ${formatFileSize(totalBytes)}"
+                        "${formatFileSize(currentTotalDownloaded)} / ${formatFileSize(totalBytes)}$speedSuffix"
                       } else {
-                        "Direct download: ${formatFileSize(currentTotalDownloaded)}"
+                        "${formatFileSize(currentTotalDownloaded)}$speedSuffix"
                       }
                     onProgress(DownloadProgress(percent = percent, etaSeconds = eta, statusLine = statusLine))
                   }

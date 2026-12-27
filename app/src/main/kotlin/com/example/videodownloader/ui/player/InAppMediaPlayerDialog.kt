@@ -253,11 +253,18 @@ fun InAppMediaPlayerDialog(
   val preferSoftwareDecoder = engineState.preferSoftwareDecoder
   val backgroundVideoAudioEnabled = engineState.backgroundVideoAudioEnabled
   val volumeBoostPercent = engineState.volumeBoostPercent
+  val equalizerSettings = engineState.equalizerSettings
+  val equalizerBands = engineState.equalizerBands
+  val equalizerSupported = engineState.equalizerSupported
+  var seekStepSeconds by remember { mutableIntStateOf(prefsStore.loadSeekStepSeconds()) }
   var pipControlMode by remember { mutableStateOf(initialSettings.pipControlMode) }
   var isInPipMode by remember { mutableStateOf(false) }
   var closedFromPip by remember { mutableStateOf(false) }
   var videoContainerRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
   var lastSurfaceRebindTick by remember { mutableLongStateOf(engineState.surfaceRebindTick) }
+  var dualSubtitleSource by remember(currentItem.id) { mutableStateOf<DualSubtitleSource?>(null) }
+  var dualSubtitlePosition by remember { mutableStateOf(DualSubtitlePosition.ABOVE_PRIMARY) }
+  var dualSubtitleOffsetMs by remember(currentItem.id) { mutableLongStateOf(0L) }
 
   val isPlaying = engineState.isPlaying
   val isBuffering = engineState.isBuffering
@@ -301,6 +308,54 @@ fun InAppMediaPlayerDialog(
   var sleepTimerRemainingSec by remember { mutableStateOf<Int?>(null) }
 
   var showTracksDialog by remember { mutableStateOf(false) }
+  var showOnlineSubtitleDialog by remember { mutableStateOf(false) }
+  var showTvCastDialog by remember { mutableStateOf(false) }
+  var activeCastDevice by remember(currentItem.id) { mutableStateOf<DlnaRendererDevice?>(null) }
+  var castHttpServer by remember(currentItem.id) { mutableStateOf<LocalMediaHttpServer?>(null) }
+  val castFailedMsg = stringResource(R.string.player_tv_cast_failed)
+  val isLocalCastable =
+    remember(currentItem.id, currentItem.contentUri) {
+      val uri = currentItem.contentUri.lowercase()
+      !uri.startsWith("http://") &&
+        !uri.startsWith("https://") &&
+        !StreamPlaybackHelper.isStreamItemId(currentItem.id)
+    }
+
+  DisposableEffect(currentItem.id) {
+    onDispose {
+      val oldServer = castHttpServer
+      val oldDevice = activeCastDevice
+      if (oldDevice != null) {
+        coroutineScope.launch { DlnaCastClient.stop(oldDevice) }
+      }
+      oldServer?.stop()
+    }
+  }
+
+  LaunchedEffect(showTvCastDialog, activeCastDevice, currentItem.id, externalSubtitle?.uri) {
+    if (!showTvCastDialog && activeCastDevice == null) {
+      castHttpServer?.stop()
+      castHttpServer = null
+      return@LaunchedEffect
+    }
+    if (!isLocalCastable) return@LaunchedEffect
+    if (castHttpServer == null) {
+      val server =
+        LocalMediaHttpServer(
+          context = context,
+          mediaUri = android.net.Uri.parse(currentItem.contentUri),
+          fileName = currentItem.fileName,
+          mimeType = currentItem.mimeType.ifBlank { if (isAudioOnly) "audio/mpeg" else "video/mp4" },
+          isAudio = isAudioOnly,
+          subtitleUri = externalSubtitle?.uri,
+          subtitleName = externalSubtitle?.displayName,
+        )
+      val started = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { server.start() }
+      if (started) {
+        castHttpServer = server
+      }
+    }
+  }
   var showPlaylistSheet by remember { mutableStateOf(false) }
   var showTopOverflowMenu by remember { mutableStateOf(false) }
   var quickChipsExpanded by remember { mutableStateOf(false) }
@@ -316,7 +371,7 @@ fun InAppMediaPlayerDialog(
   var panOffsetX by remember { mutableFloatStateOf(0f) }
   var panOffsetY by remember { mutableFloatStateOf(0f) }
   var bookmarks by remember(itemKey) { mutableStateOf(prefsStore.loadBookmarks(itemKey)) }
-  val doubleTapTracker = remember { PlayerDoubleTapTracker() }
+  val doubleTapTracker = remember(seekStepSeconds) { PlayerDoubleTapTracker(stepSeconds = seekStepSeconds) }
   var doubleTapSideLeft by remember { mutableStateOf<Boolean?>(null) }
   var doubleTapTotalSec by remember { mutableIntStateOf(0) }
   var doubleTapTick by remember { mutableIntStateOf(0) }
@@ -325,6 +380,7 @@ fun InAppMediaPlayerDialog(
   var lastObservedIsPlaying by remember(itemKey) { mutableStateOf<Boolean?>(null) }
   var suppressNextPlayPauseFlash by remember { mutableStateOf(false) }
   var subtitleFontSize by remember { mutableStateOf(initialSettings.subtitleFontSize) }
+  var subtitleStyle by remember { mutableStateOf(prefsStore.loadSubtitleStyle()) }
   var recentExternals by remember { mutableStateOf(prefsStore.loadRecentExternals()) }
   var isCapturingScreenshot by remember { mutableStateOf(false) }
 
@@ -419,6 +475,27 @@ fun InAppMediaPlayerDialog(
       }
     }
 
+  val openDualSubtitleLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { subUri ->
+      if (subUri != null) {
+        ExternalMediaResolver.takePersistableReadPermission(context, subUri)
+        val displayName = ExternalSubtitleHelper.queryDisplayName(context, subUri, "Subtitles")
+        dualSubtitleSource = DualSubtitleSource.ExternalFile(subUri, displayName)
+        dualSubtitleOffsetMs = 0L
+      }
+    }
+
+  val secondarySubtitleText =
+    rememberDualSubtitleText(
+      contentUri = currentItem.contentUri,
+      source = dualSubtitleSource,
+      offsetMs = dualSubtitleOffsetMs,
+      positionMs = currentPositionMs,
+      isPlaying = isPlaying,
+      playbackSpeed = playbackSpeed,
+      enabled = !isAudioOnly && !isInPipMode && !hasError,
+    )
+
   // Swipe gesture HUD state
   var gestureMode by remember { mutableStateOf(PlayerGestureMode.NONE) }
   var gestureLevelPercent by remember { mutableIntStateOf(0) }
@@ -437,6 +514,9 @@ fun InAppMediaPlayerDialog(
   val latestCurrentPositionMs by rememberUpdatedState(currentPositionMs)
   val latestDurationMs by rememberUpdatedState(durationMs)
   val latestPrevIdx by rememberUpdatedState(prevIdx)
+  val framePrevLabel = stringResource(R.string.player_frame_prev)
+  val frameNextLabel = stringResource(R.string.player_frame_next)
+  val latestSeekStepSeconds by rememberUpdatedState(seekStepSeconds)
   val latestNextIdx by rememberUpdatedState(nextIdx)
   val latestIsInPipMode by rememberUpdatedState(isInPipMode)
   val latestClosedFromPip by rememberUpdatedState(closedFromPip)
@@ -530,9 +610,9 @@ fun InAppMediaPlayerDialog(
         object : BroadcastReceiver() {
           override fun onReceive(recvCtx: Context?, intent: Intent?) {
             when (intent?.getIntExtra(PlayerPipActionsHelper.EXTRA_PIP_COMMAND, 0)) {
-              PlayerPipActionsHelper.CMD_REWIND_10 -> UnifiedPlayerEngine.seekBy(-10_000L)
+              PlayerPipActionsHelper.CMD_REWIND_10 -> UnifiedPlayerEngine.seekBy(-latestSeekStepSeconds * 1_000L)
               PlayerPipActionsHelper.CMD_TOGGLE_PLAY -> UnifiedPlayerEngine.togglePlayPause()
-              PlayerPipActionsHelper.CMD_FORWARD_10 -> UnifiedPlayerEngine.seekBy(10_000L)
+              PlayerPipActionsHelper.CMD_FORWARD_10 -> UnifiedPlayerEngine.seekBy(latestSeekStepSeconds * 1_000L)
               PlayerPipActionsHelper.CMD_PREV -> {
                 val targetIdx = latestPrevIdx
                 if (targetIdx != null && targetIdx in latestCurrentPlaylist.indices) {
@@ -588,6 +668,7 @@ fun InAppMediaPlayerDialog(
     nextIdx,
     currentPlaylist.size,
     pipControlMode,
+    seekStepSeconds,
     videoContainerRect,
     engineState.videoWidth,
     engineState.videoHeight,
@@ -610,6 +691,7 @@ fun InAppMediaPlayerDialog(
           preferredMode = pipControlMode,
           autoEnterEnabled = shouldAutoEnterPip,
           sourceRectHint = computePipSourceRect(vw, vh),
+          seekStepSeconds = seekStepSeconds,
         )
       runCatching { activity.setPictureInPictureParams(params) }
     }
@@ -626,6 +708,7 @@ fun InAppMediaPlayerDialog(
     nextIdx,
     currentPlaylist.size,
     pipControlMode,
+    seekStepSeconds,
     videoContainerRect,
     engineState.videoWidth,
     engineState.videoHeight,
@@ -929,7 +1012,7 @@ fun InAppMediaPlayerDialog(
                 if (!PlayerGestureHelper.isInsideGestureZone(offset.y, size.height.toFloat())) return@detectTapGestures
                 val isLeft = offset.x < size.width / 2f
                 val tapRes = doubleTapTracker.registerTap(isLeft = isLeft, nowMs = SystemClock.elapsedRealtime())
-                val delta = if (isLeft) -10_000L else 10_000L
+                val delta = if (isLeft) -seekStepSeconds * 1_000L else seekStepSeconds * 1_000L
                 UnifiedPlayerEngine.seekBy(delta)
                 doubleTapSideLeft = tapRes.isLeft
                 doubleTapTotalSec = tapRes.totalSeconds
@@ -1133,7 +1216,12 @@ fun InAppMediaPlayerDialog(
             val targetResize = if (isInPipMode) AspectRatioFrameLayout.RESIZE_MODE_FIT else resizeMode
             if (view.resizeMode != targetResize) view.resizeMode = targetResize
             view.keepScreenOn = isPlaying && !isAudioOnly && !hasError
-            view.subtitleView?.setFractionalTextSize(subtitleFontSize.fractionalSize)
+            view.subtitleView?.let { sv ->
+              sv.setFractionalTextSize(subtitleFontSize.fractionalSize)
+              sv.setApplyEmbeddedStyles(subtitleStyle.isDefault)
+              sv.setStyle(SubtitleStyleHelper.buildCaptionStyleCompat(subtitleStyle))
+              sv.setBottomPaddingFraction(SubtitleStyleHelper.toBottomPaddingFraction(subtitleStyle))
+            }
           },
           onRelease = { view ->
             view.player = null
@@ -1165,6 +1253,20 @@ fun InAppMediaPlayerDialog(
           currentPositionMs = currentPositionMs,
           durationMs = durationMs,
           modifier = Modifier.align(Alignment.BottomCenter),
+        )
+      }
+
+      if (!isInPipMode && !isAudioOnly && !hasError && secondarySubtitleText != null) {
+        DualSubtitleOverlay(
+          text = secondarySubtitleText,
+          position = dualSubtitlePosition,
+          fontSize = subtitleFontSize,
+          controlsVisible = controlsVisible,
+          subtitleStyle = subtitleStyle,
+          modifier =
+            Modifier.align(
+              if (dualSubtitlePosition == DualSubtitlePosition.TOP) Alignment.TopCenter else Alignment.BottomCenter,
+            ),
         )
       }
 
@@ -1271,7 +1373,9 @@ fun InAppMediaPlayerDialog(
               canNext = nextIdx != null,
               canOpenPlaylist = currentPlaylist.size > 1 || recentExternals.isNotEmpty(),
               canShowTracks = !isAudioOnly || audioTrackItems.size > 1 || subtitleTrackItems.isNotEmpty(),
-              tracksHighlighted = subtitleTrackItems.isNotEmpty() || externalSubtitle != null || audioTrackItems.size > 1,
+              tracksHighlighted = subtitleTrackItems.isNotEmpty() || externalSubtitle != null || dualSubtitleSource != null || audioTrackItems.size > 1,
+              canCast = isLocalCastable,
+              isCasting = activeCastDevice != null,
               canRotate = !isAudioOnly && activity != null,
               canTogglePipMode = !isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O,
               canEnterPip = !isAudioOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null,
@@ -1281,6 +1385,8 @@ fun InAppMediaPlayerDialog(
               showTopOverflowMenu = showTopOverflowMenu,
               sleepTimerRemainingSec = sleepTimerRemainingSec,
               volumeBoostPercent = volumeBoostPercent,
+              equalizerEnabled = equalizerSettings.enabled,
+              seekStepSeconds = seekStepSeconds,
               bookmarkPositionsMs = bookmarks.map { it.positionMs },
               markAMs = markAMs,
               markBMs = markBMs,
@@ -1290,6 +1396,7 @@ fun InAppMediaPlayerDialog(
               onDismiss = dismissPlayer,
               onOpenPlaylist = { showPlaylistSheet = true },
               onOpenTracks = { showTracksDialog = true },
+              onOpenTvCast = { showTvCastDialog = true },
               onCycleResizeMode = {
                 val nextMode =
                   when (resizeMode) {
@@ -1325,6 +1432,19 @@ fun InAppMediaPlayerDialog(
                 val nextMode = pipControlMode.next()
                 pipControlMode = nextMode
                 prefsStore.savePipControlMode(nextMode)
+              },
+              onCycleSeekStep = {
+                val nextStep = SeekStepHelper.nextStepSeconds(seekStepSeconds)
+                seekStepSeconds = nextStep
+                prefsStore.saveSeekStepSeconds(nextStep)
+              },
+              onStepFrameBackward = {
+                UnifiedPlayerEngine.stepFrame(forward = false)
+                seekHintText = framePrevLabel
+              },
+              onStepFrameForward = {
+                UnifiedPlayerEngine.stepFrame(forward = true)
+                seekHintText = frameNextLabel
               },
               onOpenDeviceFile = { onOpenDeviceFile?.invoke() },
               onShare = onShare,
@@ -1524,14 +1644,21 @@ fun InAppMediaPlayerDialog(
         subtitleTrackItems = subtitleTrackItems,
         subtitlesDisabled = subtitlesDisabled,
         subtitleFontSize = subtitleFontSize,
+        subtitleStyle = subtitleStyle,
         externalSubtitleName = externalSubtitle?.displayName,
         subtitleOffsetMs = subtitleOffsetMs,
+        dualSubtitleSource = dualSubtitleSource,
+        dualSubtitlePosition = dualSubtitlePosition,
+        dualSubtitleOffsetMs = dualSubtitleOffsetMs,
         currentPositionMs = currentPositionMs,
         durationMs = durationMs,
         markAMs = markAMs,
         markBMs = markBMs,
         abLoopEnabled = abLoopEnabled,
         volumeBoostPercent = volumeBoostPercent,
+        equalizerSettings = equalizerSettings,
+        equalizerBands = equalizerBands,
+        equalizerSupported = equalizerSupported,
         bookmarks = bookmarks,
         sleepTimerRemainingSec = sleepTimerRemainingSec,
         playbackSpeed = playbackSpeed,
@@ -1545,6 +1672,10 @@ fun InAppMediaPlayerDialog(
           subtitleFontSize = nextSize
           prefsStore.saveSubtitleFontSize(nextSize)
         },
+        onSubtitleStyleChange = { nextStyle ->
+          subtitleStyle = nextStyle
+          prefsStore.saveSubtitleStyle(nextStyle)
+        },
         onLoadExternalSubtitle = {
           openSubtitleLauncher.launch(
             arrayOf(
@@ -1557,6 +1688,25 @@ fun InAppMediaPlayerDialog(
             ),
           )
         },
+        onOpenOnlineSubtitleSearch = { showOnlineSubtitleDialog = true },
+        onSelectDualSubtitle = { nextSource ->
+          dualSubtitleSource = nextSource
+          dualSubtitleOffsetMs = 0L
+        },
+        onLoadExternalDualSubtitle = {
+          openDualSubtitleLauncher.launch(
+            arrayOf(
+              "application/x-subrip",
+              "text/vtt",
+              "text/x-ssa",
+              "text/plain",
+              "application/octet-stream",
+              "*/*",
+            ),
+          )
+        },
+        onDualSubtitlePositionChange = { nextPos -> dualSubtitlePosition = nextPos },
+        onDualSubtitleOffsetChange = { nextOffset -> dualSubtitleOffsetMs = nextOffset },
         onCutRange = onCutRange,
         onCutStartedHint = { seekHintText = abStartedText },
         onAddBookmark = { posMs, label ->
@@ -1581,6 +1731,62 @@ fun InAppMediaPlayerDialog(
         onDismissSleepTimer = { showSleepTimerDialog = false },
         onDismissSpeed = { showSpeedDialog = false },
       )
+
+      if (showOnlineSubtitleDialog) {
+        PlayerOnlineSubtitleDialog(
+          videoFileName = currentItem.fileName,
+          initialApiKey = remember { prefsStore.loadOpenSubtitlesApiKey() },
+          initialLanguage = remember { prefsStore.loadOnlineSubtitleLang() },
+          onSaveApiKey = { key -> prefsStore.saveOpenSubtitlesApiKey(key) },
+          onSaveLanguage = { lang -> prefsStore.saveOnlineSubtitleLang(lang) },
+          onApplyPrimary = { uri, displayName ->
+            val mime = ExternalSubtitleHelper.resolveMimeType(displayName)
+            UnifiedPlayerEngine.loadExternalSubtitle(uri, displayName, mime)
+          },
+          onApplyDual = { uri, displayName ->
+            dualSubtitleSource = DualSubtitleSource.ExternalFile(uri, displayName)
+            dualSubtitleOffsetMs = 0L
+          },
+          onDismiss = { showOnlineSubtitleDialog = false },
+        )
+      }
+
+      if (showTvCastDialog) {
+        PlayerTvCastDialog(
+          title = currentItem.fileName,
+          browserUrl = castHttpServer?.pageUrl,
+          activeDevice = activeCastDevice,
+          currentPositionMs = currentPositionMs,
+          onStartCasting = { device ->
+            val server = castHttpServer ?: return@PlayerTvCastDialog
+            coroutineScope.launch {
+              val ok =
+                DlnaCastClient.castMedia(
+                  device = device,
+                  mediaUrl = server.mediaUrl,
+                  title = currentItem.fileName,
+                  mimeType = currentItem.mimeType.ifBlank { if (isAudioOnly) "audio/mpeg" else "video/mp4" },
+                  isAudio = isAudioOnly,
+                  startPositionMs = currentPositionMs,
+                )
+              if (ok) {
+                activeCastDevice = device
+                if (isPlaying) UnifiedPlayerEngine.togglePlayPause()
+              } else {
+                Toast.makeText(context, castFailedMsg, Toast.LENGTH_SHORT).show()
+              }
+            }
+          },
+          onStopCasting = {
+            val device = activeCastDevice
+            activeCastDevice = null
+            if (device != null) {
+              coroutineScope.launch { DlnaCastClient.stop(device) }
+            }
+          },
+          onDismiss = { showTvCastDialog = false },
+        )
+      }
     }
   }
 }

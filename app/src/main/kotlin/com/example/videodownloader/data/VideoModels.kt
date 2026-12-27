@@ -769,3 +769,65 @@ fun formatEta(etaSeconds: Long): String {
     else -> String.format(Locale.US, "%ds", seconds)
   }
 }
+
+/** Formats bytes/second into human-readable speed (`3.4 MB/s`, `820 KB/s`). Returns empty string if <= 0. */
+fun formatDownloadSpeed(bytesPerSec: Double): String {
+  if (!bytesPerSec.isFinite() || bytesPerSec <= 0.0) return ""
+  val kb = bytesPerSec / 1024.0
+  val mb = kb / 1024.0
+  val gb = mb / 1024.0
+  return when {
+    gb >= 1.0 -> String.format(Locale.US, "%.2f GB/s", gb)
+    mb >= 1.0 -> String.format(Locale.US, "%.1f MB/s", mb)
+    kb >= 1.0 -> String.format(Locale.US, "%.0f KB/s", kb)
+    else -> String.format(Locale.US, "%.0f B/s", bytesPerSec)
+  }
+}
+
+/** Parses yt-dlp size tokens like `142.30MiB`, `850KiB`, `1.2GB`, `512B` into approximate byte counts. */
+internal fun parseSizeTokenToBytes(token: String): Long? {
+  val clean = token.trim().removePrefix("~").trim()
+  val m = Regex("""^([0-9]+(?:\.[0-9]+)?)\s*([KMG]?i?B)$""", RegexOption.IGNORE_CASE).find(clean) ?: return null
+  val value = m.groupValues[1].toDoubleOrNull() ?: return null
+  val multiplier =
+    when (m.groupValues[2].lowercase(Locale.US)) {
+      "b" -> 1.0
+      "kb" -> 1_000.0
+      "kib" -> 1_024.0
+      "mb" -> 1_000_000.0
+      "mib" -> 1_048_576.0
+      "gb" -> 1_000_000_000.0
+      "gib" -> 1_073_741_824.0
+      else -> return null
+    }
+  return (value * multiplier).toLong().coerceAtLeast(0L)
+}
+
+/** Formats raw yt-dlp `[download]` progress lines into clean `downloaded / total • speed` metrics. */
+internal fun formatYtDlpProgressLine(rawLine: String): String {
+  val trimmed = rawLine.trim()
+  if (trimmed.isEmpty()) return ""
+  val m =
+    Regex("""\[download]\s+([0-9.]+)%\s+of\s+~?\s*([^\s]+)(?:\s+at\s+([^\s]+))?""")
+      .find(trimmed)
+      ?: return trimmed
+  val pct = m.groupValues[1].toDoubleOrNull()
+  val totalToken = m.groupValues[2]
+  val speedToken = m.groupValues.getOrNull(3).orEmpty()
+  val totalBytes = parseSizeTokenToBytes(totalToken)
+  val sizeText =
+    if (totalBytes != null && totalBytes > 0L && pct != null) {
+      val downloadedBytes = ((totalBytes * pct) / 100.0).toLong().coerceIn(0L, totalBytes)
+      "${formatFileSize(downloadedBytes)} / ${formatFileSize(totalBytes)}"
+    } else {
+      totalToken
+    }
+  val speedClean =
+    if (speedToken.isNotBlank() && !speedToken.equals("Unknown", ignoreCase = true) && !speedToken.contains("N/A", ignoreCase = true)) {
+      val speedBps = parseSizeTokenToBytes(speedToken.removeSuffix("/s"))
+      if (speedBps != null) formatDownloadSpeed(speedBps.toDouble()) else speedToken
+    } else {
+      ""
+    }
+  return if (speedClean.isNotEmpty()) "$sizeText • $speedClean" else sizeText
+}

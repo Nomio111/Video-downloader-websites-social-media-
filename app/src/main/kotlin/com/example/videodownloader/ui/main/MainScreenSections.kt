@@ -961,6 +961,8 @@ internal fun DownloadProgressCard(
         Text(
           text = state.statusMessage,
           style = MaterialTheme.typography.bodySmall,
+          fontWeight = FontWeight.Medium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )

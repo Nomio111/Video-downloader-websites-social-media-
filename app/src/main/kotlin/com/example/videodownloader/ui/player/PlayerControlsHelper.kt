@@ -281,3 +281,19 @@ object PlayerTimerAndTrackHelper {
     }
   }
 }
+
+/** Pure Kotlin helper for configurable seek step (5 / 10 / 15 / 30 s) and frame stepping. */
+object SeekStepHelper {
+  const val DEFAULT_STEP_SECONDS = 10
+  const val FRAME_STEP_MS = 42L // ~1 frame at 24 fps
+  val ALLOWED_STEPS_SECONDS: List<Int> = listOf(5, 10, 15, 30)
+
+  fun sanitizeStepSeconds(raw: Int): Int =
+    if (raw in ALLOWED_STEPS_SECONDS) raw else DEFAULT_STEP_SECONDS
+
+  fun nextStepSeconds(current: Int): Int {
+    val safe = sanitizeStepSeconds(current)
+    val idx = ALLOWED_STEPS_SECONDS.indexOf(safe)
+    return ALLOWED_STEPS_SECONDS[(idx + 1) % ALLOWED_STEPS_SECONDS.size]
+  }
+}

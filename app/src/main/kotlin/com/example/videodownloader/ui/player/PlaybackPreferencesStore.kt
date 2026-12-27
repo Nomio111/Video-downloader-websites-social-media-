@@ -681,6 +681,87 @@ class PlaybackPreferencesStore(context: Context) {
     prefs.edit().putInt(KEY_SUBTITLE_SIZE, size.code).apply()
   }
 
+  fun loadSubtitleStyle(): SubtitleStyleSettings =
+    SubtitleStyleSettings(
+      textColor =
+        SubtitleTextColor.fromCode(
+          prefs.getInt(KEY_SUBTITLE_TEXT_COLOR, SubtitleTextColor.WHITE.code),
+        ),
+      bgColor =
+        SubtitleBgColor.fromCode(
+          prefs.getInt(KEY_SUBTITLE_BG_COLOR, SubtitleBgColor.BLACK.code),
+        ),
+      bgOpacityPercent =
+        SubtitleStyleHelper.sanitizeOpacityPercent(
+          prefs.getInt(KEY_SUBTITLE_BG_OPACITY, SubtitleStyleSettings.DEFAULT_BG_OPACITY_PERCENT),
+        ),
+      edgeStyle =
+        SubtitleEdgeStyle.fromCode(
+          prefs.getInt(KEY_SUBTITLE_EDGE_STYLE, SubtitleEdgeStyle.DROP_SHADOW.code),
+        ),
+      bottomPaddingPercent =
+        SubtitleStyleHelper.sanitizeBottomPaddingPercent(
+          prefs.getInt(KEY_SUBTITLE_BOTTOM_PADDING, SubtitleStyleSettings.DEFAULT_BOTTOM_PADDING_PERCENT),
+        ),
+    )
+
+  fun saveSubtitleStyle(style: SubtitleStyleSettings) {
+    prefs.edit()
+      .putInt(KEY_SUBTITLE_TEXT_COLOR, style.textColor.code)
+      .putInt(KEY_SUBTITLE_BG_COLOR, style.bgColor.code)
+      .putInt(KEY_SUBTITLE_BG_OPACITY, SubtitleStyleHelper.sanitizeOpacityPercent(style.bgOpacityPercent))
+      .putInt(KEY_SUBTITLE_EDGE_STYLE, style.edgeStyle.code)
+      .putInt(KEY_SUBTITLE_BOTTOM_PADDING, SubtitleStyleHelper.sanitizeBottomPaddingPercent(style.bottomPaddingPercent))
+      .apply()
+  }
+
+  fun loadOpenSubtitlesApiKey(): String = prefs.getString(KEY_OPENSUBTITLES_API_KEY, "").orEmpty()
+
+  fun saveOpenSubtitlesApiKey(apiKey: String) {
+    prefs.edit().putString(KEY_OPENSUBTITLES_API_KEY, apiKey.trim()).apply()
+  }
+
+  fun loadOnlineSubtitleLang(): String = prefs.getString(KEY_ONLINE_SUBTITLE_LANG, "ru").orEmpty().ifBlank { "ru" }
+
+  fun saveOnlineSubtitleLang(lang: String) {
+    prefs.edit().putString(KEY_ONLINE_SUBTITLE_LANG, lang.trim().lowercase()).apply()
+  }
+
+  fun loadEqualizerSettings(): EqualizerSettings {
+    val enabled = prefs.getBoolean(KEY_EQ_ENABLED, false)
+    val preset = EqualizerPreset.fromCode(prefs.getInt(KEY_EQ_PRESET, EqualizerPreset.NORMAL.code))
+    val bass = EqualizerHelper.sanitizeBassStrength(prefs.getInt(KEY_EQ_BASS_BOOST, 0))
+    val rawBands = prefs.getString(KEY_EQ_CUSTOM_BANDS, "").orEmpty()
+    val bands =
+      if (rawBands.isBlank()) {
+        emptyList()
+      } else {
+        rawBands.split(',').mapNotNull { it.trim().toIntOrNull() }
+      }
+    return EqualizerSettings(
+      enabled = enabled,
+      preset = preset,
+      customBandLevelsMb = bands,
+      bassBoostStrength = bass,
+    )
+  }
+
+  fun saveEqualizerSettings(settings: EqualizerSettings) {
+    prefs.edit()
+      .putBoolean(KEY_EQ_ENABLED, settings.enabled)
+      .putInt(KEY_EQ_PRESET, settings.preset.code)
+      .putInt(KEY_EQ_BASS_BOOST, EqualizerHelper.sanitizeBassStrength(settings.bassBoostStrength))
+      .putString(KEY_EQ_CUSTOM_BANDS, settings.customBandLevelsMb.joinToString(","))
+      .apply()
+  }
+
+  fun loadSeekStepSeconds(): Int =
+    SeekStepHelper.sanitizeStepSeconds(prefs.getInt(KEY_SEEK_STEP_SEC, SeekStepHelper.DEFAULT_STEP_SECONDS))
+
+  fun saveSeekStepSeconds(seconds: Int) {
+    prefs.edit().putInt(KEY_SEEK_STEP_SEC, SeekStepHelper.sanitizeStepSeconds(seconds)).apply()
+  }
+
   fun loadPlayCounts(): Map<String, Int> {
     val raw = prefs.getString(KEY_PLAY_COUNTS_JSON, null) ?: return emptyMap()
     return runCatching {
@@ -999,6 +1080,18 @@ class PlaybackPreferencesStore(context: Context) {
     private const val KEY_RESIZE_CODE = "resize_mode_code"
     private const val KEY_SOFTWARE_DECODER = "prefer_software_decoder"
     private const val KEY_SUBTITLE_SIZE = "subtitle_font_size_code"
+    private const val KEY_SUBTITLE_TEXT_COLOR = "subtitle_text_color_code"
+    private const val KEY_SUBTITLE_BG_COLOR = "subtitle_bg_color_code"
+    private const val KEY_SUBTITLE_BG_OPACITY = "subtitle_bg_opacity_pct"
+    private const val KEY_SUBTITLE_EDGE_STYLE = "subtitle_edge_style_code"
+    private const val KEY_SUBTITLE_BOTTOM_PADDING = "subtitle_bottom_padding_pct"
+    private const val KEY_OPENSUBTITLES_API_KEY = "opensubtitles_api_key"
+    private const val KEY_ONLINE_SUBTITLE_LANG = "online_subtitle_lang"
+    private const val KEY_EQ_ENABLED = "audio_eq_enabled"
+    private const val KEY_EQ_PRESET = "audio_eq_preset_code"
+    private const val KEY_EQ_BASS_BOOST = "audio_eq_bass_boost"
+    private const val KEY_EQ_CUSTOM_BANDS = "audio_eq_custom_bands"
+    private const val KEY_SEEK_STEP_SEC = "player_seek_step_seconds"
     private const val KEY_BACKGROUND_VIDEO_AUDIO = "background_video_audio_enabled"
     private const val KEY_AUTO_PLAY_NEXT = "auto_play_next_enabled"
     private const val KEY_VOLUME_BOOST_PERCENT = "volume_boost_percent"

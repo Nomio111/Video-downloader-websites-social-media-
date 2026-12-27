@@ -384,11 +384,13 @@ object BookDocumentDownloader {
       val speedBps = downloaded / elapsedSec
       val eta =
         if (total > 0L && speedBps > 1.0) ((total - downloaded) / speedBps).toLong() else -1L
+      val speedLabel = formatDownloadSpeed(speedBps)
+      val speedSuffix = if (speedLabel.isNotEmpty()) " • $speedLabel" else ""
       val line =
         if (total > 0L) {
-          "${formatFileSize(downloaded)} / ${formatFileSize(total)}"
+          "${formatFileSize(downloaded)} / ${formatFileSize(total)}$speedSuffix"
         } else {
-          "Downloaded ${formatFileSize(downloaded)}"
+          "${formatFileSize(downloaded)}$speedSuffix"
         }
       onProgress(DownloadProgress(pct, eta, line))
     }

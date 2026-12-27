@@ -15,6 +15,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.videodownloader.MainActivity
 import com.example.videodownloader.R
+import com.example.videodownloader.VideoDownloaderApp
+import com.example.videodownloader.createLocalizedContext
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.PausedDownloadTask
 import com.example.videodownloader.data.formatEta
@@ -26,9 +28,12 @@ object DownloadNotifier {
   const val PROGRESS_NOTIFICATION_ID = 1001
   const val PAUSED_NOTIFICATION_ID = 1002
   private const val PROGRESS_CHANNEL_ID = "video_downloads_progress"
-  private const val PROGRESS_CHANNEL_NAME = "Download progress"
   private const val COMPLETE_CHANNEL_ID = "video_downloads"
-  private const val COMPLETE_CHANNEL_NAME = "Video downloads"
+
+  private fun localizedContext(context: Context): Context {
+    val app = context.applicationContext as? VideoDownloaderApp ?: return context
+    return createLocalizedContext(context, app.preferences.getAppLanguage())
+  }
 
   fun buildProgressNotification(
     context: Context,
@@ -36,8 +41,10 @@ object DownloadNotifier {
     etaSeconds: Long,
     queuedCount: Int,
     statusLine: String?,
+    taskTitle: String? = null,
   ): Notification {
-    ensureChannels(context)
+    val lctx = localizedContext(context)
+    ensureChannels(lctx)
 
     val openAppIntent = buildOpenAppIntent(context)
     val pauseIntent = buildServiceActionIntent(context, requestCode = 2, action = DownloadService.ACTION_PAUSE)
@@ -45,24 +52,46 @@ object DownloadNotifier {
 
     val progressInt = percent.toInt().coerceIn(0, 100)
     val indeterminate = progressInt <= 0
-    val queueSuffix = if (queuedCount > 0) " (queued: $queuedCount)" else ""
     val formattedEta = formatEta(etaSeconds)
-    val etaSuffix = if (formattedEta.isNotEmpty()) " • ~$formattedEta left" else ""
-    val title = "Downloading $progressInt%$etaSuffix$queueSuffix"
-    val body = statusLine?.takeIf { it.isNotBlank() } ?: "Downloading media..."
+    val etaSuffix =
+      if (formattedEta.isNotEmpty()) lctx.getString(R.string.notif_download_eta_suffix, formattedEta) else ""
+    val cleanTaskTitle = taskTitle?.trim()?.takeIf { it.isNotEmpty() }
+    val statusText = statusLine?.trim()?.takeIf { it.isNotEmpty() } ?: lctx.getString(R.string.notif_download_preparing)
 
-    return NotificationCompat.Builder(context, PROGRESS_CHANNEL_ID)
-      .setSmallIcon(R.drawable.ic_stat_download)
-      .setContentTitle(title)
-      .setContentText(body)
-      .setOngoing(true)
-      .setOnlyAlertOnce(true)
-      .setSilent(true)
-      .setProgress(100, progressInt, indeterminate)
-      .setContentIntent(openAppIntent)
-      .addAction(0, "Pause", pauseIntent)
-      .addAction(0, "Cancel", cancelIntent)
-      .build()
+    val title =
+      if (indeterminate) {
+        cleanTaskTitle ?: lctx.getString(R.string.notif_download_title_preparing)
+      } else {
+        "${lctx.getString(R.string.notif_download_title_active, progressInt)}$etaSuffix"
+      }
+    val body =
+      when {
+        !indeterminate && cleanTaskTitle != null -> "$cleanTaskTitle • $statusText"
+        else -> statusText
+      }
+
+    val builder =
+      NotificationCompat.Builder(context, PROGRESS_CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_stat_download)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setSilent(true)
+        .setShowWhen(false)
+        .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .setProgress(100, progressInt, indeterminate)
+        .setContentIntent(openAppIntent)
+        .addAction(0, lctx.getString(R.string.notif_action_pause), pauseIntent)
+        .addAction(0, lctx.getString(R.string.notif_action_cancel), cancelIntent)
+
+    if (queuedCount > 0) {
+      builder.setSubText(lctx.getString(R.string.notif_download_queue_sub, queuedCount))
+    }
+    return builder.build()
   }
 
   fun updateProgressNotification(
@@ -71,9 +100,18 @@ object DownloadNotifier {
     etaSeconds: Long,
     queuedCount: Int,
     statusLine: String?,
+    taskTitle: String? = null,
   ) {
     if (!hasNotificationPermission(context)) return
-    val notification = buildProgressNotification(context, percent, etaSeconds, queuedCount, statusLine)
+    val notification =
+      buildProgressNotification(
+        context = context,
+        percent = percent,
+        etaSeconds = etaSeconds,
+        queuedCount = queuedCount,
+        statusLine = statusLine,
+        taskTitle = taskTitle,
+      )
     runCatching {
       NotificationManagerCompat.from(context).notify(PROGRESS_NOTIFICATION_ID, notification)
     }
@@ -85,23 +123,23 @@ object DownloadNotifier {
     queuedCount: Int,
   ) {
     if (!hasNotificationPermission(context)) return
-    ensureChannels(context)
+    val lctx = localizedContext(context)
+    ensureChannels(lctx)
 
     val openAppIntent = buildOpenAppIntent(context)
     val resumeIntent = buildServiceActionIntent(context, requestCode = 3, action = DownloadService.ACTION_RESUME)
     val cancelIntent = buildServiceActionIntent(context, requestCode = 4, action = DownloadService.ACTION_CANCEL_ALL)
 
     val progressInt = pausedTask.progressPercent.toInt().coerceIn(0, 100)
-    val queueSuffix = if (queuedCount > 0) " • queued: $queuedCount" else ""
     val title =
       when {
-        pausedTask.waitingForWifi -> "Waiting for Wi-Fi ($progressInt%)$queueSuffix"
-        pausedTask.waitingForNetwork -> "Waiting for connection ($progressInt%)$queueSuffix"
-        else -> "Download paused ($progressInt%)$queueSuffix"
+        pausedTask.waitingForWifi -> lctx.getString(R.string.notif_download_wait_wifi, progressInt)
+        pausedTask.waitingForNetwork -> lctx.getString(R.string.notif_download_wait_net, progressInt)
+        else -> lctx.getString(R.string.notif_download_paused, progressInt)
       }
-    val body = pausedTask.task.options.customTitle ?: pausedTask.task.options.url
+    val body = pausedTask.task.options.customTitle?.takeIf { it.isNotBlank() } ?: pausedTask.task.options.url
 
-    val notification =
+    val builder =
       NotificationCompat.Builder(context, PROGRESS_CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_stat_download)
         .setContentTitle(title)
@@ -109,14 +147,20 @@ object DownloadNotifier {
         .setOngoing(false)
         .setOnlyAlertOnce(true)
         .setSilent(true)
+        .setShowWhen(false)
+        .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setProgress(100, progressInt, false)
         .setContentIntent(openAppIntent)
-        .addAction(0, "Resume", resumeIntent)
-        .addAction(0, "Cancel", cancelIntent)
-        .build()
+        .addAction(0, lctx.getString(R.string.notif_action_resume), resumeIntent)
+        .addAction(0, lctx.getString(R.string.notif_action_cancel), cancelIntent)
+
+    if (queuedCount > 0) {
+      builder.setSubText(lctx.getString(R.string.notif_download_queue_sub, queuedCount))
+    }
 
     runCatching {
-      NotificationManagerCompat.from(context).notify(PAUSED_NOTIFICATION_ID, notification)
+      NotificationManagerCompat.from(context).notify(PAUSED_NOTIFICATION_ID, builder.build())
     }
   }
 
@@ -128,7 +172,8 @@ object DownloadNotifier {
 
   fun showDownloadComplete(context: Context, item: DownloadedItem) {
     if (!hasNotificationPermission(context)) return
-    ensureChannels(context)
+    val lctx = localizedContext(context)
+    ensureChannels(lctx)
 
     val viewIntent =
       Intent(Intent.ACTION_VIEW).apply {
@@ -150,11 +195,12 @@ object DownloadNotifier {
     val notification =
       NotificationCompat.Builder(context, COMPLETE_CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_stat_download)
-        .setContentTitle("Download complete")
+        .setContentTitle(lctx.getString(R.string.notif_download_complete))
         .setContentText(detail)
         .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
         .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setAutoCancel(true)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setContentIntent(pendingIntent)
         .build()
 
@@ -193,34 +239,31 @@ object DownloadNotifier {
       PackageManager.PERMISSION_GRANTED
   }
 
-  private fun ensureChannels(context: Context) {
+  private fun ensureChannels(lctx: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    val manager = lctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
       ?: return
 
-    if (manager.getNotificationChannel(PROGRESS_CHANNEL_ID) == null) {
-      val progressChannel =
-        NotificationChannel(
-          PROGRESS_CHANNEL_ID,
-          PROGRESS_CHANNEL_NAME,
-          NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-          description = "Ongoing download progress indicator"
-          setSound(null, null)
-        }
-      manager.createNotificationChannel(progressChannel)
-    }
+    val progressChannel =
+      NotificationChannel(
+        PROGRESS_CHANNEL_ID,
+        lctx.getString(R.string.notif_download_channel_progress),
+        NotificationManager.IMPORTANCE_LOW,
+      ).apply {
+        description = lctx.getString(R.string.notif_download_channel_progress_desc)
+        setSound(null, null)
+        setShowBadge(false)
+      }
+    manager.createNotificationChannel(progressChannel)
 
-    if (manager.getNotificationChannel(COMPLETE_CHANNEL_ID) == null) {
-      val completeChannel =
-        NotificationChannel(
-          COMPLETE_CHANNEL_ID,
-          COMPLETE_CHANNEL_NAME,
-          NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-          description = "Notifications when video downloads finish"
-        }
-      manager.createNotificationChannel(completeChannel)
-    }
+    val completeChannel =
+      NotificationChannel(
+        COMPLETE_CHANNEL_ID,
+        lctx.getString(R.string.notif_download_channel_complete),
+        NotificationManager.IMPORTANCE_HIGH,
+      ).apply {
+        description = lctx.getString(R.string.notif_download_channel_complete_desc)
+      }
+    manager.createNotificationChannel(completeChannel)
   }
 }

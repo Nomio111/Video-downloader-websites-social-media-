@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
@@ -92,6 +94,9 @@ object UnifiedPlayerEngine {
   private var screenOnReceiver: BroadcastReceiver? = null
   private var loudnessEnhancer: LoudnessEnhancer? = null
   private var enhancerAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+  private var audioEqualizer: Equalizer? = null
+  private var bassBoost: BassBoost? = null
+  private var eqAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
   private var countedPlayForKey: String? = null
   private var pendingResumeCheckMs: Long = 0L
   private var pendingResumeTargetMs: Long = 0L
@@ -163,6 +168,7 @@ object UnifiedPlayerEngine {
 
       override fun onAudioSessionIdChanged(audioSessionId: Int) {
         syncLoudnessEnhancer(audioSessionId, _state.value.volumeBoostPercent)
+        syncEqualizerAndBass(audioSessionId, _state.value.equalizerSettings)
       }
 
       override fun onPlayerError(error: PlaybackException) {
@@ -267,6 +273,7 @@ object UnifiedPlayerEngine {
     onSessionActivityChanged = onSessionActivity
     val store = PlaybackPreferencesStore(ctx).also { prefsStore = it }
     val settings = store.loadSettings()
+    val eqSettings = store.loadEqualizerSettings()
 
     if (exoPlayer == null) {
       _state.update {
@@ -278,6 +285,7 @@ object UnifiedPlayerEngine {
           backgroundVideoAudioEnabled = settings.backgroundVideoAudioEnabled,
           preferSoftwareDecoder = settings.preferSoftwareDecoder,
           volumeBoostPercent = settings.volumeBoostPercent,
+          equalizerSettings = eqSettings,
         )
       }
       val exo = createExoPlayer(ctx, settings.preferSoftwareDecoder)
@@ -311,6 +319,7 @@ object UnifiedPlayerEngine {
     }
     unregisterScreenOnReceiver()
     releaseLoudnessEnhancer()
+    releaseEqualizerAndBass()
     exoPlayer?.let { exo ->
       exo.removeListener(playerListener)
       exo.release()
@@ -735,6 +744,27 @@ object UnifiedPlayerEngine {
     syncLoudnessEnhancer(sessionId, sanitized)
   }
 
+  fun setEqualizerSettings(next: EqualizerSettings) {
+    val sanitized = next.copy(bassBoostStrength = EqualizerHelper.sanitizeBassStrength(next.bassBoostStrength))
+    prefsStore?.saveEqualizerSettings(sanitized)
+    _state.update { it.copy(equalizerSettings = sanitized) }
+    val sessionId = exoPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+    syncEqualizerAndBass(sessionId, sanitized)
+  }
+
+  /** Pauses if needed and steps by approximately one video frame for exact screenshot capture. */
+  fun stepFrame(forward: Boolean) {
+    val exo = exoPlayer ?: return
+    if (exo.isPlaying || exo.playWhenReady) {
+      exo.pause()
+    }
+    val delta = if (forward) SeekStepHelper.FRAME_STEP_MS else -SeekStepHelper.FRAME_STEP_MS
+    val dur = exo.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+    val target = (exo.currentPosition + delta).coerceIn(0L, dur)
+    exo.seekTo(target)
+    _state.update { it.copy(currentPositionMs = target, isPlaying = false, playWhenReady = false) }
+  }
+
   fun setSleepTimerMinutes(minutes: Int?) {
     mainHandler.removeCallbacks(sleepTimerRunnable)
     val deadline = minutes?.takeIf { it > 0 }?.let { SystemClock.elapsedRealtime() + it * 60_000L }
@@ -930,6 +960,7 @@ object UnifiedPlayerEngine {
     }
 
     releaseLoudnessEnhancer()
+    releaseEqualizerAndBass()
     oldExo.removeListener(playerListener)
 
     val newExo = createExoPlayer(ctx, nextSoftware)
@@ -1396,6 +1427,73 @@ object UnifiedPlayerEngine {
     runCatching { loudnessEnhancer?.release() }
     loudnessEnhancer = null
     enhancerAudioSessionId = C.AUDIO_SESSION_ID_UNSET
+  }
+
+  private fun syncEqualizerAndBass(audioSessionId: Int, settings: EqualizerSettings) {
+    if (audioSessionId <= 0 || audioSessionId == C.AUDIO_SESSION_ID_UNSET) {
+      releaseEqualizerAndBass()
+      return
+    }
+    if (!settings.enabled && settings.bassBoostStrength <= 0) {
+      runCatching {
+        audioEqualizer?.enabled = false
+        bassBoost?.enabled = false
+      }
+      return
+    }
+    if (eqAudioSessionId != audioSessionId || audioEqualizer == null) {
+      releaseEqualizerAndBass()
+      val eq = runCatching { Equalizer(0, audioSessionId) }.getOrNull()
+      val bass = runCatching { BassBoost(0, audioSessionId) }.getOrNull()
+      audioEqualizer = eq
+      bassBoost = bass
+      eqAudioSessionId = if (eq != null || bass != null) audioSessionId else C.AUDIO_SESSION_ID_UNSET
+      if (eq == null) {
+        _state.update { it.copy(equalizerSupported = false, equalizerBands = emptyList()) }
+      }
+    }
+    val eq = audioEqualizer
+    if (eq != null) {
+      runCatching {
+        val bandCount = eq.numberOfBands.toInt().coerceAtLeast(0)
+        val range = eq.bandLevelRange
+        val minMb = range[0].toInt()
+        val maxMb = range[1].toInt()
+        val targetLevels = EqualizerHelper.resolveBandLevelsMb(settings, bandCount, minMb, maxMb)
+        val infos =
+          List(bandCount) { idx ->
+            val level = targetLevels.getOrElse(idx) { 0 }
+            if (settings.enabled) {
+              eq.setBandLevel(idx.toShort(), level.toShort())
+            }
+            val centerHz = (eq.getCenterFreq(idx.toShort()) / 1000).coerceAtLeast(1)
+            EqualizerBandInfo(
+              index = idx,
+              centerFreqHz = centerHz,
+              minLevelMb = minMb,
+              maxLevelMb = maxMb,
+              levelMb = level,
+            )
+          }
+        eq.enabled = settings.enabled
+        _state.update { it.copy(equalizerSupported = true, equalizerBands = infos) }
+      }
+    }
+    bassBoost?.let { bb ->
+      runCatching {
+        val strength = EqualizerHelper.sanitizeBassStrength(settings.bassBoostStrength)
+        bb.setStrength(strength.toShort())
+        bb.enabled = settings.enabled && strength > 0
+      }
+    }
+  }
+
+  private fun releaseEqualizerAndBass() {
+    runCatching { audioEqualizer?.release() }
+    runCatching { bassBoost?.release() }
+    audioEqualizer = null
+    bassBoost = null
+    eqAudioSessionId = C.AUDIO_SESSION_ID_UNSET
   }
 
   private fun fireSleepTimer() {

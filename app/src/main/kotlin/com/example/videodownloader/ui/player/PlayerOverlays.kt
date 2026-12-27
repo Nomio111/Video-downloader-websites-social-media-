@@ -1,6 +1,7 @@
 package com.example.videodownloader.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -40,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,9 +52,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -198,14 +206,24 @@ internal fun PlayerTracksDialog(
   subtitleTracks: List<PlayerTrackItem>,
   subtitlesDisabled: Boolean,
   subtitleFontSize: SubtitleFontSize,
+  subtitleStyle: SubtitleStyleSettings = SubtitleStyleSettings(),
   externalSubtitleName: String?,
   subtitleOffsetMs: Long = 0L,
+  dualSubtitleSource: DualSubtitleSource? = null,
+  dualSubtitlePosition: DualSubtitlePosition = DualSubtitlePosition.ABOVE_PRIMARY,
+  dualSubtitleOffsetMs: Long = 0L,
   onSubtitleOffsetChange: (Long) -> Unit = {},
+  onSubtitleStyleChange: (SubtitleStyleSettings) -> Unit = {},
+  onSelectDualSubtitle: (DualSubtitleSource?) -> Unit = {},
+  onLoadExternalDualSubtitle: () -> Unit = {},
+  onDualSubtitlePositionChange: (DualSubtitlePosition) -> Unit = {},
+  onDualSubtitleOffsetChange: (Long) -> Unit = {},
   onSelectAudio: (PlayerTrackItem) -> Unit,
   onSelectSubtitle: (PlayerTrackItem) -> Unit,
   onDisableSubtitles: () -> Unit,
   onSubtitleFontSizeChange: (SubtitleFontSize) -> Unit,
   onLoadExternalSubtitle: () -> Unit,
+  onOpenOnlineSubtitleSearch: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   Dialog(
@@ -319,6 +337,27 @@ internal fun PlayerTracksDialog(
               OutlinedButton(
                 onClick = {
                   onDismiss()
+                  onOpenOnlineSubtitleSearch()
+                },
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Icon(
+                  Icons.Default.CloudDownload,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                  text = stringResource(R.string.player_online_sub_button),
+                  color = Color.White,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              OutlinedButton(
+                onClick = {
+                  onDismiss()
                   onLoadExternalSubtitle()
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -401,6 +440,335 @@ internal fun PlayerTracksDialog(
                         selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
                       ),
                   )
+                }
+              }
+
+              // Subtitle appearance customization (color, background, opacity, edge/shadow, margin)
+              Spacer(modifier = Modifier.height(4.dp))
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = stringResource(R.string.player_subtitle_style_title),
+                  color = MaterialTheme.colorScheme.primary,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.weight(1f),
+                )
+                if (!subtitleStyle.isDefault) {
+                  TextButton(
+                    onClick = { onSubtitleStyleChange(SubtitleStyleSettings()) },
+                  ) {
+                    Text(stringResource(R.string.player_subtitle_style_reset), style = MaterialTheme.typography.labelSmall)
+                  }
+                }
+              }
+              // Live preview box
+              val previewSp =
+                when (subtitleFontSize) {
+                  SubtitleFontSize.SMALL -> 13.sp
+                  SubtitleFontSize.NORMAL -> 15.5.sp
+                  SubtitleFontSize.LARGE -> 18.sp
+                  SubtitleFontSize.EXTRA_LARGE -> 21.sp
+                }
+              val previewShadow =
+                when (subtitleStyle.edgeStyle) {
+                  SubtitleEdgeStyle.NONE -> null
+                  SubtitleEdgeStyle.DROP_SHADOW -> Shadow(Color.Black.copy(alpha = 0.92f), Offset(0f, 1.5f), 4f)
+                  SubtitleEdgeStyle.OUTLINE -> Shadow(Color.Black, Offset(0f, 0f), 6f)
+                }
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF39424E))
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+              ) {
+                Text(
+                  text = stringResource(R.string.player_subtitle_style_preview),
+                  color = subtitleStyle.textColor.toComposeColor(),
+                  style =
+                    TextStyle(
+                      fontSize = previewSp,
+                      fontWeight = FontWeight.Medium,
+                      textAlign = TextAlign.Center,
+                      shadow = previewShadow,
+                    ),
+                  modifier =
+                    Modifier
+                      .background(
+                        subtitleStyle.bgColor.toComposeColor(subtitleStyle.bgOpacityPercent),
+                        RoundedCornerShape(6.dp),
+                      )
+                      .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+              }
+              Text(
+                text = stringResource(R.string.player_subtitle_text_color),
+                color = Color.White.copy(alpha = 0.8f),
+                style = MaterialTheme.typography.labelMedium,
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SubtitleTextColor.entries.forEach { option ->
+                  val selected = subtitleStyle.textColor == option
+                  Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                      Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(option.toComposeColor())
+                        .border(
+                          width = if (selected) 2.5.dp else 1.dp,
+                          color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f),
+                          shape = CircleShape,
+                        )
+                        .clickable { onSubtitleStyleChange(subtitleStyle.copy(textColor = option)) },
+                  ) {
+                    if (selected) {
+                      Icon(
+                        Icons.Default.Check,
+                        contentDescription = null,
+                        tint = Color.Black.copy(alpha = 0.8f),
+                        modifier = Modifier.size(16.dp),
+                      )
+                    }
+                  }
+                }
+              }
+              Text(
+                text = stringResource(R.string.player_subtitle_bg_color),
+                color = Color.White.copy(alpha = 0.8f),
+                style = MaterialTheme.typography.labelMedium,
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SubtitleBgColor.entries.forEach { option ->
+                  val selected = subtitleStyle.bgColor == option
+                  Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                      Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(option.toComposeColor(100))
+                        .border(
+                          width = if (selected) 2.5.dp else 1.dp,
+                          color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.45f),
+                          shape = CircleShape,
+                        )
+                        .clickable { onSubtitleStyleChange(subtitleStyle.copy(bgColor = option)) },
+                  ) {
+                    if (selected) {
+                      Icon(
+                        Icons.Default.Check,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                      )
+                    }
+                  }
+                }
+              }
+              Text(
+                text = stringResource(R.string.player_subtitle_bg_opacity, subtitleStyle.bgOpacityPercent),
+                color = Color.White.copy(alpha = 0.8f),
+                style = MaterialTheme.typography.labelMedium,
+              )
+              Slider(
+                value = subtitleStyle.bgOpacityPercent.toFloat(),
+                valueRange =
+                  SubtitleStyleSettings.MIN_BG_OPACITY_PERCENT.toFloat()..
+                    SubtitleStyleSettings.MAX_BG_OPACITY_PERCENT.toFloat(),
+                onValueChange = { raw ->
+                  onSubtitleStyleChange(
+                    subtitleStyle.copy(
+                      bgOpacityPercent = SubtitleStyleHelper.sanitizeOpacityPercent(raw.toInt()),
+                    ),
+                  )
+                },
+              )
+              Text(
+                text = stringResource(R.string.player_subtitle_edge),
+                color = Color.White.copy(alpha = 0.8f),
+                style = MaterialTheme.typography.labelMedium,
+              )
+              Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                SubtitleEdgeStyle.entries.forEach { edgeOption ->
+                  val edgeLabel =
+                    when (edgeOption) {
+                      SubtitleEdgeStyle.NONE -> stringResource(R.string.player_subtitle_edge_none)
+                      SubtitleEdgeStyle.DROP_SHADOW -> stringResource(R.string.player_subtitle_edge_shadow)
+                      SubtitleEdgeStyle.OUTLINE -> stringResource(R.string.player_subtitle_edge_outline)
+                    }
+                  FilterChip(
+                    selected = subtitleStyle.edgeStyle == edgeOption,
+                    onClick = { onSubtitleStyleChange(subtitleStyle.copy(edgeStyle = edgeOption)) },
+                    label = { Text(edgeLabel) },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        labelColor = Color.White,
+                        selectedLabelColor = Color.White,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                      ),
+                  )
+                }
+              }
+              Text(
+                text = stringResource(R.string.player_subtitle_bottom_margin, subtitleStyle.bottomPaddingPercent),
+                color = Color.White.copy(alpha = 0.8f),
+                style = MaterialTheme.typography.labelMedium,
+              )
+              Slider(
+                value = subtitleStyle.bottomPaddingPercent.toFloat(),
+                valueRange =
+                  SubtitleStyleSettings.MIN_BOTTOM_PADDING_PERCENT.toFloat()..
+                    SubtitleStyleSettings.MAX_BOTTOM_PADDING_PERCENT.toFloat(),
+                onValueChange = { raw ->
+                  onSubtitleStyleChange(
+                    subtitleStyle.copy(
+                      bottomPaddingPercent = SubtitleStyleHelper.sanitizeBottomPaddingPercent(raw.toInt()),
+                    ),
+                  )
+                },
+              )
+            }
+          }
+
+          item(key = "divider_dual_sub") {
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+            Text(
+              text = stringResource(R.string.player_dual_subtitles),
+              color = MaterialTheme.colorScheme.primary,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+          }
+          item(key = "dual_sub_off") {
+            TrackRow(
+              label = stringResource(R.string.player_subtitles_off),
+              selected = dualSubtitleSource == null,
+              onClick = { onSelectDualSubtitle(null) },
+            )
+          }
+          if (subtitleTracks.isNotEmpty()) {
+            itemsIndexed(subtitleTracks, key = { idx, t -> "ds_${t.groupIndex}_${t.trackIndex}_$idx" }) { _, track ->
+              val isSelected =
+                dualSubtitleSource is DualSubtitleSource.EmbeddedTrack &&
+                  dualSubtitleSource.groupIndex == track.groupIndex &&
+                  dualSubtitleSource.trackIndex == track.trackIndex
+              TrackRow(
+                label = track.label,
+                selected = isSelected,
+                onClick = {
+                  onSelectDualSubtitle(
+                    DualSubtitleSource.EmbeddedTrack(
+                      groupIndex = track.groupIndex,
+                      trackIndex = track.trackIndex,
+                      label = track.label,
+                    ),
+                  )
+                },
+              )
+            }
+          }
+          item(key = "dual_sub_controls") {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedButton(
+                onClick = {
+                  onDismiss()
+                  onLoadExternalDualSubtitle()
+                },
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Icon(
+                  Icons.Default.FolderOpen,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                  text = stringResource(R.string.player_dual_sub_load_file),
+                  color = Color.White,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              if (dualSubtitleSource != null) {
+                Text(
+                  text = stringResource(R.string.player_dual_sub_loaded, dualSubtitleSource.label),
+                  color = Color(0xFFFFF4C4),
+                  style = MaterialTheme.typography.labelSmall,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = stringResource(R.string.player_dual_sub_position),
+                  color = Color.White.copy(alpha = 0.8f),
+                  style = MaterialTheme.typography.labelMedium,
+                )
+                Row(
+                  modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  FilterChip(
+                    selected = dualSubtitlePosition == DualSubtitlePosition.ABOVE_PRIMARY,
+                    onClick = { onDualSubtitlePositionChange(DualSubtitlePosition.ABOVE_PRIMARY) },
+                    label = { Text(stringResource(R.string.player_dual_sub_pos_above)) },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        labelColor = Color.White,
+                        selectedLabelColor = Color.White,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                      ),
+                  )
+                  FilterChip(
+                    selected = dualSubtitlePosition == DualSubtitlePosition.TOP,
+                    onClick = { onDualSubtitlePositionChange(DualSubtitlePosition.TOP) },
+                    label = { Text(stringResource(R.string.player_dual_sub_pos_top)) },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        labelColor = Color.White,
+                        selectedLabelColor = Color.White,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                      ),
+                  )
+                }
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(
+                    text = stringResource(R.string.player_dual_sub_sync_label, SubtitleOffsetRewriter.formatOffsetLabel(dualSubtitleOffsetMs)),
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.weight(1f),
+                  )
+                  OutlinedButton(
+                    onClick = { onDualSubtitleOffsetChange((dualSubtitleOffsetMs - 500L).coerceIn(-10_000L, 10_000L)) },
+                  ) {
+                    Text("-0.5s", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                  }
+                  OutlinedButton(onClick = { onDualSubtitleOffsetChange(0L) }) {
+                    Text("0", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                  }
+                  OutlinedButton(
+                    onClick = { onDualSubtitleOffsetChange((dualSubtitleOffsetMs + 500L).coerceIn(-10_000L, 10_000L)) },
+                  ) {
+                    Text("+0.5s", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                  }
                 }
               }
             }

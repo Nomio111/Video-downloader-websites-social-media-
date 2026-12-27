@@ -34,7 +34,11 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
@@ -103,6 +107,8 @@ internal data class PlayerControlsOverlayState(
   val canOpenPlaylist: Boolean,
   val canShowTracks: Boolean,
   val tracksHighlighted: Boolean,
+  val canCast: Boolean = false,
+  val isCasting: Boolean = false,
   val canRotate: Boolean,
   val canTogglePipMode: Boolean,
   val canEnterPip: Boolean,
@@ -112,6 +118,8 @@ internal data class PlayerControlsOverlayState(
   val showTopOverflowMenu: Boolean,
   val sleepTimerRemainingSec: Int?,
   val volumeBoostPercent: Int,
+  val equalizerEnabled: Boolean = false,
+  val seekStepSeconds: Int = SeekStepHelper.DEFAULT_STEP_SECONDS,
   val bookmarkPositionsMs: List<Long>,
   val markAMs: Long?,
   val markBMs: Long?,
@@ -122,6 +130,7 @@ internal data class PlayerControlsOverlayCallbacks(
   val onDismiss: () -> Unit = {},
   val onOpenPlaylist: () -> Unit = {},
   val onOpenTracks: () -> Unit = {},
+  val onOpenTvCast: () -> Unit = {},
   val onCycleResizeMode: () -> Unit = {},
   val onShowTopOverflowMenuChange: (Boolean) -> Unit = {},
   val onOpenSleepTimer: () -> Unit = {},
@@ -129,6 +138,9 @@ internal data class PlayerControlsOverlayCallbacks(
   val onOpenBookmarks: () -> Unit = {},
   val onToggleBackgroundAudio: () -> Unit = {},
   val onCyclePipControlMode: () -> Unit = {},
+  val onCycleSeekStep: () -> Unit = {},
+  val onStepFrameBackward: () -> Unit = {},
+  val onStepFrameForward: () -> Unit = {},
   val onOpenDeviceFile: () -> Unit = {},
   val onShare: () -> Unit = {},
   val onOpenExternal: () -> Unit = {},
@@ -235,6 +247,16 @@ internal fun PlayerControlsOverlay(
         }
         if (isLandscapeOverlay && !state.isAudioOnly) {
           PlayerClockBatteryBadge(modifier = Modifier.padding(end = 4.dp))
+        }
+        if (state.canCast) {
+          IconButton(onClick = callbacks.onOpenTvCast, modifier = Modifier.size(38.dp)) {
+            Icon(
+              imageVector = if (state.isCasting) Icons.Default.CastConnected else Icons.Default.Cast,
+              contentDescription = stringResource(R.string.player_tv_cast_title),
+              tint = if (state.isCasting) MaterialTheme.colorScheme.primary else Color.White,
+              modifier = Modifier.size(22.dp),
+            )
+          }
         }
         if (state.canShowTracks) {
           IconButton(onClick = callbacks.onOpenTracks, modifier = Modifier.size(38.dp)) {
@@ -382,6 +404,11 @@ internal fun PlayerControlsOverlay(
                 },
               )
             }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.player_seek_step_label, state.seekStepSeconds)) },
+                leadingIcon = { Icon(Icons.Default.FastForward, contentDescription = null) },
+                onClick = callbacks.onCycleSeekStep,
+              )
             if (state.canTogglePipMode) {
               DropdownMenuItem(
                 text = {
@@ -762,26 +789,63 @@ internal fun PlayerControlsOverlay(
       }
     }
 
-    // Right-side floating screenshot button (keeps video center unobstructed)
+    // Right-side floating frame-step (±1 frame) & screenshot column (keeps video center unobstructed)
     if (!state.isAudioOnly) {
-      Surface(
-        color = Color.Black.copy(alpha = 0.36f),
-        shape = CircleShape,
-        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+      Column(
         modifier =
           Modifier
             .align(Alignment.CenterEnd)
-            .padding(end = 12.dp)
-            .size(40.dp),
-        onClick = callbacks.onCaptureScreenshot,
+            .padding(end = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Box(contentAlignment = Alignment.Center) {
-          Icon(
-            Icons.Default.PhotoCamera,
-            contentDescription = stringResource(R.string.player_screenshot),
-            tint = Color.White.copy(alpha = 0.92f),
-            modifier = Modifier.size(20.dp),
-          )
+        Surface(
+          color = Color.Black.copy(alpha = 0.36f),
+          shape = CircleShape,
+          border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+          modifier = Modifier.size(34.dp),
+          onClick = callbacks.onStepFrameBackward,
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              Icons.Default.FastRewind,
+              contentDescription = stringResource(R.string.player_frame_prev),
+              tint = Color.White.copy(alpha = 0.88f),
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+        Surface(
+          color = Color.Black.copy(alpha = 0.36f),
+          shape = CircleShape,
+          border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+          modifier = Modifier.size(40.dp),
+          onClick = callbacks.onCaptureScreenshot,
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              Icons.Default.PhotoCamera,
+              contentDescription = stringResource(R.string.player_screenshot),
+              tint = Color.White.copy(alpha = 0.92f),
+              modifier = Modifier.size(20.dp),
+            )
+          }
+        }
+        Surface(
+          color = Color.Black.copy(alpha = 0.36f),
+          shape = CircleShape,
+          border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+          modifier = Modifier.size(34.dp),
+          onClick = callbacks.onStepFrameForward,
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              Icons.Default.FastForward,
+              contentDescription = stringResource(R.string.player_frame_next),
+              tint = Color.White.copy(alpha = 0.88f),
+              modifier = Modifier.size(18.dp),
+            )
+          }
         }
       }
     }

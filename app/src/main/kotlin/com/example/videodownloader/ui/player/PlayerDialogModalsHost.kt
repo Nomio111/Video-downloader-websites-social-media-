@@ -24,14 +24,21 @@ internal fun PlayerDialogModalsHost(
   subtitleTrackItems: List<PlayerTrackItem>,
   subtitlesDisabled: Boolean,
   subtitleFontSize: SubtitleFontSize,
+  subtitleStyle: SubtitleStyleSettings = SubtitleStyleSettings(),
   externalSubtitleName: String?,
   subtitleOffsetMs: Long,
+  dualSubtitleSource: DualSubtitleSource? = null,
+  dualSubtitlePosition: DualSubtitlePosition = DualSubtitlePosition.ABOVE_PRIMARY,
+  dualSubtitleOffsetMs: Long = 0L,
   currentPositionMs: Long,
   durationMs: Long,
   markAMs: Long?,
   markBMs: Long?,
   abLoopEnabled: Boolean,
   volumeBoostPercent: Int,
+  equalizerSettings: EqualizerSettings = EqualizerSettings(),
+  equalizerBands: List<EqualizerBandInfo> = emptyList(),
+  equalizerSupported: Boolean = true,
   bookmarks: List<VideoBookmark>,
   sleepTimerRemainingSec: Int?,
   playbackSpeed: Float,
@@ -39,7 +46,13 @@ internal fun PlayerDialogModalsHost(
   onOpenDeviceFile: (() -> Unit)?,
   onClearRecentExternals: () -> Unit,
   onSubtitleFontSizeChange: (SubtitleFontSize) -> Unit,
+  onSubtitleStyleChange: (SubtitleStyleSettings) -> Unit = {},
   onLoadExternalSubtitle: () -> Unit,
+  onOpenOnlineSubtitleSearch: () -> Unit = {},
+  onSelectDualSubtitle: (DualSubtitleSource?) -> Unit = {},
+  onLoadExternalDualSubtitle: () -> Unit = {},
+  onDualSubtitlePositionChange: (DualSubtitlePosition) -> Unit = {},
+  onDualSubtitleOffsetChange: (Long) -> Unit = {},
   onCutRange: ((DownloadedItem, DownloadTimeRange, Boolean) -> Unit)?,
   onCutStartedHint: () -> Unit,
   onAddBookmark: (Long, String) -> Unit,
@@ -59,11 +72,20 @@ internal fun PlayerDialogModalsHost(
       subtitleTracks = subtitleTrackItems,
       subtitlesDisabled = subtitlesDisabled,
       subtitleFontSize = subtitleFontSize,
+      subtitleStyle = subtitleStyle,
       externalSubtitleName = externalSubtitleName,
       subtitleOffsetMs = subtitleOffsetMs,
+      dualSubtitleSource = dualSubtitleSource,
+      dualSubtitlePosition = dualSubtitlePosition,
+      dualSubtitleOffsetMs = dualSubtitleOffsetMs,
       onSubtitleOffsetChange = { nextOffset ->
         UnifiedPlayerEngine.setSubtitleOffset(nextOffset)
       },
+      onSubtitleStyleChange = onSubtitleStyleChange,
+      onSelectDualSubtitle = onSelectDualSubtitle,
+      onLoadExternalDualSubtitle = onLoadExternalDualSubtitle,
+      onDualSubtitlePositionChange = onDualSubtitlePositionChange,
+      onDualSubtitleOffsetChange = onDualSubtitleOffsetChange,
       onSelectAudio = { selected ->
         UnifiedPlayerEngine.selectAudioTrack(selected)
       },
@@ -75,6 +97,7 @@ internal fun PlayerDialogModalsHost(
       },
       onSubtitleFontSizeChange = onSubtitleFontSizeChange,
       onLoadExternalSubtitle = onLoadExternalSubtitle,
+      onOpenOnlineSubtitleSearch = onOpenOnlineSubtitleSearch,
       onDismiss = onDismissTracks,
     )
   }
@@ -123,8 +146,14 @@ internal fun PlayerDialogModalsHost(
   if (showVolumeBoostDialog) {
     PlayerVolumeBoostDialog(
       currentPercent = volumeBoostPercent,
+      equalizerSettings = equalizerSettings,
+      equalizerBands = equalizerBands,
+      equalizerSupported = equalizerSupported,
       onPercentChange = { nextPercent ->
         UnifiedPlayerEngine.setVolumeBoostPercent(nextPercent)
+      },
+      onEqualizerChange = { nextEq ->
+        UnifiedPlayerEngine.setEqualizerSettings(nextEq)
       },
       onDismiss = onDismissVolumeBoost,
     )

@@ -740,7 +740,7 @@ fun PlayerLibraryHubDialog(
             when (val v = activeView) {
               PlayerHubView.Root ->
                 when (highlightedHubTab) {
-                  PlayerHubTab.VIDEO -> stringResource(R.string.player_hub_tab_video)
+                  PlayerHubTab.VIDEO -> stringResource(R.string.player_shortcut_label)
                   PlayerHubTab.MUSIC -> stringResource(R.string.player_hub_tab_music)
                   PlayerHubTab.PLAYLISTS -> stringResource(R.string.player_hub_tab_playlists)
                 }

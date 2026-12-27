@@ -5,6 +5,9 @@
 -dontwarn com.yausername.**
 -dontwarn org.apache.commons.**
 
+# Keep Whisper JNI bridge & data classes
+-keep class dev.ffmpegkit.whisper.** { *; }
+
 # Keep Navigation3 keys & Kotlin serialization
 -keep,includedescriptorclasses class com.example.videodownloader.Main { *; }
 -keep class com.example.videodownloader.NavigationKeys** { *; }

@@ -164,6 +164,18 @@ internal fun BookReaderSettingsSheet(
 
       if (isFixedLayout) {
         ReaderSwitchRow(
+          title = stringResource(R.string.reader_fit_width_title),
+          subtitle = stringResource(R.string.reader_fit_width_desc),
+          checked = settings.fitPageWidth,
+          onCheckedChange = { onSettingsChange(settings.copy(fitPageWidth = it)) },
+        )
+        ReaderSwitchRow(
+          title = stringResource(R.string.reader_lock_zoom_title),
+          subtitle = stringResource(R.string.reader_lock_zoom_desc),
+          checked = settings.lockZoomAcrossPages,
+          onCheckedChange = { onSettingsChange(settings.copy(lockZoomAcrossPages = it)) },
+        )
+        ReaderSwitchRow(
           title = stringResource(R.string.reader_auto_crop_title),
           subtitle = stringResource(R.string.reader_auto_crop_desc),
           checked = settings.autoCropMargins,
@@ -174,6 +186,31 @@ internal fun BookReaderSettingsSheet(
           subtitle = stringResource(R.string.reader_invert_pdf_desc),
           checked = settings.invertPdfInNightMode,
           onCheckedChange = { onSettingsChange(settings.copy(invertPdfInNightMode = it)) },
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(
+          text = stringResource(R.string.reader_auto_scroll_speed, settings.autoScrollSpeedDpPerSec.roundToInt()),
+          style = MaterialTheme.typography.bodyMedium,
+          modifier = Modifier.width(148.dp),
+        )
+        Slider(
+          value = settings.autoScrollSpeedDpPerSec,
+          onValueChange = {
+            onSettingsChange(
+              settings.copy(
+                autoScrollSpeedDpPerSec = BookReaderSettings.sanitizeAutoScrollSpeed(it),
+              ),
+            )
+          },
+          valueRange =
+            BookReaderSettings.MIN_AUTO_SCROLL_SPEED_DP..BookReaderSettings.MAX_AUTO_SCROLL_SPEED_DP,
+          modifier = Modifier.weight(1f),
         )
       }
 

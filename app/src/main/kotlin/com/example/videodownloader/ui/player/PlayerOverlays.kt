@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Subtitles
@@ -224,6 +225,7 @@ internal fun PlayerTracksDialog(
   onSubtitleFontSizeChange: (SubtitleFontSize) -> Unit,
   onLoadExternalSubtitle: () -> Unit,
   onOpenOnlineSubtitleSearch: () -> Unit = {},
+  onOpenOfflineSubtitleGenerator: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   Dialog(
@@ -350,6 +352,27 @@ internal fun PlayerTracksDialog(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                   text = stringResource(R.string.player_online_sub_button),
+                  color = Color.White,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              OutlinedButton(
+                onClick = {
+                  onDismiss()
+                  onOpenOfflineSubtitleGenerator()
+                },
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Icon(
+                  Icons.Default.GraphicEq,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                  text = stringResource(R.string.player_offline_sub_button),
                   color = Color.White,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,

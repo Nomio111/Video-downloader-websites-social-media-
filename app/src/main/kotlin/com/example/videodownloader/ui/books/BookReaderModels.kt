@@ -109,6 +109,8 @@ data class BookReaderSettings(
   val pageMode: ReaderPageMode = ReaderPageMode.PAGED_LTR,
   val mangaDefaultRtl: Boolean = true,
   val autoCropMargins: Boolean = false,
+  val fitPageWidth: Boolean = false,
+  val lockZoomAcrossPages: Boolean = false,
   val fontSizeSp: Int = 18,
   val lineHeightMultiplier: Float = 1.45f,
   val horizontalMarginDp: Int = 18,
@@ -119,6 +121,7 @@ data class BookReaderSettings(
   val orientationMode: ReaderOrientationMode = ReaderOrientationMode.AUTO,
   val brightnessOverride: Float = -1f,
   val ttsSpeed: Float = 1.0f,
+  val autoScrollSpeedDpPerSec: Float = DEFAULT_AUTO_SCROLL_SPEED_DP,
 ) {
   /** Resolves the active reader theme, following the main app's Light/Dark setting when enabled. */
   fun resolveEffectiveTheme(isAppDarkTheme: Boolean): ReadingTheme =
@@ -141,6 +144,78 @@ data class BookReaderSettings(
       effectiveTheme == ReadingTheme.NIGHT &&
       format == BookReaderFormat.PDF &&
       invertPdfInNightMode
+
+  fun shouldResetZoomOnPageChange(): Boolean = !lockZoomAcrossPages
+
+  companion object {
+    const val MIN_AUTO_SCROLL_SPEED_DP = 15f
+    const val MAX_AUTO_SCROLL_SPEED_DP = 180f
+    const val DEFAULT_AUTO_SCROLL_SPEED_DP = 48f
+
+    fun sanitizeAutoScrollSpeed(raw: Float): Float =
+      if (raw.isFinite()) raw.coerceIn(MIN_AUTO_SCROLL_SPEED_DP, MAX_AUTO_SCROLL_SPEED_DP) else DEFAULT_AUTO_SCROLL_SPEED_DP
+  }
+}
+
+data class FloatRect(val left: Float, val top: Float, val width: Float, val height: Float)
+data class IntRect(val left: Int, val top: Int, val width: Int, val height: Int)
+
+/** Pure Kotlin coordinate math for fit-width scaling and the circular magnifying loupe. */
+object BookZoomHelper {
+  const val LOUPE_MAGNIFICATION = 2.4f
+
+  fun computeImageDrawRect(
+    containerW: Float,
+    containerH: Float,
+    bitmapW: Int,
+    bitmapH: Int,
+    fillWidth: Boolean,
+  ): FloatRect {
+    if (containerW <= 0f || containerH <= 0f || bitmapW <= 0 || bitmapH <= 0) {
+      return FloatRect(0f, 0f, containerW.coerceAtLeast(0f), containerH.coerceAtLeast(0f))
+    }
+    val bmpAspect = bitmapW.toFloat() / bitmapH.toFloat()
+    return if (fillWidth) {
+      val drawW = containerW
+      val drawH = drawW / bmpAspect
+      val top = if (drawH < containerH) (containerH - drawH) / 2f else 0f
+      FloatRect(0f, top, drawW, drawH)
+    } else {
+      val containerAspect = containerW / containerH
+      if (containerAspect > bmpAspect) {
+        val drawH = containerH
+        val drawW = drawH * bmpAspect
+        FloatRect((containerW - drawW) / 2f, 0f, drawW, drawH)
+      } else {
+        val drawW = containerW
+        val drawH = drawW / bmpAspect
+        FloatRect(0f, (containerH - drawH) / 2f, drawW, drawH)
+      }
+    }
+  }
+
+  /** Computes the pixel source rectangle inside [bitmapW]x[bitmapH] centered under `(touchX, touchY)`. */
+  fun computeLoupeSourceRect(
+    touchX: Float,
+    touchY: Float,
+    loupeDiameterPx: Float,
+    drawRect: FloatRect,
+    bitmapW: Int,
+    bitmapH: Int,
+    magnification: Float = LOUPE_MAGNIFICATION,
+  ): IntRect? {
+    if (drawRect.width <= 0f || drawRect.height <= 0f || bitmapW <= 0 || bitmapH <= 0) return null
+    val scaleX = bitmapW.toFloat() / drawRect.width
+    val scaleY = bitmapH.toFloat() / drawRect.height
+    val centerBmpX = ((touchX - drawRect.left) * scaleX).coerceIn(0f, bitmapW.toFloat())
+    val centerBmpY = ((touchY - drawRect.top) * scaleY).coerceIn(0f, bitmapH.toFloat())
+    val safeMag = magnification.coerceAtLeast(1.1f)
+    val srcW = ((loupeDiameterPx / safeMag) * scaleX).toInt().coerceIn(1, bitmapW)
+    val srcH = ((loupeDiameterPx / safeMag) * scaleY).toInt().coerceIn(1, bitmapH)
+    val left = (centerBmpX - srcW / 2f).toInt().coerceIn(0, (bitmapW - srcW).coerceAtLeast(0))
+    val top = (centerBmpY - srcH / 2f).toInt().coerceIn(0, (bitmapH - srcH).coerceAtLeast(0))
+    return IntRect(left, top, srcW, srcH)
+  }
 }
 
 data class BookBookmark(

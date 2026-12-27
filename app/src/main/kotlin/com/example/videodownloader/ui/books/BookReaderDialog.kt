@@ -17,8 +17,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculatePan
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -47,19 +50,31 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -81,8 +96,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -93,6 +112,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -102,7 +122,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -283,11 +306,18 @@ fun BookReaderDialog(
   var showTocSheet by remember(bookKey) { mutableStateOf(false) }
   var showAddBookmarkDialog by remember(bookKey) { mutableStateOf(false) }
   var showJumpPageDialog by remember(bookKey) { mutableStateOf(false) }
+  var showTranslatorDialog by remember(bookKey) { mutableStateOf(false) }
 
-  // Pinch-zoom & pan for fixed-layout (PDF / CBZ manga)
+  // Pinch-zoom, pan & magnifying loupe for fixed-layout (PDF / CBZ manga)
   var zoomScale by remember(bookKey) { mutableFloatStateOf(1f) }
   var panX by remember(bookKey) { mutableFloatStateOf(0f) }
   var panY by remember(bookKey) { mutableFloatStateOf(0f) }
+  var loupeEnabled by remember(bookKey) { mutableStateOf(false) }
+  var loupeTouchPos by remember(bookKey) { mutableStateOf<Offset?>(null) }
+  var autoScrollActive by remember(bookKey) { mutableStateOf(false) }
+  var autoScrollPaused by remember(bookKey) { mutableStateOf(false) }
+  var currentPageBitmap by remember(bookKey) { mutableStateOf<Bitmap?>(null) }
+  var readerViewportSize by remember(bookKey) { mutableStateOf(IntSize.Zero) }
 
   // System Text-To-Speech (initialized ONLY for reflowable text books)
   var ttsEngine by remember(bookKey) { mutableStateOf<TextToSpeech?>(null) }
@@ -529,6 +559,7 @@ fun BookReaderDialog(
   }
 
   val latestZoomScale by rememberUpdatedState(zoomScale)
+  val latestLockZoom by rememberUpdatedState(settings.lockZoomAcrossPages)
   val latestPageMode by rememberUpdatedState(pageMode)
 
   Dialog(
@@ -642,11 +673,44 @@ fun BookReaderDialog(
                 verticalListState.scrollToItem(target)
               }
             } else {
-              zoomScale = 1f
+              if (settings.shouldResetZoomOnPageChange()) {
+                zoomScale = 1f
+              }
               panX = 0f
               panY = 0f
               if (pagerState.currentPage != target) {
                 pagerState.scrollToPage(target)
+              }
+            }
+          }
+
+          val scrollDensity = LocalDensity.current
+          val latestScrollSpeedDp by rememberUpdatedState(settings.autoScrollSpeedDpPerSec)
+          LaunchedEffect(autoScrollActive, autoScrollPaused, pageMode, verticalListState) {
+            if (!autoScrollActive || autoScrollPaused || pageMode != ReaderPageMode.VERTICAL_SCROLL) {
+              return@LaunchedEffect
+            }
+            var lastFrameNs = 0L
+            while (autoScrollActive && !autoScrollPaused && pageMode == ReaderPageMode.VERTICAL_SCROLL) {
+              val shouldStop =
+                withFrameNanos { nowNs ->
+                  val prevNs = lastFrameNs
+                  lastFrameNs = nowNs
+                  if (prevNs == 0L) return@withFrameNanos false
+                  val dtSec = ((nowNs - prevNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                  val pxPerSec = with(scrollDensity) { BookReaderSettings.sanitizeAutoScrollSpeed(latestScrollSpeedDp).dp.toPx() }
+                  val deltaPx = pxPerSec * dtSec
+                  if (!verticalListState.canScrollForward) {
+                    true
+                  } else {
+                    verticalListState.dispatchRawDelta(deltaPx)
+                    false
+                  }
+                }
+              if (shouldStop) {
+                autoScrollActive = false
+                autoScrollPaused = false
+                break
               }
             }
           }
@@ -694,7 +758,7 @@ fun BookReaderDialog(
                 onTap = { offset ->
                   val mode = latestPageMode
                   val zoomed = latestZoomScale > 1.05f
-                  if (zoomed || mode == ReaderPageMode.VERTICAL_SCROLL) {
+                  if (mode == ReaderPageMode.VERTICAL_SCROLL || (zoomed && !latestLockZoom)) {
                     overlayVisible = !overlayVisible
                     return@detectTapGestures
                   }
@@ -754,6 +818,7 @@ fun BookReaderDialog(
               modifier =
                 Modifier
                   .fillMaxSize()
+                  .onSizeChanged { readerViewportSize = it }
                   .then(pinchZoomModifier)
                   .then(pageTapModifier)
                   .graphicsLayer {
@@ -782,9 +847,13 @@ fun BookReaderDialog(
                       colorFilter = colorFilter,
                       isManga = format == BookReaderFormat.CBZ,
                       autoHeight = true,
+                      fitWidth = false,
                       zoomScale = 1f,
                       panX = 0f,
                       panY = 0f,
+                      onBitmapLoaded = { loadedIdx, bmp ->
+                        if (loadedIdx == currentPage) currentPageBitmap = bmp
+                      },
                     )
                   } else {
                     val page = textBook?.pages?.getOrNull(idx)
@@ -814,9 +883,14 @@ fun BookReaderDialog(
             CompositionLocalProvider(LocalLayoutDirection provides dir) {
               HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = zoomScale <= 1.05f,
+                userScrollEnabled = zoomScale <= 1.05f && !loupeEnabled,
                 key = { it },
-                modifier = Modifier.fillMaxSize().then(pinchZoomModifier).then(pageTapModifier),
+                modifier =
+                  Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { readerViewportSize = it }
+                    .then(pinchZoomModifier)
+                    .then(pageTapModifier),
               ) { pageIdx ->
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                   if (format.isFixedLayout) {
@@ -826,9 +900,13 @@ fun BookReaderDialog(
                       colorFilter = colorFilter,
                       isManga = format == BookReaderFormat.CBZ,
                       autoHeight = false,
+                      fitWidth = settings.fitPageWidth,
                       zoomScale = zoomScale,
                       panX = panX,
                       panY = panY,
+                      onBitmapLoaded = { loadedIdx, bmp ->
+                        if (loadedIdx == currentPage) currentPageBitmap = bmp
+                      },
                     )
                   } else {
                     val page = textBook?.pages?.getOrNull(pageIdx)
@@ -863,6 +941,169 @@ fun BookReaderDialog(
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
           )
+        }
+      }
+
+      // Interactive circular magnifying loupe for manga/PDF fine-text inspection
+      if (format.isFixedLayout && loupeEnabled) {
+        val density = LocalDensity.current
+        val loupeDiameterDp = 168.dp
+        val loupeDiameterPx = with(density) { loupeDiameterDp.toPx() }
+        val liftOffsetPx = with(density) { 104.dp.toPx() }
+        Box(
+          modifier =
+            Modifier
+              .fillMaxSize()
+              .pointerInput(bookKey, loupeEnabled) {
+                awaitEachGesture {
+                  val down = awaitPointerEvent().changes.firstOrNull { it.pressed } ?: return@awaitEachGesture
+                  loupeTouchPos = down.position
+                  down.consume()
+                  while (true) {
+                    val event = awaitPointerEvent()
+                    val active = event.changes.firstOrNull { it.pressed }
+                    if (active == null) {
+                      loupeTouchPos = null
+                      break
+                    }
+                    loupeTouchPos = active.position
+                    active.consume()
+                  }
+                }
+              },
+        ) {
+          val touch = loupeTouchPos
+          val bmp = currentPageBitmap
+          if (touch == null) {
+            Surface(
+              color = Color.Black.copy(alpha = 0.68f),
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 86.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.reader_loupe_hint),
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+              )
+            }
+          } else if (bmp != null && !bmp.isRecycled && readerViewportSize.width > 0 && readerViewportSize.height > 0) {
+            val drawRect =
+              BookZoomHelper.computeImageDrawRect(
+                containerW = readerViewportSize.width.toFloat(),
+                containerH = readerViewportSize.height.toFloat(),
+                bitmapW = bmp.width,
+                bitmapH = bmp.height,
+                fillWidth = settings.fitPageWidth || pageMode == ReaderPageMode.VERTICAL_SCROLL,
+              )
+            val srcRect =
+              BookZoomHelper.computeLoupeSourceRect(
+                touchX = touch.x,
+                touchY = touch.y,
+                loupeDiameterPx = loupeDiameterPx,
+                drawRect = drawRect,
+                bitmapW = bmp.width,
+                bitmapH = bmp.height,
+              )
+            if (srcRect != null) {
+              val preferredY = touch.y - liftOffsetPx - loupeDiameterPx / 2f
+              val loupeTop =
+                if (preferredY < 24f) {
+                  (touch.y + 44f).coerceAtMost((readerViewportSize.height - loupeDiameterPx - 12f).coerceAtLeast(0f))
+                } else {
+                  preferredY
+                }
+              val loupeLeft =
+                (touch.x - loupeDiameterPx / 2f)
+                  .coerceIn(8f, (readerViewportSize.width - loupeDiameterPx - 8f).coerceAtLeast(8f))
+              Canvas(
+                modifier =
+                  Modifier
+                    .offset { IntOffset(loupeLeft.roundToInt(), loupeTop.roundToInt()) }
+                    .size(loupeDiameterDp)
+                    .shadow(10.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Color.Black)
+                    .border(2.5.dp, Color(0xFFFFB4CC), CircleShape),
+              ) {
+                drawImage(
+                  image = bmp.asImageBitmap(),
+                  srcOffset = IntOffset(srcRect.left, srcRect.top),
+                  srcSize = IntSize(srcRect.width, srcRect.height),
+                  dstOffset = IntOffset.Zero,
+                  dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                  colorFilter = colorFilter,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Compact floating auto-scroll control pill (stays accessible while reading webtoons/manga)
+      if (autoScrollActive && !overlayVisible && pageMode == ReaderPageMode.VERTICAL_SCROLL) {
+        Surface(
+          color = Color(0xCC211B2B),
+          shape = RoundedCornerShape(22.dp),
+          border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+          shadowElevation = 6.dp,
+          modifier =
+            Modifier
+              .align(Alignment.BottomCenter)
+              .safeDrawingPadding()
+              .padding(bottom = 14.dp),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            IconButton(
+              onClick = {
+                val next = BookReaderSettings.sanitizeAutoScrollSpeed(settings.autoScrollSpeedDpPerSec - 12f)
+                handleUpdateSettings(settings.copy(autoScrollSpeedDpPerSec = next))
+              },
+              modifier = Modifier.size(32.dp),
+            ) {
+              Icon(Icons.Default.Remove, contentDescription = "-", tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            Text(
+              text = stringResource(R.string.reader_auto_scroll_speed_short, settings.autoScrollSpeedDpPerSec.roundToInt()),
+              color = Color(0xFFFFD8E8),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            IconButton(
+              onClick = {
+                val next = BookReaderSettings.sanitizeAutoScrollSpeed(settings.autoScrollSpeedDpPerSec + 12f)
+                handleUpdateSettings(settings.copy(autoScrollSpeedDpPerSec = next))
+              },
+              modifier = Modifier.size(32.dp),
+            ) {
+              Icon(Icons.Default.Add, contentDescription = "+", tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            IconButton(
+              onClick = { autoScrollPaused = !autoScrollPaused },
+              modifier = Modifier.size(32.dp),
+            ) {
+              Icon(
+                if (autoScrollPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                contentDescription = stringResource(R.string.reader_auto_scroll_toggle),
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+            IconButton(
+              onClick = {
+                autoScrollActive = false
+                autoScrollPaused = false
+              },
+              modifier = Modifier.size(32.dp),
+            ) {
+              Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_close), tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
+            }
+          }
         }
       }
 
@@ -1102,13 +1343,17 @@ fun BookReaderDialog(
                 color = Color.White.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                onClick = {
+                  onClick = {
                   val next =
                     when (pageMode) {
                       ReaderPageMode.PAGED_LTR -> ReaderPageMode.PAGED_RTL
                       ReaderPageMode.PAGED_RTL -> ReaderPageMode.VERTICAL_SCROLL
                       ReaderPageMode.VERTICAL_SCROLL -> ReaderPageMode.PAGED_LTR
                     }
+                  if (next != ReaderPageMode.VERTICAL_SCROLL) {
+                    autoScrollActive = false
+                    autoScrollPaused = false
+                  }
                   pageMode = next
                   handleUpdateSettings(settings.copy(pageMode = next))
                 },
@@ -1119,6 +1364,43 @@ fun BookReaderDialog(
                   style = MaterialTheme.typography.labelMedium,
                   fontWeight = FontWeight.Medium,
                   modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+              }
+
+              IconButton(
+                onClick = {
+                  if (autoScrollActive) {
+                    autoScrollActive = false
+                    autoScrollPaused = false
+                  } else {
+                    if (pageMode != ReaderPageMode.VERTICAL_SCROLL) {
+                      pageMode = ReaderPageMode.VERTICAL_SCROLL
+                      handleUpdateSettings(settings.copy(pageMode = ReaderPageMode.VERTICAL_SCROLL))
+                    }
+                    autoScrollActive = true
+                    autoScrollPaused = false
+                    overlayVisible = false
+                  }
+                },
+                modifier = Modifier.size(34.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Default.KeyboardDoubleArrowDown,
+                  contentDescription = stringResource(R.string.reader_auto_scroll_toggle),
+                  tint = if (autoScrollActive) Color(0xFFFFB4CC) else Color.White,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+
+              IconButton(
+                onClick = { showTranslatorDialog = true },
+                modifier = Modifier.size(34.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Translate,
+                  contentDescription = stringResource(R.string.reader_translate_title),
+                  tint = Color.White,
+                  modifier = Modifier.size(19.dp),
                 )
               }
 
@@ -1136,22 +1418,80 @@ fun BookReaderDialog(
                 }
               }
 
-              if (zoomScale > 1.05f) {
-                Surface(
-                  color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                  shape = RoundedCornerShape(12.dp),
+              if (format.isFixedLayout) {
+                IconButton(
                   onClick = {
-                    zoomScale = 1f
-                    panX = 0f
-                    panY = 0f
+                    val next = settings.copy(fitPageWidth = !settings.fitPageWidth)
+                    handleUpdateSettings(next)
                   },
+                  modifier = Modifier.size(34.dp),
                 ) {
-                  Text(
-                    text = String.format(Locale.US, "%.1fx • ×", zoomScale),
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  Icon(
+                    imageVector = Icons.Default.FitScreen,
+                    contentDescription = stringResource(R.string.reader_fit_width_title),
+                    tint = if (settings.fitPageWidth) Color(0xFFFFB4CC) else Color.White,
+                    modifier = Modifier.size(19.dp),
                   )
+                }
+                IconButton(
+                  onClick = {
+                    loupeEnabled = !loupeEnabled
+                    if (!loupeEnabled) loupeTouchPos = null
+                  },
+                  modifier = Modifier.size(34.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.ZoomIn,
+                    contentDescription = stringResource(R.string.reader_loupe_toggle),
+                    tint = if (loupeEnabled) Color(0xFFFFB4CC) else Color.White,
+                    modifier = Modifier.size(19.dp),
+                  )
+                }
+              }
+
+              if (zoomScale > 1.05f) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Surface(
+                    color =
+                      if (settings.lockZoomAcrossPages) {
+                        MaterialTheme.colorScheme.primary
+                      } else {
+                        Color.White.copy(alpha = 0.2f)
+                      },
+                    shape = CircleShape,
+                    onClick = {
+                      handleUpdateSettings(settings.copy(lockZoomAcrossPages = !settings.lockZoomAcrossPages))
+                    },
+                    modifier = Modifier.size(28.dp),
+                  ) {
+                    Box(contentAlignment = Alignment.Center) {
+                      Icon(
+                        imageVector = if (settings.lockZoomAcrossPages) Icons.Default.Lock else Icons.Default.LockOpen,
+                        contentDescription = stringResource(R.string.reader_lock_zoom_title),
+                        tint = if (settings.lockZoomAcrossPages) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        modifier = Modifier.size(15.dp),
+                      )
+                    }
+                  }
+                  Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = {
+                      zoomScale = 1f
+                      panX = 0f
+                      panY = 0f
+                    },
+                  ) {
+                    Text(
+                      text = String.format(Locale.US, "%.1fx • ×", zoomScale),
+                      color = MaterialTheme.colorScheme.onPrimary,
+                      style = MaterialTheme.typography.labelMedium,
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                  }
                 }
               }
 
@@ -1175,6 +1515,22 @@ fun BookReaderDialog(
         }
       }
     }
+  }
+
+  if (showTranslatorDialog) {
+    val currentTextPage = if (format.isReflowableText) textBook?.pages?.getOrNull(currentPage)?.text.orEmpty() else ""
+    BookTranslatorDialog(
+      initialText = currentTextPage,
+      pageBitmap = if (format.isFixedLayout) currentPageBitmap else null,
+      initialSourceLang = remember { store.loadTranslatorSourceLang() },
+      initialTargetLang = remember { store.loadTranslatorTargetLang() },
+      initialOfflineMode = remember { store.loadTranslatorOfflineMode() },
+      initialOcrScript = remember { store.loadOcrScript() },
+      onSaveLanguages = { src, tgt -> store.saveTranslatorLanguages(src, tgt) },
+      onSaveOfflineMode = { offline -> store.saveTranslatorOfflineMode(offline) },
+      onSaveOcrScript = { script -> store.saveOcrScript(script) },
+      onDismiss = { showTranslatorDialog = false },
+    )
   }
 
   if (showSettingsSheet) {
@@ -1252,9 +1608,11 @@ private fun FixedLayoutPageView(
   colorFilter: ColorFilter?,
   isManga: Boolean,
   autoHeight: Boolean,
+  fitWidth: Boolean = false,
   zoomScale: Float,
   panX: Float,
   panY: Float,
+  onBitmapLoaded: (Int, Bitmap?) -> Unit = { _, _ -> },
 ) {
   var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
   var failed by remember(pageIndex) { mutableStateOf(false) }
@@ -1264,11 +1622,15 @@ private fun FixedLayoutPageView(
     val loaded = loadPage(pageIndex)
     bitmap = loaded
     failed = loaded == null
+    onBitmapLoaded(pageIndex, loaded)
   }
 
+  val useFillWidth = autoHeight || fitWidth
   val boxModifier =
     if (autoHeight) {
       Modifier.fillMaxWidth().padding(vertical = if (isManga) 0.dp else 4.dp)
+    } else if (fitWidth && zoomScale <= 1.05f) {
+      Modifier.fillMaxSize().verticalScroll(rememberScrollState())
     } else {
       Modifier.fillMaxSize()
     }
@@ -1283,10 +1645,10 @@ private fun FixedLayoutPageView(
         Image(
           bitmap = bmp.asImageBitmap(),
           contentDescription = "Page ${pageIndex + 1}",
-          contentScale = if (autoHeight) ContentScale.FillWidth else ContentScale.Fit,
+          contentScale = if (useFillWidth) ContentScale.FillWidth else ContentScale.Fit,
           colorFilter = colorFilter,
           modifier =
-            (if (autoHeight) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
+            (if (useFillWidth) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
               .graphicsLayer {
                 scaleX = zoomScale
                 scaleY = zoomScale
@@ -1356,14 +1718,16 @@ private fun TextBookPageView(
         overflow = TextOverflow.Ellipsis,
       )
     }
-    Text(
-      text = page.text,
-      color = textColor,
-      fontSize = settings.fontSizeSp.sp,
-      lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
-      fontFamily = family,
-      fontWeight = if (settings.boldText) FontWeight.Medium else FontWeight.Normal,
-    )
+    SelectionContainer {
+      Text(
+        text = page.text,
+        color = textColor,
+        fontSize = settings.fontSizeSp.sp,
+        lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+        fontFamily = family,
+        fontWeight = if (settings.boldText) FontWeight.Medium else FontWeight.Normal,
+      )
+    }
     if (!scrollable) {
       Spacer(modifier = Modifier.height(6.dp))
       Text(

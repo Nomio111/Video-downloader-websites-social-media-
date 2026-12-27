@@ -250,4 +250,46 @@ class BookReaderTest {
     assertTrue(invertEnabled.shouldInvertPageColors(ReadingTheme.NIGHT, BookReaderFormat.PDF, isManga = false))
     assertFalse(invertEnabled.shouldInvertPageColors(ReadingTheme.DAY, BookReaderFormat.PDF, isManga = false))
   }
+
+  @Test
+  fun zoomLockAndLoupeHelpers_computeAccurateBounds() {
+    val defaultSettings = BookReaderSettings()
+    assertFalse(defaultSettings.fitPageWidth)
+    assertFalse(defaultSettings.lockZoomAcrossPages)
+    assertTrue(defaultSettings.shouldResetZoomOnPageChange())
+    assertFalse(defaultSettings.copy(lockZoomAcrossPages = true).shouldResetZoomOnPageChange())
+
+    val fitRect =
+      BookZoomHelper.computeImageDrawRect(
+        containerW = 1000f,
+        containerH = 2000f,
+        bitmapW = 800,
+        bitmapH = 1200,
+        fillWidth = false,
+      )
+    assertEquals(0f, fitRect.left, 0.5f)
+    assertEquals(1000f, fitRect.width, 0.5f)
+    assertEquals(1500f, fitRect.height, 0.5f)
+    assertEquals(250f, fitRect.top, 0.5f)
+
+    val src =
+      BookZoomHelper.computeLoupeSourceRect(
+        touchX = 500f,
+        touchY = 1000f,
+        loupeDiameterPx = 240f,
+        drawRect = fitRect,
+        bitmapW = 800,
+        bitmapH = 1200,
+        magnification = 2.0f,
+      )
+    assertNotNull(src)
+    assertTrue(src!!.width in 90..102)
+    assertTrue(src.height in 90..102)
+    assertTrue(src.left in 340..360)
+    assertTrue(src.top in 540..560)
+
+    assertEquals(BookReaderSettings.MIN_AUTO_SCROLL_SPEED_DP, BookReaderSettings.sanitizeAutoScrollSpeed(1f), 0.01f)
+    assertEquals(BookReaderSettings.MAX_AUTO_SCROLL_SPEED_DP, BookReaderSettings.sanitizeAutoScrollSpeed(999f), 0.01f)
+    assertEquals(BookReaderSettings.DEFAULT_AUTO_SCROLL_SPEED_DP, BookReaderSettings.sanitizeAutoScrollSpeed(Float.NaN), 0.01f)
+  }
 }

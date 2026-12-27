@@ -36,6 +36,8 @@ class BookReaderStore(context: Context) {
         pageMode = ReaderPageMode.fromCode(prefs.getInt(KEY_PAGE_MODE, ReaderPageMode.PAGED_LTR.code)),
         mangaDefaultRtl = prefs.getBoolean(KEY_MANGA_DEFAULT_RTL, true),
         autoCropMargins = prefs.getBoolean(KEY_AUTO_CROP, false),
+        fitPageWidth = prefs.getBoolean(KEY_FIT_PAGE_WIDTH, false),
+        lockZoomAcrossPages = prefs.getBoolean(KEY_LOCK_ZOOM, false),
         fontSizeSp = prefs.getInt(KEY_FONT_SIZE_SP, 18).coerceIn(12, 32),
         lineHeightMultiplier = prefs.getFloat(KEY_LINE_HEIGHT, 1.45f).coerceIn(1.15f, 2.1f),
         horizontalMarginDp = prefs.getInt(KEY_MARGIN_DP, 18).coerceIn(6, 40),
@@ -47,6 +49,10 @@ class BookReaderStore(context: Context) {
           ReaderOrientationMode.fromCode(prefs.getInt(KEY_ORIENTATION, ReaderOrientationMode.AUTO.code)),
         brightnessOverride = safeBrightness,
         ttsSpeed = prefs.getFloat(KEY_TTS_SPEED, 1.0f).coerceIn(0.6f, 2.2f),
+        autoScrollSpeedDpPerSec =
+          BookReaderSettings.sanitizeAutoScrollSpeed(
+            prefs.getFloat(KEY_AUTO_SCROLL_SPEED, BookReaderSettings.DEFAULT_AUTO_SCROLL_SPEED_DP),
+          ),
       )
     }
 
@@ -60,6 +66,8 @@ class BookReaderStore(context: Context) {
         .putInt(KEY_PAGE_MODE, settings.pageMode.code)
         .putBoolean(KEY_MANGA_DEFAULT_RTL, settings.mangaDefaultRtl)
         .putBoolean(KEY_AUTO_CROP, settings.autoCropMargins)
+        .putBoolean(KEY_FIT_PAGE_WIDTH, settings.fitPageWidth)
+        .putBoolean(KEY_LOCK_ZOOM, settings.lockZoomAcrossPages)
         .putInt(KEY_FONT_SIZE_SP, settings.fontSizeSp.coerceIn(12, 32))
         .putFloat(KEY_LINE_HEIGHT, settings.lineHeightMultiplier.coerceIn(1.15f, 2.1f))
         .putInt(KEY_MARGIN_DP, settings.horizontalMarginDp.coerceIn(6, 40))
@@ -70,6 +78,7 @@ class BookReaderStore(context: Context) {
         .putInt(KEY_ORIENTATION, settings.orientationMode.code)
         .putFloat(KEY_BRIGHTNESS, safeBrightness)
         .putFloat(KEY_TTS_SPEED, settings.ttsSpeed.coerceIn(0.6f, 2.2f))
+        .putFloat(KEY_AUTO_SCROLL_SPEED, BookReaderSettings.sanitizeAutoScrollSpeed(settings.autoScrollSpeedDpPerSec))
         .apply()
     }
     bumpRevision()
@@ -330,6 +339,39 @@ class BookReaderStore(context: Context) {
     prefs.edit().putString(KEY_IMPORTED_LOCAL, arr.toString()).apply()
   }
 
+  fun loadTranslatorSourceLang(): String =
+    synchronized(storeLock) { prefs.getString(KEY_TRANSLATOR_SOURCE, "auto").orEmpty().ifBlank { "auto" } }
+
+  fun loadTranslatorTargetLang(): String =
+    synchronized(storeLock) { prefs.getString(KEY_TRANSLATOR_TARGET, "ru").orEmpty().ifBlank { "ru" } }
+
+  fun saveTranslatorLanguages(source: String, target: String) {
+    synchronized(storeLock) {
+      prefs.edit()
+        .putString(KEY_TRANSLATOR_SOURCE, source.trim().lowercase().ifBlank { "auto" })
+        .putString(KEY_TRANSLATOR_TARGET, target.trim().lowercase().ifBlank { "ru" })
+        .apply()
+    }
+  }
+
+  fun loadTranslatorOfflineMode(): Boolean =
+    synchronized(storeLock) { prefs.getBoolean(KEY_TRANSLATOR_OFFLINE, true) }
+
+  fun saveTranslatorOfflineMode(offline: Boolean) {
+    synchronized(storeLock) {
+      prefs.edit().putBoolean(KEY_TRANSLATOR_OFFLINE, offline).apply()
+    }
+  }
+
+  fun loadOcrScript(): OcrScript =
+    synchronized(storeLock) { OcrScript.fromCode(prefs.getInt(KEY_OCR_SCRIPT, OcrScript.JAPANESE.code)) }
+
+  fun saveOcrScript(script: OcrScript) {
+    synchronized(storeLock) {
+      prefs.edit().putInt(KEY_OCR_SCRIPT, script.code).apply()
+    }
+  }
+
   companion object {
     private val storeLock = Any()
     private val sharedRevision = MutableStateFlow(0L)
@@ -341,6 +383,8 @@ class BookReaderStore(context: Context) {
     private const val KEY_PAGE_MODE = "page_mode"
     private const val KEY_MANGA_DEFAULT_RTL = "manga_default_rtl"
     private const val KEY_AUTO_CROP = "auto_crop"
+    private const val KEY_FIT_PAGE_WIDTH = "fit_page_width"
+    private const val KEY_LOCK_ZOOM = "lock_zoom_across_pages"
     private const val KEY_FONT_SIZE_SP = "font_size_sp"
     private const val KEY_LINE_HEIGHT = "line_height"
     private const val KEY_MARGIN_DP = "margin_dp"
@@ -351,6 +395,11 @@ class BookReaderStore(context: Context) {
     private const val KEY_ORIENTATION = "orientation_mode"
     private const val KEY_BRIGHTNESS = "brightness_override"
     private const val KEY_TTS_SPEED = "tts_speed"
+    private const val KEY_AUTO_SCROLL_SPEED = "auto_scroll_speed_dp"
+    private const val KEY_TRANSLATOR_SOURCE = "translator_source_lang"
+    private const val KEY_TRANSLATOR_TARGET = "translator_target_lang"
+    private const val KEY_TRANSLATOR_OFFLINE = "translator_offline_mode"
+    private const val KEY_OCR_SCRIPT = "translator_ocr_script_code"
     private const val KEY_PROGRESS_DATA = "progress_map_v2"
     private const val KEY_IMPORTED_LOCAL = "imported_local_books_json"
 

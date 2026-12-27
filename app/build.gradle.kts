@@ -21,8 +21,8 @@ android {
     applicationId = "com.example.videodownloader"
     minSdk = 24
     targetSdk = 36
-    versionCode = 32
-    versionName = "4.7"
+    versionCode = 33
+    versionName = "4.8"
     ndk {
       abiFilters += listOf("arm64-v8a")
     }
@@ -126,4 +126,14 @@ dependencies {
   implementation(libs.androidx.navigation3.ui)
   implementation(libs.androidx.navigation3.runtime)
   implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+
+  // Google ML Kit (OCR for manga/PDF + on-device offline translation)
+  implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.text.recognition.japanese)
+  implementation(libs.mlkit.text.recognition.korean)
+  implementation(libs.mlkit.text.recognition.chinese)
+  implementation(libs.mlkit.translate)
+
+  // Optional on-device Whisper speech-to-text (models downloaded on demand, not bundled)
+  implementation(libs.whisper.android)
 }

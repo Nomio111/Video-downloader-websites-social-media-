@@ -49,6 +49,7 @@ internal fun PlayerDialogModalsHost(
   onSubtitleStyleChange: (SubtitleStyleSettings) -> Unit = {},
   onLoadExternalSubtitle: () -> Unit,
   onOpenOnlineSubtitleSearch: () -> Unit = {},
+  onOpenOfflineSubtitleGenerator: () -> Unit = {},
   onSelectDualSubtitle: (DualSubtitleSource?) -> Unit = {},
   onLoadExternalDualSubtitle: () -> Unit = {},
   onDualSubtitlePositionChange: (DualSubtitlePosition) -> Unit = {},
@@ -98,6 +99,7 @@ internal fun PlayerDialogModalsHost(
       onSubtitleFontSizeChange = onSubtitleFontSizeChange,
       onLoadExternalSubtitle = onLoadExternalSubtitle,
       onOpenOnlineSubtitleSearch = onOpenOnlineSubtitleSearch,
+      onOpenOfflineSubtitleGenerator = onOpenOfflineSubtitleGenerator,
       onDismiss = onDismissTracks,
     )
   }

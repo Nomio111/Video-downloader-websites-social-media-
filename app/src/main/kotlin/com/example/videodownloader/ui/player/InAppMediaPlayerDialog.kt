@@ -309,6 +309,7 @@ fun InAppMediaPlayerDialog(
 
   var showTracksDialog by remember { mutableStateOf(false) }
   var showOnlineSubtitleDialog by remember { mutableStateOf(false) }
+  var showOfflineSubtitleDialog by remember { mutableStateOf(false) }
   var showTvCastDialog by remember { mutableStateOf(false) }
   var activeCastDevice by remember(currentItem.id) { mutableStateOf<DlnaRendererDevice?>(null) }
   var castHttpServer by remember(currentItem.id) { mutableStateOf<LocalMediaHttpServer?>(null) }
@@ -1689,6 +1690,7 @@ fun InAppMediaPlayerDialog(
           )
         },
         onOpenOnlineSubtitleSearch = { showOnlineSubtitleDialog = true },
+        onOpenOfflineSubtitleGenerator = { showOfflineSubtitleDialog = true },
         onSelectDualSubtitle = { nextSource ->
           dualSubtitleSource = nextSource
           dualSubtitleOffsetMs = 0L
@@ -1748,6 +1750,22 @@ fun InAppMediaPlayerDialog(
             dualSubtitleOffsetMs = 0L
           },
           onDismiss = { showOnlineSubtitleDialog = false },
+        )
+      }
+
+      if (showOfflineSubtitleDialog) {
+        PlayerOfflineSubtitleDialog(
+          contentUri = currentItem.contentUri,
+          videoFileName = currentItem.fileName,
+          onApplyPrimary = { uri, displayName ->
+            val mime = ExternalSubtitleHelper.resolveMimeType(displayName)
+            UnifiedPlayerEngine.loadExternalSubtitle(uri, displayName, mime)
+          },
+          onApplyDual = { uri, displayName ->
+            dualSubtitleSource = DualSubtitleSource.ExternalFile(uri, displayName)
+            dualSubtitleOffsetMs = 0L
+          },
+          onDismiss = { showOfflineSubtitleDialog = false },
         )
       }
 

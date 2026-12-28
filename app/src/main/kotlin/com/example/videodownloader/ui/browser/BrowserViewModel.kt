@@ -868,8 +868,9 @@ class BrowserViewModel(
   }
 
   fun shouldBlockNavigation(targetUrl: String): Boolean {
-    if (!_uiState.value.isAdBlockEnabled) return false
-    val blocked = BrowserAdBlocker.shouldBlockNavigationRedirect(targetUrl)
+    val snapshot = _uiState.value
+    if (!snapshot.isAdBlockEnabled) return false
+    val blocked = BrowserAdBlocker.shouldBlockNavigationRedirect(targetUrl, snapshot.currentUrl)
     if (blocked) {
       _uiState.update { it.copy(blockedAdsCount = it.blockedAdsCount + 1) }
     }
@@ -915,8 +916,14 @@ class BrowserViewModel(
   }
 
   fun onPopupBlocked(url: String?) {
-    val validUrl = UrlParser.extractUrl(url) ?: return
-    _uiState.update { it.copy(blockedPopupUrl = validUrl) }
+    if (!_uiState.value.isAdBlockEnabled) return
+    val validUrl = UrlParser.extractUrl(url)
+    _uiState.update { current ->
+      current.copy(
+        blockedPopupUrl = validUrl,
+        blockedAdsCount = current.blockedAdsCount + 1,
+      )
+    }
   }
 
   fun dismissBlockedPopup() {

@@ -40,8 +40,48 @@ enum class SubtitleEdgeStyle(val code: Int) {
   OUTLINE(2);
 
   companion object {
-    fun fromCode(code: Int): SubtitleEdgeStyle = entries.firstOrNull { it.code == code } ?: DROP_SHADOW
+    fun fromCode(code: Int): SubtitleEdgeStyle = entries.firstOrNull { it.code == code } ?: OUTLINE
   }
+}
+
+/** One-tap curated visual presets for subtitles. */
+enum class SubtitleStylePreset(val settings: SubtitleStyleSettings) {
+  CINEMA(
+    SubtitleStyleSettings(
+      textColor = SubtitleTextColor.WHITE,
+      bgColor = SubtitleBgColor.BLACK,
+      bgOpacityPercent = 0,
+      edgeStyle = SubtitleEdgeStyle.OUTLINE,
+      bottomPaddingPercent = 9,
+    ),
+  ),
+  SOFT(
+    SubtitleStyleSettings(
+      textColor = SubtitleTextColor.WHITE,
+      bgColor = SubtitleBgColor.BLACK,
+      bgOpacityPercent = 0,
+      edgeStyle = SubtitleEdgeStyle.DROP_SHADOW,
+      bottomPaddingPercent = 9,
+    ),
+  ),
+  ANIME(
+    SubtitleStyleSettings(
+      textColor = SubtitleTextColor.YELLOW,
+      bgColor = SubtitleBgColor.BLACK,
+      bgOpacityPercent = 0,
+      edgeStyle = SubtitleEdgeStyle.OUTLINE,
+      bottomPaddingPercent = 9,
+    ),
+  ),
+  BOXED(
+    SubtitleStyleSettings(
+      textColor = SubtitleTextColor.WHITE,
+      bgColor = SubtitleBgColor.BLACK,
+      bgOpacityPercent = 55,
+      edgeStyle = SubtitleEdgeStyle.NONE,
+      bottomPaddingPercent = 9,
+    ),
+  ),
 }
 
 /** Persistent visual style for primary ExoPlayer SubtitleView and secondary DualSubtitleOverlay. */
@@ -49,7 +89,7 @@ data class SubtitleStyleSettings(
   val textColor: SubtitleTextColor = SubtitleTextColor.WHITE,
   val bgColor: SubtitleBgColor = SubtitleBgColor.BLACK,
   val bgOpacityPercent: Int = DEFAULT_BG_OPACITY_PERCENT,
-  val edgeStyle: SubtitleEdgeStyle = SubtitleEdgeStyle.DROP_SHADOW,
+  val edgeStyle: SubtitleEdgeStyle = SubtitleEdgeStyle.OUTLINE,
   val bottomPaddingPercent: Int = DEFAULT_BOTTOM_PADDING_PERCENT,
 ) {
   val isDefault: Boolean
@@ -57,17 +97,17 @@ data class SubtitleStyleSettings(
       textColor == SubtitleTextColor.WHITE &&
         bgColor == SubtitleBgColor.BLACK &&
         bgOpacityPercent == DEFAULT_BG_OPACITY_PERCENT &&
-        edgeStyle == SubtitleEdgeStyle.DROP_SHADOW &&
+        edgeStyle == SubtitleEdgeStyle.OUTLINE &&
         bottomPaddingPercent == DEFAULT_BOTTOM_PADDING_PERCENT
 
   companion object {
     const val MIN_BG_OPACITY_PERCENT = 0
     const val MAX_BG_OPACITY_PERCENT = 100
-    const val DEFAULT_BG_OPACITY_PERCENT = 55
+    const val DEFAULT_BG_OPACITY_PERCENT = 0
 
     const val MIN_BOTTOM_PADDING_PERCENT = 2
     const val MAX_BOTTOM_PADDING_PERCENT = 30
-    const val DEFAULT_BOTTOM_PADDING_PERCENT = 8
+    const val DEFAULT_BOTTOM_PADDING_PERCENT = 9
   }
 }
 
@@ -97,7 +137,12 @@ object SubtitleStyleHelper {
   @OptIn(UnstableApi::class)
   fun buildCaptionStyleCompat(style: SubtitleStyleSettings): CaptionStyleCompat {
     val fg = (0xFF shl 24) or (style.textColor.rgb and 0x00FFFFFF)
-    val bg = combineArgb(style.bgColor.rgb, style.bgOpacityPercent)
+    val bg =
+      if (style.bgOpacityPercent <= 0) {
+        AndroidColor.TRANSPARENT
+      } else {
+        combineArgb(style.bgColor.rgb, style.bgOpacityPercent)
+      }
     val edgeType =
       when (style.edgeStyle) {
         SubtitleEdgeStyle.NONE -> CaptionStyleCompat.EDGE_TYPE_NONE
@@ -106,13 +151,14 @@ object SubtitleStyleHelper {
       }
     val edgeColor =
       if (style.edgeStyle == SubtitleEdgeStyle.NONE) AndroidColor.TRANSPARENT else AndroidColor.BLACK
+    val cleanTypeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     return CaptionStyleCompat(
       fg,
       bg,
       AndroidColor.TRANSPARENT,
       edgeType,
       edgeColor,
-      Typeface.DEFAULT,
+      cleanTypeface,
     )
   }
 }

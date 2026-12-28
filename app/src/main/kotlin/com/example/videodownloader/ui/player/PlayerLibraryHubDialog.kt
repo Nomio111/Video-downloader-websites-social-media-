@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
@@ -112,6 +113,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.R
+import com.example.videodownloader.ui.network.NetworkMediaBrowserDialog
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.ui.common.KAWAII_HEADER_ROW_HEIGHT
@@ -270,6 +272,7 @@ fun PlayerLibraryHubDialog(
 
   // Playlist creation / add-to-playlist / rename dialogs
   var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+  var showNetworkBrowserDialog by remember { mutableStateOf(false) }
   var pendingAddUrisToPlaylist by remember { mutableStateOf<List<String>?>(null) }
   var pendingRenamePlaylist by remember { mutableStateOf<UserMediaPlaylist?>(null) }
   var pendingDeleteMedia by remember { mutableStateOf<DeviceMediaItem?>(null) }
@@ -829,6 +832,14 @@ fun PlayerLibraryHubDialog(
               expanded = showTopMenu,
               onDismissRequest = { showTopMenu = false },
             ) {
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.network_title)) },
+                leadingIcon = { Icon(Icons.Default.Lan, contentDescription = null) },
+                onClick = {
+                  showTopMenu = false
+                  showNetworkBrowserDialog = true
+                },
+              )
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.player_hub_refresh)) },
                 leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
@@ -1637,6 +1648,13 @@ fun PlayerLibraryHubDialog(
         )
       }
       }
+    }
+
+    if (showNetworkBrowserDialog) {
+      NetworkMediaBrowserDialog(
+        onPlayItem = { netItem -> onPlayItem(netItem, listOf(netItem)) },
+        onDismiss = { showNetworkBrowserDialog = false },
+      )
     }
 
     if (showShortcutPromptDialog) {

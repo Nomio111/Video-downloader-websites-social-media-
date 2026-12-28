@@ -121,6 +121,10 @@ data class BookReaderSettings(
   val orientationMode: ReaderOrientationMode = ReaderOrientationMode.AUTO,
   val brightnessOverride: Float = -1f,
   val ttsSpeed: Float = 1.0f,
+  val ttsPitch: Float = 1.0f,
+  val ttsVoiceName: String = "",
+  val ttsAutoAdvancePages: Boolean = true,
+  val ttsBackgroundEnabled: Boolean = true,
   val autoScrollSpeedDpPerSec: Float = DEFAULT_AUTO_SCROLL_SPEED_DP,
 ) {
   /** Resolves the active reader theme, following the main app's Light/Dark setting when enabled. */

@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,7 +14,9 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.example.videodownloader.MainActivity
+import java.io.File
 import com.example.videodownloader.R
 import com.example.videodownloader.VideoDownloaderApp
 import com.example.videodownloader.createLocalizedContext
@@ -27,8 +30,28 @@ import com.example.videodownloader.service.DownloadService
 object DownloadNotifier {
   const val PROGRESS_NOTIFICATION_ID = 1001
   const val PAUSED_NOTIFICATION_ID = 1002
-  private const val PROGRESS_CHANNEL_ID = "video_downloads_progress"
+  private const val LEGACY_PROGRESS_CHANNEL_ID = "video_downloads_progress"
+  private const val PROGRESS_CHANNEL_ID = "video_downloads_progress_v2"
   private const val COMPLETE_CHANNEL_ID = "video_downloads"
+  private const val COMPLETE_NOTIFICATION_BASE_ID = 2_000
+  private const val COMPLETE_NOTIFICATION_RANGE = 100_000
+  private const val OPEN_ACTION_REQUEST_OFFSET = 100_000
+  private const val SHARE_ACTION_REQUEST_OFFSET = 200_000
+
+  internal fun notificationIdForItem(itemId: String): Int =
+    COMPLETE_NOTIFICATION_BASE_ID + ((itemId.hashCode() and 0x7FFF_FFFF) % COMPLETE_NOTIFICATION_RANGE)
+
+  internal fun openActionRequestCode(notifId: Int): Int = notifId + OPEN_ACTION_REQUEST_OFFSET
+
+  internal fun shareActionRequestCode(notifId: Int): Int = notifId + SHARE_ACTION_REQUEST_OFFSET
+
+  internal fun resolveNotificationMimeType(mimeType: String): String =
+    mimeType.trim().ifEmpty { "*/*" }
+
+  internal fun formatCompletionDetail(fileName: String, sizeBytes: Long, savedLocation: String): String {
+    val sizeLabel = formatFileSize(sizeBytes)
+    return "$fileName ($sizeLabel) • $savedLocation"
+  }
 
   private fun localizedContext(context: Context): Context {
     val app = context.applicationContext as? VideoDownloaderApp ?: return context
@@ -78,8 +101,8 @@ object DownloadNotifier {
         .setStyle(NotificationCompat.BigTextStyle().bigText(body))
         .setOngoing(true)
         .setOnlyAlertOnce(true)
-        .setSilent(true)
         .setShowWhen(false)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         .setCategory(NotificationCompat.CATEGORY_PROGRESS)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -170,29 +193,23 @@ object DownloadNotifier {
     }
   }
 
+  fun cancelProgressNotification(context: Context) {
+    runCatching {
+      NotificationManagerCompat.from(context).cancel(PROGRESS_NOTIFICATION_ID)
+    }
+  }
+
   fun showDownloadComplete(context: Context, item: DownloadedItem) {
     if (!hasNotificationPermission(context)) return
     val lctx = localizedContext(context)
     ensureChannels(lctx)
 
-    val viewIntent =
-      Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(Uri.parse(item.contentUri), item.mimeType)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-    val notifId = 2_000 + ((item.id.hashCode() and 0x7FFF_FFFF) % 100_000)
-    val pendingIntent =
-      PendingIntent.getActivity(
-        context,
-        notifId,
-        viewIntent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-      )
+    val notifId = notificationIdForItem(item.id)
+    val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    val detail = formatCompletionDetail(item.fileName, item.sizeBytes, item.savedLocation)
+    val rawUri = item.contentUri.trim()
 
-    val sizeLabel = formatFileSize(item.sizeBytes)
-    val detail = "${item.fileName} ($sizeLabel) • ${item.savedLocation}"
-
-    val notification =
+    val builder =
       NotificationCompat.Builder(context, COMPLETE_CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_stat_download)
         .setContentTitle(lctx.getString(R.string.notif_download_complete))
@@ -201,11 +218,55 @@ object DownloadNotifier {
         .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setAutoCancel(true)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-        .setContentIntent(pendingIntent)
-        .build()
+
+    if (rawUri.isNotEmpty()) {
+      val parsedUri = Uri.parse(rawUri)
+      val safeUri =
+        if (parsedUri.scheme.equals("file", ignoreCase = true)) {
+          runCatching {
+            val filePath = parsedUri.path ?: error("Empty file path")
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(filePath))
+          }.getOrNull()
+        } else {
+          parsedUri
+        }
+      if (safeUri != null) {
+        val mimeType = resolveNotificationMimeType(item.mimeType)
+        val viewIntent =
+          Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(safeUri, mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+        val contentIntent = PendingIntent.getActivity(context, notifId, viewIntent, piFlags)
+        val openIntent = PendingIntent.getActivity(context, openActionRequestCode(notifId), viewIntent, piFlags)
+
+        val shareTarget =
+          Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, safeUri)
+            clipData = ClipData.newRawUri(item.fileName, safeUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+        val shareChooser =
+          Intent.createChooser(shareTarget, lctx.getString(R.string.action_share)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+        val shareIntent =
+          PendingIntent.getActivity(context, shareActionRequestCode(notifId), shareChooser, piFlags)
+
+        builder
+          .setContentIntent(contentIntent)
+          .addAction(0, lctx.getString(R.string.action_open), openIntent)
+          .addAction(0, lctx.getString(R.string.action_share), shareIntent)
+      } else {
+        builder.setContentIntent(buildOpenAppIntent(context))
+      }
+    } else {
+      builder.setContentIntent(buildOpenAppIntent(context))
+    }
 
     runCatching {
-      NotificationManagerCompat.from(context).notify(notifId, notification)
+      NotificationManagerCompat.from(context).notify(notifId, builder.build())
     }
   }
 
@@ -226,7 +287,8 @@ object DownloadNotifier {
   ): PendingIntent {
     val intent = Intent(context, DownloadService::class.java).apply { this.action = action }
     val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    val useForeground = action != DownloadService.ACTION_CANCEL_ALL
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && useForeground) {
       PendingIntent.getForegroundService(context, requestCode, intent, flags)
     } else {
       PendingIntent.getService(context, requestCode, intent, flags)
@@ -244,26 +306,39 @@ object DownloadNotifier {
     val manager = lctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
       ?: return
 
-    val progressChannel =
-      NotificationChannel(
-        PROGRESS_CHANNEL_ID,
-        lctx.getString(R.string.notif_download_channel_progress),
-        NotificationManager.IMPORTANCE_LOW,
-      ).apply {
-        description = lctx.getString(R.string.notif_download_channel_progress_desc)
-        setSound(null, null)
-        setShowBadge(false)
-      }
-    manager.createNotificationChannel(progressChannel)
+    if (
+      manager.getNotificationChannel(PROGRESS_CHANNEL_ID) != null &&
+      manager.getNotificationChannel(COMPLETE_CHANNEL_ID) != null
+    ) {
+      return
+    }
 
-    val completeChannel =
-      NotificationChannel(
-        COMPLETE_CHANNEL_ID,
-        lctx.getString(R.string.notif_download_channel_complete),
-        NotificationManager.IMPORTANCE_HIGH,
-      ).apply {
-        description = lctx.getString(R.string.notif_download_channel_complete_desc)
-      }
-    manager.createNotificationChannel(completeChannel)
+    if (manager.getNotificationChannel(PROGRESS_CHANNEL_ID) == null) {
+      runCatching { manager.deleteNotificationChannel(LEGACY_PROGRESS_CHANNEL_ID) }
+      val progressChannel =
+        NotificationChannel(
+          PROGRESS_CHANNEL_ID,
+          lctx.getString(R.string.notif_download_channel_progress),
+          NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+          description = lctx.getString(R.string.notif_download_channel_progress_desc)
+          setSound(null, null)
+          enableVibration(false)
+          setShowBadge(false)
+        }
+      manager.createNotificationChannel(progressChannel)
+    }
+
+    if (manager.getNotificationChannel(COMPLETE_CHANNEL_ID) == null) {
+      val completeChannel =
+        NotificationChannel(
+          COMPLETE_CHANNEL_ID,
+          lctx.getString(R.string.notif_download_channel_complete),
+          NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+          description = lctx.getString(R.string.notif_download_channel_complete_desc)
+        }
+      manager.createNotificationChannel(completeChannel)
+    }
   }
 }

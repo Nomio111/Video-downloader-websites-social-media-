@@ -8,6 +8,21 @@
 # Keep Whisper JNI bridge & data classes
 -keep class dev.ffmpegkit.whisper.** { *; }
 
+# Keep SMBJ, MBassador (net.engio.mbassy) reflection handlers, and BouncyCastle providers
+-keep class com.hierynomus.** { *; }
+-keep class net.engio.mbassy.** { *; }
+-keepclassmembers class * {
+    @net.engio.mbassy.listener.Handler <methods>;
+}
+-keep class org.bouncycastle.** { *; }
+-keepattributes *Annotation*, Signature, EnclosingMethod
+-dontwarn com.hierynomus.**
+-dontwarn net.engio.mbassy.**
+-dontwarn javax.el.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.slf4j.**
+-dontwarn javax.security.sasl.**
+
 # Keep Navigation3 keys & Kotlin serialization
 -keep,includedescriptorclasses class com.example.videodownloader.Main { *; }
 -keep class com.example.videodownloader.NavigationKeys** { *; }

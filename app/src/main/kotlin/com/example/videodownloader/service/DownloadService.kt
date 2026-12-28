@@ -65,9 +65,21 @@ class DownloadService : Service() {
       }.isSuccess
 
     if (!startedForeground) {
+      isForegroundActive = false
+      if (current.activeTask != null || current.queuedTasks.isNotEmpty()) {
+        DownloadNotifier.updateProgressNotification(
+          context = this,
+          percent = current.progressPercent,
+          etaSeconds = current.etaSeconds,
+          queuedCount = current.queuedTasks.size,
+          statusLine = current.statusMessage,
+          taskTitle = initialTitle,
+        )
+      }
       stopSelf()
       return START_NOT_STICKY
     }
+    isForegroundActive = true
 
     when (intent?.action) {
       ACTION_PAUSE -> {
@@ -175,16 +187,19 @@ class DownloadService : Service() {
   }
 
   private fun stopForegroundAndSelf() {
+    isForegroundActive = false
     runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
     stopSelf()
   }
 
   override fun onDestroy() {
+    isForegroundActive = false
     serviceScope.cancel()
     super.onDestroy()
   }
 
   companion object {
+    @Volatile var isForegroundActive: Boolean = false
     const val ACTION_PAUSE = "com.example.videodownloader.action.PAUSE"
     const val ACTION_RESUME = "com.example.videodownloader.action.RESUME"
     const val ACTION_CANCEL_ALL = "com.example.videodownloader.action.CANCEL_ALL"

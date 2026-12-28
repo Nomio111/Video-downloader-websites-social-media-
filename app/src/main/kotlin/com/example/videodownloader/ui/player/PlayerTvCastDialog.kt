@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,8 +78,8 @@ internal fun PlayerTvCastDialog(
   val scope = rememberCoroutineScope()
   var isScanning by remember { mutableStateOf(false) }
   var devices by remember { mutableStateOf<List<DlnaRendererDevice>>(emptyList()) }
-  var isTvPlaying by remember(activeDevice) { mutableStateOf(true) }
-  var castPosMs by remember(activeDevice) { mutableLongStateOf(currentPositionMs) }
+  val castState by TvCastSessionManager.state.collectAsState()
+  val isTvPlaying = castState.isPlaying
   val copiedMsg = stringResource(R.string.player_tv_cast_copied)
 
   fun scan() {
@@ -169,22 +170,17 @@ internal fun PlayerTvCastDialog(
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 IconButton(
-                  onClick = {
-                    val next = (castPosMs - 15_000L).coerceAtLeast(0L)
-                    castPosMs = next
-                    scope.launch { DlnaCastClient.seek(activeDevice, next) }
-                  },
+                  onClick = { TvCastSessionManager.seekBy(-TvCastSessionManager.SEEK_STEP_MS) },
                 ) {
-                  Icon(Icons.Default.Replay10, contentDescription = "-15s", tint = Color.White)
+                  Text(
+                    text = "-15",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                  )
                 }
                 IconButton(
-                  onClick = {
-                    val nextPlay = !isTvPlaying
-                    isTvPlaying = nextPlay
-                    scope.launch {
-                      if (nextPlay) DlnaCastClient.play(activeDevice) else DlnaCastClient.pause(activeDevice)
-                    }
-                  },
+                  onClick = { TvCastSessionManager.togglePlayPause() },
                 ) {
                   Icon(
                     if (isTvPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -194,13 +190,14 @@ internal fun PlayerTvCastDialog(
                   )
                 }
                 IconButton(
-                  onClick = {
-                    val next = castPosMs + 15_000L
-                    castPosMs = next
-                    scope.launch { DlnaCastClient.seek(activeDevice, next) }
-                  },
+                  onClick = { TvCastSessionManager.seekBy(TvCastSessionManager.SEEK_STEP_MS) },
                 ) {
-                  Icon(Icons.Default.Forward10, contentDescription = "+15s", tint = Color.White)
+                  Text(
+                    text = "+15",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                  )
                 }
               }
               OutlinedButton(

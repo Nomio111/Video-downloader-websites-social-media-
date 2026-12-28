@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -71,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -256,79 +260,159 @@ internal fun UrlPreviewLoadingCard(
   onCancel: () -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
-  val cardShape = RoundedCornerShape(18.dp)
   Card(
-    shape = cardShape,
-    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.28f)),
-    colors = CardDefaults.cardColors(containerColor = colors.primaryContainer.copy(alpha = 0.55f)),
+    shape = RoundedCornerShape(16.dp),
+    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+    colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLow),
     modifier = Modifier.fillMaxWidth(),
   ) {
     Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      CircularProgressIndicator(
+        modifier = Modifier.size(16.dp),
+        strokeWidth = 2.dp,
+        color = colors.primary,
+      )
+      Text(
+        text = stringResource(R.string.loading_preview),
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      TextButton(onClick = onCancel) {
+        Text(stringResource(R.string.action_stop))
+      }
+    }
+  }
+}
+
+/** Floating kawaii popup notifying the user that a pasted link is ready to download right away. */
+@Composable
+internal fun KawaiiReadyToDownloadPopup(
+  canStartDownload: Boolean,
+  onDownloadNow: () -> Unit,
+  onDismiss: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = MaterialTheme.colorScheme
+  val popupShape = RoundedCornerShape(26.dp)
+  Surface(
+    shape = popupShape,
+    shadowElevation = 12.dp,
+    tonalElevation = 6.dp,
+    color = colors.surface,
+    border =
+      BorderStroke(
+        width = 1.5.dp,
+        brush =
+          Brush.linearGradient(
+            listOf(
+              colors.primary.copy(alpha = 0.65f),
+              colors.tertiary.copy(alpha = 0.65f),
+              colors.secondary.copy(alpha = 0.55f),
+            ),
+          ),
+      ),
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    Box(
       modifier =
         Modifier
           .fillMaxWidth()
           .background(
             Brush.horizontalGradient(
               listOf(
-                colors.primaryContainer.copy(alpha = 0.72f),
-                colors.secondaryContainer.copy(alpha = 0.45f),
+                colors.primaryContainer.copy(alpha = 0.85f),
+                colors.tertiaryContainer.copy(alpha = 0.68f),
+                colors.secondaryContainer.copy(alpha = 0.55f),
               ),
             ),
           )
-          .padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
+          .padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
     ) {
-      Image(
-        painter = painterResource(R.drawable.ic_chibi_ready_tip),
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier =
-          Modifier
-            .size(54.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, colors.primary.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
-      )
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Text(
-          text = stringResource(R.string.ready_to_download_title),
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.Bold,
-          color = colors.onPrimaryContainer,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = stringResource(R.string.ready_to_download_hint),
-          style = MaterialTheme.typography.bodySmall,
-          color = colors.onPrimaryContainer.copy(alpha = 0.84f),
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          modifier = Modifier.padding(top = 2.dp),
-        ) {
-          CircularProgressIndicator(
-            modifier = Modifier.size(12.dp),
-            strokeWidth = 1.8.dp,
-            color = colors.primary,
+        Box(modifier = Modifier.size(66.dp)) {
+          Image(
+            painter = painterResource(R.drawable.ic_chibi_ready_tip),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier =
+              Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(20.dp))
+                .border(
+                  width = 2.dp,
+                  color = Color.White.copy(alpha = 0.82f),
+                  shape = RoundedCornerShape(20.dp),
+                ),
           )
           Text(
-            text = stringResource(R.string.loading_preview),
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.onPrimaryContainer.copy(alpha = 0.72f),
+            text = "✨",
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 0.dp, end = 0.dp),
+          )
+        }
+        Column(
+          modifier = Modifier.weight(1f).padding(end = 20.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Text(
+            text = stringResource(R.string.ready_to_download_title),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.ExtraBold,
+            color = colors.onPrimaryContainer,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
+          Text(
+            text = stringResource(R.string.ready_to_download_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onPrimaryContainer.copy(alpha = 0.86f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (canStartDownload) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Button(
+              onClick = onDownloadNow,
+              shape = RoundedCornerShape(50),
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = colors.primary,
+                  contentColor = colors.onPrimary,
+                ),
+              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+              modifier = Modifier.height(34.dp),
+            ) {
+              Text(
+                text = "♡ ${stringResource(R.string.action_download)}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+              )
+            }
+          }
         }
       }
-      TextButton(onClick = onCancel) {
-        Text(stringResource(R.string.action_stop))
+      IconButton(
+        onClick = onDismiss,
+        modifier = Modifier.align(Alignment.TopEnd).size(28.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Default.Close,
+          contentDescription = stringResource(R.string.action_close),
+          tint = colors.onPrimaryContainer.copy(alpha = 0.72f),
+          modifier = Modifier.size(16.dp),
+        )
       }
     }
   }
@@ -1117,11 +1201,13 @@ internal fun HistoryHeaderBar(
   totalCount: Int,
   showSearchBox: Boolean,
   hasActiveHistorySortOrFilter: Boolean,
+  historyFilter: HistoryMediaFilter,
   historySortOrder: HistorySortOrder,
   historySizeFilter: HistorySizeFilter,
   historyDateFilter: HistoryDateFilter,
   historyFolderFilter: String?,
   availableFolders: List<String>,
+  onHistoryFilterSelected: (HistoryMediaFilter) -> Unit,
   onToggleSearch: () -> Unit,
   onHistorySortOrderSelected: (HistorySortOrder) -> Unit,
   onHistorySizeFilterSelected: (HistorySizeFilter) -> Unit,
@@ -1131,6 +1217,7 @@ internal fun HistoryHeaderBar(
   onClearHistory: () -> Unit,
 ) {
   var showSortMenu by remember { mutableStateOf(false) }
+  var showTypeMenu by remember { mutableStateOf(false) }
   Row(
     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -1143,6 +1230,41 @@ internal fun HistoryHeaderBar(
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.weight(1f),
     )
+    Box {
+      FilterChip(
+        selected = historyFilter != HistoryMediaFilter.ALL,
+        onClick = { showTypeMenu = true },
+        label = {
+          Text(
+            text = "${historyFilter.localizedLabel()} ▾",
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+          )
+        },
+        modifier = Modifier.padding(end = 2.dp),
+      )
+      DropdownMenu(
+        expanded = showTypeMenu,
+        onDismissRequest = { showTypeMenu = false },
+      ) {
+        HistoryMediaFilter.entries.forEach { filter ->
+          DropdownMenuItem(
+            text = { Text(filter.localizedLabel()) },
+            trailingIcon = {
+              if (historyFilter == filter) {
+                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+              }
+            },
+            onClick = {
+              onHistoryFilterSelected(filter)
+              showTypeMenu = false
+            },
+          )
+        }
+      }
+    }
     IconButton(
       onClick = onToggleSearch,
       modifier = Modifier.size(36.dp),
@@ -1299,7 +1421,7 @@ internal fun HistoryHeaderBar(
             DropdownMenuItem(
               text = {
                 Text(
-                  folder.substringAfterLast('/'),
+                  folder.trimEnd('/').substringAfterLast('/'),
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -1349,31 +1471,13 @@ internal fun HistoryHeaderBar(
 
 @Composable
 internal fun HistoryFilterAndSearchSection(
-  historyFilter: HistoryMediaFilter,
   historySearchQuery: String,
   showSearchBox: Boolean,
-  onHistoryFilterSelected: (HistoryMediaFilter) -> Unit,
   onHistorySearchQueryChanged: (String) -> Unit,
   onClearOrCollapseSearch: () -> Unit,
   onSearchImeDone: () -> Unit,
 ) {
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    ScrollableChipRow {
-      HistoryMediaFilter.entries.forEach { filter ->
-        FilterChip(
-          selected = historyFilter == filter,
-          onClick = { onHistoryFilterSelected(filter) },
-          label = {
-            Text(
-              text = filter.localizedLabel(),
-              maxLines = 1,
-              softWrap = false,
-            )
-          },
-        )
-      }
-    }
-    AnimatedVisibility(visible = showSearchBox) {
+  AnimatedVisibility(visible = showSearchBox) {
       OutlinedTextField(
         value = historySearchQuery,
         onValueChange = onHistorySearchQueryChanged,
@@ -1406,6 +1510,5 @@ internal fun HistoryFilterAndSearchSection(
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
       )
-    }
   }
 }

@@ -27,10 +27,12 @@ class PlayerSubtitleStyleHelperTest {
   @Test
   fun isDefault_detectsCustomization() {
     assertTrue(SubtitleStyleSettings().isDefault)
+    assertEquals(0, SubtitleStyleSettings().bgOpacityPercent)
+    assertEquals(SubtitleEdgeStyle.OUTLINE, SubtitleStyleSettings().edgeStyle)
     assertFalse(SubtitleStyleSettings(textColor = SubtitleTextColor.YELLOW).isDefault)
     assertFalse(SubtitleStyleSettings(bgColor = SubtitleBgColor.NAVY).isDefault)
     assertFalse(SubtitleStyleSettings(bgOpacityPercent = 80).isDefault)
-    assertFalse(SubtitleStyleSettings(edgeStyle = SubtitleEdgeStyle.OUTLINE).isDefault)
+    assertFalse(SubtitleStyleSettings(edgeStyle = SubtitleEdgeStyle.DROP_SHADOW).isDefault)
     assertFalse(SubtitleStyleSettings(bottomPaddingPercent = 15).isDefault)
   }
 
@@ -38,6 +40,14 @@ class PlayerSubtitleStyleHelperTest {
   fun enumFromCode_fallsBackSafely() {
     assertEquals(SubtitleTextColor.WHITE, SubtitleTextColor.fromCode(999))
     assertEquals(SubtitleBgColor.BLACK, SubtitleBgColor.fromCode(-1))
-    assertEquals(SubtitleEdgeStyle.DROP_SHADOW, SubtitleEdgeStyle.fromCode(42))
+    assertEquals(SubtitleEdgeStyle.OUTLINE, SubtitleEdgeStyle.fromCode(42))
+  }
+
+  @Test
+  fun presets_matchCleanBackgroundFreeDefaults() {
+    assertEquals(SubtitleStyleSettings(), SubtitleStylePreset.CINEMA.settings)
+    assertEquals(0, SubtitleStylePreset.ANIME.settings.bgOpacityPercent)
+    assertEquals(SubtitleTextColor.YELLOW, SubtitleStylePreset.ANIME.settings.textColor)
+    assertEquals(55, SubtitleStylePreset.BOXED.settings.bgOpacityPercent)
   }
 }

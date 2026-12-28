@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
@@ -26,9 +29,11 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.example.videodownloader.MainActivity
 import com.example.videodownloader.StandalonePlayerActivity
 import com.example.videodownloader.data.DownloadedItem
+import com.example.videodownloader.ui.network.NetworkMediaStreamProxy
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -92,6 +97,11 @@ object UnifiedPlayerEngine {
   private var sessionPlayer: ServiceSessionPlayer? = null
   private var prefsStore: PlaybackPreferencesStore? = null
   private var screenOnReceiver: BroadcastReceiver? = null
+  private var audioDeviceCallback: AudioDeviceCallback? = null
+  private var lastPauseCause: PlayerAutoPausePolicy.PauseCause = PlayerAutoPausePolicy.PauseCause.NONE
+  private var activeVideoDecoderName: String = ""
+  private var activeAudioDecoderName: String = ""
+  private var droppedFramesTotal: Long = 0L
   private var loudnessEnhancer: LoudnessEnhancer? = null
   private var enhancerAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
   private var audioEqualizer: Equalizer? = null
@@ -135,7 +145,31 @@ object UnifiedPlayerEngine {
       }
 
       override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (playWhenReady) {
+          lastPauseCause = PlayerAutoPausePolicy.PauseCause.NONE
+        } else {
+          lastPauseCause =
+            PlayerAutoPausePolicy.shouldTrackPauseReason(
+              reason = reason,
+              audioFocusLossReason = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
+              becomingNoisyReason = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY,
+            )
+        }
         _state.update { it.copy(playWhenReady = playWhenReady) }
+      }
+
+      override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+        if (playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) {
+          lastPauseCause = PlayerAutoPausePolicy.PauseCause.AUDIO_FOCUS_LOSS
+        } else if (
+          playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+          lastPauseCause == PlayerAutoPausePolicy.PauseCause.AUDIO_FOCUS_LOSS
+        ) {
+          lastPauseCause = PlayerAutoPausePolicy.PauseCause.NONE
+          if (!_state.value.autoPauseSettings.autoResumeAfterCall) {
+            exoPlayer?.pause()
+          }
+        }
       }
 
       override fun onPlaybackStateChanged(playbackState: Int) {
@@ -257,6 +291,11 @@ object UnifiedPlayerEngine {
 
   fun clearStoppingFlag() {
     isServiceStopping = false
+    val pending = pendingLoad
+    if (pending != null && exoPlayer != null) {
+      pendingLoad = null
+      executeLoadPlaylist(pending)
+    }
   }
 
   /** Called by [BackgroundAudioPlaybackService.onCreate]. */
@@ -274,6 +313,7 @@ object UnifiedPlayerEngine {
     val store = PlaybackPreferencesStore(ctx).also { prefsStore = it }
     val settings = store.loadSettings()
     val eqSettings = store.loadEqualizerSettings()
+    val autoPauseSettings = store.loadAutoPauseSettings()
 
     if (exoPlayer == null) {
       _state.update {
@@ -283,19 +323,22 @@ object UnifiedPlayerEngine {
           shuffleEnabled = settings.shuffleEnabled,
           autoPlayNextEnabled = settings.autoPlayNextEnabled,
           backgroundVideoAudioEnabled = settings.backgroundVideoAudioEnabled,
+          autoPauseSettings = autoPauseSettings,
           preferSoftwareDecoder = settings.preferSoftwareDecoder,
           volumeBoostPercent = settings.volumeBoostPercent,
           equalizerSettings = eqSettings,
         )
       }
-      val exo = createExoPlayer(ctx, settings.preferSoftwareDecoder)
+      val exo = createExoPlayer(ctx, settings.preferSoftwareDecoder, autoPauseSettings.pauseOnAudioUnplug)
       exo.addListener(playerListener)
+      exo.addAnalyticsListener(analyticsListener)
       exoPlayer = exo
       _exoPlayerFlow.value = exo
     }
 
     val sp = sessionPlayer ?: createSessionPlayer(exoPlayer!!).also { sessionPlayer = it }
     registerScreenOnReceiver(ctx)
+    registerAudioDeviceCallback(ctx)
 
     pendingLoad?.let { load ->
       pendingLoad = null
@@ -314,13 +357,16 @@ object UnifiedPlayerEngine {
     chaptersTokenSeq.incrementAndGet()
     persistCurrentPosition(async = false)
     releaseActiveStreamBridgeIfIdle()
+    NetworkMediaStreamProxy.stop()
     appContext?.cacheDir?.let { dir ->
       ioScope.launch { AdjacentSubtitleFinder.cleanupShiftedSubtitleCache(dir) }
     }
     unregisterScreenOnReceiver()
+    unregisterAudioDeviceCallback()
     releaseLoudnessEnhancer()
     releaseEqualizerAndBass()
     exoPlayer?.let { exo ->
+      exo.removeAnalyticsListener(analyticsListener)
       exo.removeListener(playerListener)
       exo.release()
     }
@@ -341,6 +387,10 @@ object UnifiedPlayerEngine {
     pendingLoad = null
     artworkRequestedId = null
     currentArtworkBytes = null
+    activeVideoDecoderName = ""
+    activeAudioDecoderName = ""
+    droppedFramesTotal = 0L
+    lastPauseCause = PlayerAutoPausePolicy.PauseCause.NONE
     _artworkBitmap.value = null
     currentSubtitleConfig = null
     countedPlayForKey = null
@@ -418,7 +468,11 @@ object UnifiedPlayerEngine {
       val keepInBg =
         !st.hasError &&
           st.playWhenReady &&
-          (st.isAudioOnly || st.backgroundVideoAudioEnabled)
+          PlayerAutoPausePolicy.effectiveKeepInBackground(
+            isAudioOnly = st.isAudioOnly,
+            backgroundVideoAudioEnabled = st.backgroundVideoAudioEnabled,
+            autoPauseOnExit = st.autoPauseSettings.autoPauseOnExit,
+          )
       if (!keepInBg) {
         exoPlayer?.pause()
       }
@@ -437,15 +491,20 @@ object UnifiedPlayerEngine {
     if (wasMinimized) {
       _state.update { it.copy(isMinimizedToMiniPlayer = false) }
     }
+    var reattachedVideo = false
     if (videoTrackDetachedForBg && !_state.value.isAudioOnly) {
       videoTrackDetachedForBg = false
+      reattachedVideo = true
       exo.trackSelectionParameters =
         exo.trackSelectionParameters
           .buildUpon()
           .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
           .build()
+      if (!exo.isPlaying && exo.playbackState == Player.STATE_READY && exo.currentPosition > 0L) {
+        exo.seekTo(exo.currentPosition)
+      }
     }
-    if ((reclaimed || wasMinimized || !_state.value.isAudioOnly) && exo.mediaItemCount > 0) {
+    if ((reclaimed || wasMinimized || reattachedVideo) && exo.mediaItemCount > 0) {
       _state.update { it.copy(surfaceRebindTick = it.surfaceRebindTick + 1L) }
     }
   }
@@ -457,7 +516,12 @@ object UnifiedPlayerEngine {
       exoPlayer?.setPlaybackSpeed(_state.value.playbackSpeed)
     }
     val st = _state.value
-    val keepInBg = st.isAudioOnly || st.backgroundVideoAudioEnabled
+    val keepInBg =
+      PlayerAutoPausePolicy.effectiveKeepInBackground(
+        isAudioOnly = st.isAudioOnly,
+        backgroundVideoAudioEnabled = st.backgroundVideoAudioEnabled,
+        autoPauseOnExit = st.autoPauseSettings.autoPauseOnExit,
+      )
     if (!inPipMode && (!keepInBg || isFinishing)) {
       persistCurrentPosition(async = true)
       exoPlayer?.pause()
@@ -472,14 +536,16 @@ object UnifiedPlayerEngine {
   ) {
     val st = _state.value
     val exo = exoPlayer ?: return
+    val effectiveBgAudio =
+      st.backgroundVideoAudioEnabled && !st.autoPauseSettings.autoPauseOnExit
     val action =
       PlayerLifecyclePolicy.resolveOnStopAction(
         isOwner = activeClientToken == clientToken,
         isChangingConfigurations = isChangingConfigurations,
         inPipMode = inPipMode,
         closedFromPip = closedFromPip,
-        isAudioOnly = st.isAudioOnly,
-        backgroundVideoAudioEnabled = st.backgroundVideoAudioEnabled,
+        isAudioOnly = st.isAudioOnly && !st.autoPauseSettings.autoPauseOnExit,
+        backgroundVideoAudioEnabled = effectiveBgAudio,
         shouldKeepPlaying = exo.isPlaying || exo.playWhenReady,
         hasError = st.hasError,
       )
@@ -519,8 +585,8 @@ object UnifiedPlayerEngine {
       hasActiveClient = activeClientToken != null,
       isPlayingOrReady = exo?.playWhenReady == true,
       hasMediaItems = (exo?.mediaItemCount ?: 0) > 0,
-      isAudioOnly = st.isAudioOnly,
-      backgroundVideoAudioEnabled = st.backgroundVideoAudioEnabled,
+      isAudioOnly = st.isAudioOnly && !st.autoPauseSettings.autoPauseOnExit,
+      backgroundVideoAudioEnabled = st.backgroundVideoAudioEnabled && !st.autoPauseSettings.autoPauseOnExit,
       hasError = st.hasError,
       isEnded = exo?.playbackState == Player.STATE_ENDED,
     )
@@ -551,7 +617,6 @@ object UnifiedPlayerEngine {
   /** Stops playback unconditionally from the mini-player close button. */
   fun stopFromMiniPlayer() {
     stopPlaybackAndClear(activeClientToken ?: -1L)
-    _state.value = PlayerEngineState()
   }
 
   fun stopPlaybackAndClear(clientToken: Long) {
@@ -566,8 +631,13 @@ object UnifiedPlayerEngine {
       exo.clearMediaItems()
     }
     releaseActiveStreamBridgeIfIdle()
+    NetworkMediaStreamProxy.stop()
     artworkRequestedId = null
     currentArtworkBytes = null
+    activeVideoDecoderName = ""
+    activeAudioDecoderName = ""
+    droppedFramesTotal = 0L
+    lastPauseCause = PlayerAutoPausePolicy.PauseCause.NONE
     _artworkBitmap.value = null
     _state.value = PlayerEngineState()
     activeService?.stopSelf()
@@ -961,10 +1031,15 @@ object UnifiedPlayerEngine {
 
     releaseLoudnessEnhancer()
     releaseEqualizerAndBass()
+    oldExo.removeAnalyticsListener(analyticsListener)
     oldExo.removeListener(playerListener)
+    activeVideoDecoderName = ""
+    activeAudioDecoderName = ""
+    droppedFramesTotal = 0L
 
-    val newExo = createExoPlayer(ctx, nextSoftware)
+    val newExo = createExoPlayer(ctx, nextSoftware, st.autoPauseSettings.pauseOnAudioUnplug)
     newExo.addListener(playerListener)
+    newExo.addAnalyticsListener(analyticsListener)
     exoPlayer = newExo
 
     val newSessionPlayer = createSessionPlayer(newExo)
@@ -997,6 +1072,7 @@ object UnifiedPlayerEngine {
     // Release the old player ONLY AFTER MediaSession and PlayerView have swapped away from it.
     oldExo.release()
     syncLoudnessEnhancer(newExo.audioSessionId, st.volumeBoostPercent)
+    syncEqualizerAndBass(newExo.audioSessionId, st.equalizerSettings)
   }
 
   fun persistCurrentPosition(async: Boolean) {
@@ -1107,6 +1183,10 @@ object UnifiedPlayerEngine {
     currentSubtitleConfig = null
     artworkRequestedId = null
     currentArtworkBytes = null
+    activeVideoDecoderName = ""
+    activeAudioDecoderName = ""
+    droppedFramesTotal = 0L
+    lastPauseCause = PlayerAutoPausePolicy.PauseCause.NONE
     _artworkBitmap.value = null
     countedPlayForKey = null
     appliedSeriesPrefsForKey = null
@@ -1176,6 +1256,10 @@ object UnifiedPlayerEngine {
         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disableTextForSeries)
         .build()
+    activeVideoDecoderName = ""
+    activeAudioDecoderName = ""
+    droppedFramesTotal = 0L
+    lastPauseCause = PlayerAutoPausePolicy.PauseCause.NONE
     exo.setMediaItem(mediaItem, savedPos)
     exo.setPlaybackSpeed(currentState.playbackSpeed)
     exo.volume = if (currentState.isMuted) 0f else 1f
@@ -1434,7 +1518,7 @@ object UnifiedPlayerEngine {
       releaseEqualizerAndBass()
       return
     }
-    if (!settings.enabled && settings.bassBoostStrength <= 0) {
+    if (!settings.enabled) {
       runCatching {
         audioEqualizer?.enabled = false
         bassBoost?.enabled = false
@@ -1585,6 +1669,128 @@ object UnifiedPlayerEngine {
     screenOnReceiver = receiver
   }
 
+  private val analyticsListener =
+    object : AnalyticsListener {
+      override fun onVideoDecoderInitialized(
+        eventTime: AnalyticsListener.EventTime,
+        decoderName: String,
+        initializedTimestampMs: Long,
+        initializationDurationMs: Long,
+      ) {
+        activeVideoDecoderName = decoderName
+      }
+
+      override fun onAudioDecoderInitialized(
+        eventTime: AnalyticsListener.EventTime,
+        decoderName: String,
+        initializedTimestampMs: Long,
+        initializationDurationMs: Long,
+      ) {
+        activeAudioDecoderName = decoderName
+      }
+
+      override fun onDroppedVideoFrames(
+        eventTime: AnalyticsListener.EventTime,
+        droppedFrames: Int,
+        elapsedMs: Long,
+      ) {
+        droppedFramesTotal += droppedFrames.coerceAtLeast(0).toLong()
+      }
+    }
+
+  fun setAutoPauseSettings(settings: PlayerAutoPauseSettings) {
+    prefsStore?.saveAutoPauseSettings(settings)
+    _state.update { it.copy(autoPauseSettings = settings) }
+    exoPlayer?.setHandleAudioBecomingNoisy(settings.pauseOnAudioUnplug)
+  }
+
+  fun readMediaStatsSnapshot(): PlayerMediaStats {
+    val st = _state.value
+    val exo = exoPlayer
+    val vFormat = exo?.videoFormat
+    val aFormat = exo?.audioFormat
+    val vCounters = exo?.videoDecoderCounters
+    val dropped = maxOf(droppedFramesTotal, (vCounters?.droppedBufferCount ?: 0).toLong())
+    val rendered = (vCounters?.renderedOutputBufferCount ?: 0).toLong()
+    return PlayerMediaStats(
+      fileName = st.currentItem?.fileName.orEmpty(),
+      mimeType = st.currentItem?.mimeType.orEmpty(),
+      isAudioOnly = st.isAudioOnly,
+      videoWidth = st.videoWidth.takeIf { it > 0 } ?: (vFormat?.width ?: 0),
+      videoHeight = st.videoHeight.takeIf { it > 0 } ?: (vFormat?.height ?: 0),
+      frameRate = vFormat?.frameRate ?: 0f,
+      videoBitrateBps = vFormat?.bitrate ?: 0,
+      videoCodec = vFormat?.codecs.orEmpty(),
+      videoMime = vFormat?.sampleMimeType.orEmpty(),
+      videoDecoderName = activeVideoDecoderName,
+      audioCodec = aFormat?.codecs.orEmpty(),
+      audioMime = aFormat?.sampleMimeType.orEmpty(),
+      audioBitrateBps = aFormat?.bitrate ?: 0,
+      audioSampleRateHz = aFormat?.sampleRate ?: 0,
+      audioChannels = aFormat?.channelCount ?: 0,
+      audioDecoderName = activeAudioDecoderName,
+      positionMs = exo?.currentPosition?.coerceAtLeast(0L) ?: st.currentPositionMs,
+      durationMs = exo?.duration?.coerceAtLeast(0L)?.takeIf { it > 0L } ?: st.durationMs,
+      bufferedPositionMs = exo?.bufferedPosition?.coerceAtLeast(0L) ?: 0L,
+      bufferedPercent = exo?.bufferedPercentage?.coerceIn(0, 100) ?: 0,
+      totalBufferedDurationMs = exo?.totalBufferedDuration?.coerceAtLeast(0L) ?: 0L,
+      droppedVideoFrames = dropped,
+      renderedVideoFrames = rendered,
+      playbackSpeed = exo?.playbackParameters?.speed ?: st.playbackSpeed,
+    )
+  }
+
+  private fun registerAudioDeviceCallback(context: Context) {
+    if (audioDeviceCallback != null) return
+    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+    val cb =
+      object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+          if (addedDevices.isNullOrEmpty()) return
+          val hasExternalOutput =
+            addedDevices.any { info ->
+              info.isSink &&
+                when (info.type) {
+                  AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                  AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                  AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                  AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                  AudioDeviceInfo.TYPE_USB_HEADSET,
+                  AudioDeviceInfo.TYPE_BLE_HEADSET,
+                  -> true
+                  else -> false
+                }
+            }
+          if (!hasExternalOutput) return
+          val st = _state.value
+          val shouldResume =
+            PlayerAutoPausePolicy.shouldResumeOnHeadsetReconnect(
+              settings = st.autoPauseSettings,
+              pausedDueToBecomingNoisy =
+                lastPauseCause == PlayerAutoPausePolicy.PauseCause.AUDIO_BECOMING_NOISY,
+              hasActiveMedia = st.currentItem != null,
+              hasError = st.hasError,
+            )
+          if (shouldResume) {
+            lastPauseCause = PlayerAutoPausePolicy.PauseCause.NONE
+            mainHandler.post { exoPlayer?.play() }
+          }
+        }
+      }
+    am.registerAudioDeviceCallback(cb, mainHandler)
+    audioDeviceCallback = cb
+  }
+
+  private fun unregisterAudioDeviceCallback() {
+    val ctx = appContext
+    val cb = audioDeviceCallback
+    audioDeviceCallback = null
+    if (ctx != null && cb != null) {
+      val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      runCatching { am?.unregisterAudioDeviceCallback(cb) }
+    }
+  }
+
   private fun unregisterScreenOnReceiver() {
     val ctx = appContext
     val rx = screenOnReceiver
@@ -1608,7 +1814,8 @@ object UnifiedPlayerEngine {
   private fun createExoPlayer(
     context: Context,
     preferSoftwareDecoder: Boolean,
-  ): ExoPlayer = PlayerEngineMediaHelpers.createExoPlayer(context, preferSoftwareDecoder)
+    pauseOnAudioUnplug: Boolean = true,
+  ): ExoPlayer = PlayerEngineMediaHelpers.createExoPlayer(context, preferSoftwareDecoder, pauseOnAudioUnplug)
 
   private const val POLL_PLAYING_MS = 200L
   private const val POLL_PAUSED_MS = 600L

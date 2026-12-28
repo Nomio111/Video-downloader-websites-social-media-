@@ -1,5 +1,6 @@
 package com.example.videodownloader.data
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,5 +43,25 @@ class BrowserAdBlockerTest {
 
     assertFalse(BrowserAdBlocker.shouldBlockNavigationRedirect("https://rutube.ru/video/abcdef/"))
     assertFalse(BrowserAdBlocker.shouldBlockNavigationRedirect("https://ya.ru/search/?text=music"))
+  }
+
+  @Test
+  fun blocksNewTrackersCrossDomainRedirectPathsAndStripsTrackingParams() {
+    val pageUrl = "https://stream.example.org/watch/1"
+    assertTrue(BrowserAdBlocker.shouldBlockSubresource("https://connect.facebook.net/en_US/fbevents.js", pageUrl))
+    assertTrue(BrowserAdBlocker.shouldBlockSubresource("https://cdn.monetag.com/tag.min.js", pageUrl))
+    assertTrue(BrowserAdBlocker.shouldBlockNavigationRedirect("https://random-ad.xyz/popunder/go", pageUrl))
+    assertFalse(BrowserAdBlocker.shouldBlockNavigationRedirect("https://stream.example.org/popunder/help", pageUrl))
+
+    assertEquals(
+      "https://example.com/video?id=42#t=10",
+      BrowserAdBlocker.stripTrackingParams("https://example.com/video?utm_source=tg&id=42&fbclid=abc#t=10"),
+    )
+    assertEquals("application/javascript", BrowserAdBlocker.resolveStubMimeType("https://ads.example/a.js?v=1"))
+    assertEquals("text/css", BrowserAdBlocker.resolveStubMimeType("https://ads.example/a.css"))
+    assertEquals("application/json", BrowserAdBlocker.resolveStubMimeType("https://ads.example/a.json"))
+
+    assertTrue(BrowserAdBlocker.shouldBlockNavigationRedirect("https://doubleclick.net./click"))
+    assertEquals("example.org", BrowserAdBlocker.extractNormalizedDomain("https://www.example.org./path with space"))
   }
 }

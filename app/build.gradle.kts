@@ -21,8 +21,8 @@ android {
     applicationId = "com.example.videodownloader"
     minSdk = 24
     targetSdk = 36
-    versionCode = 33
-    versionName = "4.8"
+    versionCode = 34
+    versionName = "4.9"
     ndk {
       abiFilters += listOf("arm64-v8a")
     }
@@ -71,6 +71,8 @@ android {
     }
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
+      excludes += "/META-INF/DEPENDENCIES"
+      excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
     }
   }
 }
@@ -136,4 +138,8 @@ dependencies {
 
   // Optional on-device Whisper speech-to-text (models downloaded on demand, not bundled)
   implementation(libs.whisper.android)
+
+  // Network folders: SMB2/SMB3 client (WebDAV uses zero-dependency HttpURLConnection)
+  implementation(libs.smbj)
+  implementation(libs.slf4j.android)
 }

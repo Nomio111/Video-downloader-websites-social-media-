@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -242,7 +243,8 @@ internal object DualSubtitleParser {
     offsetMs: Long = 0L,
   ): String? {
     if (cues.isEmpty()) return null
-    val targetMs = (positionMs - offsetMs).coerceAtLeast(0L)
+    val targetMs = positionMs - offsetMs
+    if (targetMs < 0L) return null
     val active = mutableListOf<String>()
     for (cue in cues) {
       if (cue.startMs > targetMs) break
@@ -428,11 +430,12 @@ internal fun rememberDualSubtitleText(
   }
 
   // Periodic drift correction while playing so seek jumps never leave subtitles behind.
+  val latestOffsetMs by rememberUpdatedState(offsetMs)
   LaunchedEffect(secondaryPlayer, isPlaying) {
     val player = secondaryPlayer ?: return@LaunchedEffect
     while (isPlaying) {
       delay(300L)
-      val target = (UnifiedPlayerEngine.state.value.currentPositionMs - offsetMs).coerceAtLeast(0L)
+      val target = (UnifiedPlayerEngine.state.value.currentPositionMs - latestOffsetMs).coerceAtLeast(0L)
       if (abs(player.currentPosition - target) > 400L) {
         player.seekTo(target)
       }
@@ -511,6 +514,14 @@ internal fun DualSubtitleOverlay(
           if (position == DualSubtitlePosition.TOP) m.padding(top = outerPadding) else m.padding(bottom = outerPadding)
         },
   ) {
+    val bgMod =
+      if (subtitleStyle.bgOpacityPercent > 0) {
+        Modifier
+          .background(subtitleStyle.bgColor.toComposeColor(subtitleStyle.bgOpacityPercent), RoundedCornerShape(8.dp))
+          .padding(horizontal = 10.dp, vertical = 4.dp)
+      } else {
+        Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+      }
     Text(
       text = text,
       color = secondaryColor,
@@ -518,14 +529,11 @@ internal fun DualSubtitleOverlay(
         TextStyle(
           fontSize = spSize,
           lineHeight = spSize * 1.24f,
-          fontWeight = FontWeight.Medium,
+          fontWeight = FontWeight.SemiBold,
           textAlign = TextAlign.Center,
           shadow = textShadow,
         ),
-      modifier =
-        Modifier
-          .background(subtitleStyle.bgColor.toComposeColor(subtitleStyle.bgOpacityPercent), RoundedCornerShape(8.dp))
-          .padding(horizontal = 10.dp, vertical = 4.dp),
+      modifier = bgMod,
     )
   }
 }

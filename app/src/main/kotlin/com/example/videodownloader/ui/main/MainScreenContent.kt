@@ -13,6 +13,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -394,8 +400,28 @@ internal fun MainScreenContent(
       )
     },
   ) { innerPadding ->
+    val popupNormalizedUrl = remember(state.urlInput) { UrlParser.extractUrl(state.urlInput) }
+    var lastReadyPopupUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var showReadyPopup by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(popupNormalizedUrl) {
+      val valid = popupNormalizedUrl != null && !UrlParser.isPurePlaylistUrl(popupNormalizedUrl)
+      if (!valid) {
+        showReadyPopup = false
+        if (popupNormalizedUrl == null) lastReadyPopupUrl = null
+        return@LaunchedEffect
+      }
+      if (popupNormalizedUrl != lastReadyPopupUrl) {
+        lastReadyPopupUrl = popupNormalizedUrl
+        showReadyPopup = true
+        kotlinx.coroutines.delay(6_000L)
+        showReadyPopup = false
+      }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
     LazyColumn(
-      modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
+      modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       item { Spacer(modifier = Modifier.height(4.dp)) }
@@ -657,11 +683,13 @@ internal fun MainScreenContent(
               totalCount = state.downloadedItems.size,
               showSearchBox = showSearchBox,
               hasActiveHistorySortOrFilter = state.hasActiveHistorySortOrFilter,
+              historyFilter = state.historyFilter,
               historySortOrder = state.historySortOrder,
               historySizeFilter = state.historySizeFilter,
               historyDateFilter = state.historyDateFilter,
               historyFolderFilter = state.historyFolderFilter,
               availableFolders = availableFolders,
+              onHistoryFilterSelected = onHistoryFilterSelected,
               onToggleSearch = {
                 if (showSearchBox) {
                   historySearchExpanded = false
@@ -689,23 +717,23 @@ internal fun MainScreenContent(
           }
         }
 
-        item {
-          HistoryFilterAndSearchSection(
-            historyFilter = state.historyFilter,
-            historySearchQuery = state.historySearchQuery,
-            showSearchBox = showSearchBox,
-            onHistoryFilterSelected = onHistoryFilterSelected,
-            onHistorySearchQueryChanged = onHistorySearchQueryChanged,
-            onClearOrCollapseSearch = {
-              if (state.historySearchQuery.isNotEmpty()) {
-                onHistorySearchQueryChanged("")
-              } else {
-                historySearchExpanded = false
-                focusManager.clearFocus()
-              }
-            },
-            onSearchImeDone = { focusManager.clearFocus() },
-          )
+        if (showSearchBox) {
+          item {
+            HistoryFilterAndSearchSection(
+              historySearchQuery = state.historySearchQuery,
+              showSearchBox = true,
+              onHistorySearchQueryChanged = onHistorySearchQueryChanged,
+              onClearOrCollapseSearch = {
+                if (state.historySearchQuery.isNotEmpty()) {
+                  onHistorySearchQueryChanged("")
+                } else {
+                  historySearchExpanded = false
+                  focusManager.clearFocus()
+                }
+              },
+              onSearchImeDone = { focusManager.clearFocus() },
+            )
+          }
         }
 
         val visibleItems = state.filteredDownloadedItems
@@ -746,6 +774,30 @@ internal fun MainScreenContent(
       }
 
       item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+
+    AnimatedVisibility(
+      visible = showReadyPopup && popupNormalizedUrl != null,
+      enter =
+        slideInVertically(
+          initialOffsetY = { -it },
+          animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        ) + fadeIn(),
+      exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+      modifier =
+        Modifier
+          .align(Alignment.TopCenter)
+          .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+      KawaiiReadyToDownloadPopup(
+        canStartDownload = state.engineInitState is EngineInitState.Ready,
+        onDownloadNow = {
+          showReadyPopup = false
+          onDownloadClicked()
+        },
+        onDismiss = { showReadyPopup = false },
+      )
+    }
     }
   }
 

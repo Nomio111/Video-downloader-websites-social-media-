@@ -41,6 +41,7 @@ internal object PlayerEngineMediaHelpers {
   fun createExoPlayer(
     context: Context,
     preferSoftwareDecoder: Boolean,
+    pauseOnAudioUnplug: Boolean = true,
   ): ExoPlayer {
     val renderersFactory =
       DefaultRenderersFactory(context).apply {
@@ -61,7 +62,7 @@ internal object PlayerEngineMediaHelpers {
     return ExoPlayer.Builder(context, renderersFactory)
       .setMediaSourceFactory(DynamicStreamMediaSourceFactory(context))
       .setAudioAttributes(audioAttrs, true)
-      .setHandleAudioBecomingNoisy(true)
+      .setHandleAudioBecomingNoisy(pauseOnAudioUnplug)
       .setWakeMode(C.WAKE_MODE_NETWORK)
       .build()
   }

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.CircularProgressIndicator
@@ -120,6 +122,9 @@ internal data class PlayerControlsOverlayState(
   val volumeBoostPercent: Int,
   val equalizerEnabled: Boolean = false,
   val seekStepSeconds: Int = SeekStepHelper.DEFAULT_STEP_SECONDS,
+  val showGestureBrightnessHint: Boolean = true,
+  val showGestureSeekHint: Boolean = true,
+  val showGestureVolumeHint: Boolean = true,
   val bookmarkPositionsMs: List<Long>,
   val markAMs: Long?,
   val markBMs: Long?,
@@ -142,6 +147,9 @@ internal data class PlayerControlsOverlayCallbacks(
   val onStepFrameBackward: () -> Unit = {},
   val onStepFrameForward: () -> Unit = {},
   val onOpenDeviceFile: () -> Unit = {},
+  val onOpenBehaviorSettings: () -> Unit = {},
+  val onOpenMediaStats: () -> Unit = {},
+  val onOpenSubtitleDownload: () -> Unit = {},
   val onShare: () -> Unit = {},
   val onOpenExternal: () -> Unit = {},
   val onToggleRotate: () -> Unit = {},
@@ -436,6 +444,30 @@ internal fun PlayerControlsOverlay(
                 },
               )
             }
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.player_behavior_title)) },
+              leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
+              onClick = {
+                callbacks.onShowTopOverflowMenuChange(false)
+                callbacks.onOpenBehaviorSettings()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.player_sub_dl_title)) },
+              leadingIcon = { Icon(Icons.Default.Subtitles, contentDescription = null) },
+              onClick = {
+                callbacks.onShowTopOverflowMenuChange(false)
+                callbacks.onOpenSubtitleDownload()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.player_stats_title)) },
+              leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+              onClick = {
+                callbacks.onShowTopOverflowMenuChange(false)
+                callbacks.onOpenMediaStats()
+              },
+            )
             HorizontalDivider()
             DropdownMenuItem(
               text = { Text(stringResource(R.string.action_share)) },
@@ -760,7 +792,9 @@ internal fun PlayerControlsOverlay(
 
     // Subtle gesture zone hints shown while controls are visible
     PlayerGestureHintStrip(
-      allowBrightness = !state.isAudioOnly,
+      allowBrightness = !state.isAudioOnly && state.showGestureBrightnessHint,
+      allowSeek = state.showGestureSeekHint,
+      allowVolume = state.showGestureVolumeHint,
       modifier =
         Modifier
           .align(Alignment.TopCenter)

@@ -36,6 +36,7 @@ data class PlayerEngineState(
   val shuffleEnabled: Boolean = false,
   val autoPlayNextEnabled: Boolean = true,
   val backgroundVideoAudioEnabled: Boolean = true,
+  val autoPauseSettings: PlayerAutoPauseSettings = PlayerAutoPauseSettings(),
   val preferSoftwareDecoder: Boolean = false,
   val volumeBoostPercent: Int = 100,
   val equalizerSettings: EqualizerSettings = EqualizerSettings(),

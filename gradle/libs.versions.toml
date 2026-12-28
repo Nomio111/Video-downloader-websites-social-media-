@@ -20,6 +20,8 @@ mlkitTextRecognition = "19.0.1"
 mlkitTextRecognitionCjk = "16.0.1"
 mlkitTranslate = "17.0.3"
 whisperAndroid = "1.0.0"
+smbj = "0.15.0"
+slf4jAndroid = "1.7.36"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
@@ -58,6 +60,8 @@ mlkit-text-recognition-korean = { module = "com.google.android.gms:play-services
 mlkit-text-recognition-chinese = { module = "com.google.android.gms:play-services-mlkit-text-recognition-chinese", version.ref = "mlkitTextRecognitionCjk" }
 mlkit-translate = { module = "com.google.mlkit:translate", version.ref = "mlkitTranslate" }
 whisper-android = { module = "dev.ffmpegkit-maintained:whisper-android", version.ref = "whisperAndroid" }
+smbj = { module = "com.hierynomus:smbj", version.ref = "smbj" }
+slf4j-android = { module = "org.slf4j:slf4j-android", version.ref = "slf4jAndroid" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }

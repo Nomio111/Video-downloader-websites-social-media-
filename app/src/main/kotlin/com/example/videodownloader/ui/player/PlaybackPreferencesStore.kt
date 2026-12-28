@@ -697,7 +697,7 @@ class PlaybackPreferencesStore(context: Context) {
         ),
       edgeStyle =
         SubtitleEdgeStyle.fromCode(
-          prefs.getInt(KEY_SUBTITLE_EDGE_STYLE, SubtitleEdgeStyle.DROP_SHADOW.code),
+          prefs.getInt(KEY_SUBTITLE_EDGE_STYLE, SubtitleEdgeStyle.OUTLINE.code),
         ),
       bottomPaddingPercent =
         SubtitleStyleHelper.sanitizeBottomPaddingPercent(
@@ -760,6 +760,54 @@ class PlaybackPreferencesStore(context: Context) {
 
   fun saveSeekStepSeconds(seconds: Int) {
     prefs.edit().putInt(KEY_SEEK_STEP_SEC, SeekStepHelper.sanitizeStepSeconds(seconds)).apply()
+  }
+
+  fun loadGestureSettings(): PlayerGestureSettings =
+    PlayerGestureSettings(
+      brightnessSwipeEnabled = prefs.getBoolean(KEY_GESTURE_BRIGHTNESS, true),
+      volumeSwipeEnabled = prefs.getBoolean(KEY_GESTURE_VOLUME, true),
+      seekSwipeEnabled = prefs.getBoolean(KEY_GESTURE_SEEK, true),
+      doubleTapSeekEnabled = prefs.getBoolean(KEY_GESTURE_DOUBLE_TAP, true),
+      longPressSpeedBoostEnabled = prefs.getBoolean(KEY_GESTURE_LONG_PRESS_2X, true),
+      pinchZoomEnabled = prefs.getBoolean(KEY_GESTURE_PINCH_ZOOM, true),
+      lockHintAutoHideSeconds =
+        PlayerGestureSettings.sanitizeLockHintSeconds(
+          prefs.getInt(KEY_LOCK_HINT_AUTO_HIDE_SEC, PlayerGestureSettings.DEFAULT_LOCK_HINT_SECONDS),
+        ),
+      smartRotationEnabled = prefs.getBoolean(KEY_SMART_ROTATION, true),
+    )
+
+  fun saveGestureSettings(settings: PlayerGestureSettings) {
+    prefs.edit()
+      .putBoolean(KEY_GESTURE_BRIGHTNESS, settings.brightnessSwipeEnabled)
+      .putBoolean(KEY_GESTURE_VOLUME, settings.volumeSwipeEnabled)
+      .putBoolean(KEY_GESTURE_SEEK, settings.seekSwipeEnabled)
+      .putBoolean(KEY_GESTURE_DOUBLE_TAP, settings.doubleTapSeekEnabled)
+      .putBoolean(KEY_GESTURE_LONG_PRESS_2X, settings.longPressSpeedBoostEnabled)
+      .putBoolean(KEY_GESTURE_PINCH_ZOOM, settings.pinchZoomEnabled)
+      .putInt(
+        KEY_LOCK_HINT_AUTO_HIDE_SEC,
+        PlayerGestureSettings.sanitizeLockHintSeconds(settings.lockHintAutoHideSeconds),
+      )
+      .putBoolean(KEY_SMART_ROTATION, settings.smartRotationEnabled)
+      .apply()
+  }
+
+  fun loadAutoPauseSettings(): PlayerAutoPauseSettings =
+    PlayerAutoPauseSettings(
+      autoPauseOnExit = prefs.getBoolean(KEY_AUTOPAUSE_EXIT, false),
+      pauseOnAudioUnplug = prefs.getBoolean(KEY_AUTOPAUSE_UNPLUG, true),
+      autoResumeOnAudioReconnect = prefs.getBoolean(KEY_AUTORESUME_RECONNECT, false),
+      autoResumeAfterCall = prefs.getBoolean(KEY_AUTORESUME_CALL, true),
+    )
+
+  fun saveAutoPauseSettings(settings: PlayerAutoPauseSettings) {
+    prefs.edit()
+      .putBoolean(KEY_AUTOPAUSE_EXIT, settings.autoPauseOnExit)
+      .putBoolean(KEY_AUTOPAUSE_UNPLUG, settings.pauseOnAudioUnplug)
+      .putBoolean(KEY_AUTORESUME_RECONNECT, settings.autoResumeOnAudioReconnect)
+      .putBoolean(KEY_AUTORESUME_CALL, settings.autoResumeAfterCall)
+      .apply()
   }
 
   fun loadPlayCounts(): Map<String, Int> {
@@ -1082,8 +1130,8 @@ class PlaybackPreferencesStore(context: Context) {
     private const val KEY_SUBTITLE_SIZE = "subtitle_font_size_code"
     private const val KEY_SUBTITLE_TEXT_COLOR = "subtitle_text_color_code"
     private const val KEY_SUBTITLE_BG_COLOR = "subtitle_bg_color_code"
-    private const val KEY_SUBTITLE_BG_OPACITY = "subtitle_bg_opacity_pct"
-    private const val KEY_SUBTITLE_EDGE_STYLE = "subtitle_edge_style_code"
+    private const val KEY_SUBTITLE_BG_OPACITY = "subtitle_bg_opacity_v2_pct"
+    private const val KEY_SUBTITLE_EDGE_STYLE = "subtitle_edge_style_v2_code"
     private const val KEY_SUBTITLE_BOTTOM_PADDING = "subtitle_bottom_padding_pct"
     private const val KEY_OPENSUBTITLES_API_KEY = "opensubtitles_api_key"
     private const val KEY_ONLINE_SUBTITLE_LANG = "online_subtitle_lang"
@@ -1092,6 +1140,18 @@ class PlaybackPreferencesStore(context: Context) {
     private const val KEY_EQ_BASS_BOOST = "audio_eq_bass_boost"
     private const val KEY_EQ_CUSTOM_BANDS = "audio_eq_custom_bands"
     private const val KEY_SEEK_STEP_SEC = "player_seek_step_seconds"
+    private const val KEY_GESTURE_BRIGHTNESS = "player_gesture_brightness"
+    private const val KEY_GESTURE_VOLUME = "player_gesture_volume"
+    private const val KEY_GESTURE_SEEK = "player_gesture_seek"
+    private const val KEY_GESTURE_DOUBLE_TAP = "player_gesture_double_tap"
+    private const val KEY_GESTURE_LONG_PRESS_2X = "player_gesture_long_press_2x"
+    private const val KEY_GESTURE_PINCH_ZOOM = "player_gesture_pinch_zoom"
+    private const val KEY_LOCK_HINT_AUTO_HIDE_SEC = "player_lock_hint_auto_hide_sec"
+    private const val KEY_SMART_ROTATION = "player_smart_rotation"
+    private const val KEY_AUTOPAUSE_EXIT = "player_autopause_on_exit"
+    private const val KEY_AUTOPAUSE_UNPLUG = "player_autopause_on_unplug"
+    private const val KEY_AUTORESUME_RECONNECT = "player_autoresume_on_reconnect"
+    private const val KEY_AUTORESUME_CALL = "player_autoresume_after_call"
     private const val KEY_BACKGROUND_VIDEO_AUDIO = "background_video_audio_enabled"
     private const val KEY_AUTO_PLAY_NEXT = "auto_play_next_enabled"
     private const val KEY_VOLUME_BOOST_PERCENT = "volume_boost_percent"

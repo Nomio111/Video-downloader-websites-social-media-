@@ -20,11 +20,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,12 +74,15 @@ internal fun InAppMiniPlayerBar(
   accentColor: Color = MaterialTheme.colorScheme.primary,
 ) {
   val item = state.currentItem
+  val castState by TvCastSessionManager.state.collectAsState()
+  val showCastRemote = castState.isActive
   val visible =
-    PlayerLifecyclePolicy.shouldShowMiniPlayer(
-      hasCurrentItem = item != null,
-      hasError = state.hasError,
-      isMinimizedToMiniPlayer = state.isMinimizedToMiniPlayer,
-    )
+    showCastRemote ||
+      PlayerLifecyclePolicy.shouldShowMiniPlayer(
+        hasCurrentItem = item != null,
+        hasError = state.hasError,
+        isMinimizedToMiniPlayer = state.isMinimizedToMiniPlayer,
+      )
 
   AnimatedVisibility(
     visible = visible,
@@ -83,6 +90,137 @@ internal fun InAppMiniPlayerBar(
     exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
     modifier = modifier.fillMaxWidth(),
   ) {
+    if (showCastRemote) {
+      val castDevice = castState.activeDevice ?: return@AnimatedVisibility
+      val castProgress =
+        if (castState.durationMs > 0L) {
+          (castState.positionMs.toFloat() / castState.durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+          0f
+        }
+      val miniBarShape = RoundedCornerShape(18.dp)
+      Surface(
+        color = containerColor,
+        shape = miniBarShape,
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp,
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+      ) {
+        Column(modifier = Modifier.fillMaxWidth().clip(miniBarShape)) {
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(contentColor.copy(alpha = 0.12f)),
+          ) {
+            Box(
+              modifier =
+                Modifier
+                  .fillMaxWidth(castProgress)
+                  .height(2.5.dp)
+                  .background(accentColor),
+            )
+          }
+          Row(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .clickable(enabled = item != null, onClick = onExpand)
+                .padding(start = 10.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier
+                  .size(40.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(accentColor.copy(alpha = 0.16f)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Default.CastConnected,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(22.dp),
+              )
+            }
+            Column(
+              modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+              verticalArrangement = Arrangement.Center,
+            ) {
+              Text(
+                text = castState.title.ifBlank { castDevice.friendlyName },
+                color = contentColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = stringResource(R.string.player_tv_cast_notif_sub, castDevice.friendlyName),
+                color = secondaryColor,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            IconButton(
+              onClick = { TvCastSessionManager.seekBy(-TvCastSessionManager.SEEK_STEP_MS) },
+              modifier = Modifier.size(36.dp),
+            ) {
+              Text(
+                text = "-15",
+                color = contentColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+              )
+            }
+            IconButton(
+              onClick = { TvCastSessionManager.togglePlayPause() },
+              modifier = Modifier.size(36.dp),
+            ) {
+              Icon(
+                imageVector = if (castState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                contentDescription = if (castState.isPlaying) "Pause" else "Play",
+                tint = accentColor,
+                modifier = Modifier.size(24.dp),
+              )
+            }
+            IconButton(
+              onClick = { TvCastSessionManager.seekBy(TvCastSessionManager.SEEK_STEP_MS) },
+              modifier = Modifier.size(36.dp),
+            ) {
+              Text(
+                text = "+15",
+                color = contentColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+              )
+            }
+            IconButton(
+              onClick = { TvCastSessionManager.stopCasting() },
+              modifier = Modifier.size(34.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = stringResource(R.string.player_tv_cast_stop),
+                tint = secondaryColor,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        }
+      }
+      return@AnimatedVisibility
+    }
     val activeItem = item ?: return@AnimatedVisibility
     val context = LocalContext.current
     val isStream = StreamPlaybackHelper.isStreamItemId(activeItem.id)

@@ -1019,4 +1019,108 @@
     <string name="sources_edit_name_title">Rename source</string>
     <string name="sources_edit_name_label">Display name</string>
     <string name="sources_reset_name">Reset name</string>
+
+    <!-- Common -->
+    <string name="action_done">Done</string>
+    <string name="action_copy">Copy</string>
+
+    <!-- Player behavior, auto-pause, gestures -->
+    <string name="player_behavior_title">Gestures &amp; auto-pause</string>
+    <string name="player_autopause_section">Auto-pause &amp; audio</string>
+    <string name="player_autopause_exit_label">Pause video on exit</string>
+    <string name="player_autopause_exit_desc">Pause when switching to home/menu instead of background audio</string>
+    <string name="player_autopause_unplug_label">Pause on headphones disconnect</string>
+    <string name="player_autopause_unplug_desc">Automatically pause when Bluetooth or wired audio disconnects</string>
+    <string name="player_autoresume_reconnect_label">Resume on reconnect</string>
+    <string name="player_autoresume_reconnect_desc">Resume playback when headphones reconnect after disconnect</string>
+    <string name="player_autoresume_call_label">Resume after calls</string>
+    <string name="player_autoresume_call_desc">Continue playback after temporary audio interruptions</string>
+    <string name="player_gestures_section">Gestures &amp; screen</string>
+    <string name="player_gesture_brightness_label">Left swipe: brightness</string>
+    <string name="player_gesture_volume_label">Right swipe: volume</string>
+    <string name="player_gesture_seek_label">Horizontal swipe: seek</string>
+    <string name="player_gesture_double_tap_label">Double-tap left/right: seek</string>
+    <string name="player_gesture_long_press_label">Long-press: 2× speed</string>
+    <string name="player_gesture_pinch_zoom_label">Pinch to zoom video</string>
+    <string name="player_smart_rotation_label">Smart rotate button</string>
+    <string name="player_smart_rotation_desc">Prioritizes video aspect ratio when toggling orientation</string>
+    <string name="player_lock_autohide_label">Lock button auto-hide</string>
+    <string name="player_seconds_short">%1$ds</string>
+
+    <!-- Player media stats -->
+    <string name="player_stats_title">File info (Stats)</string>
+    <string name="player_stats_file">File</string>
+    <string name="player_stats_section_video">Video</string>
+    <string name="player_stats_section_audio">Audio</string>
+    <string name="player_stats_section_playback">Playback</string>
+    <string name="player_stats_resolution">Resolution</string>
+    <string name="player_stats_fps">FPS</string>
+    <string name="player_stats_bitrate">Bitrate</string>
+    <string name="player_stats_codec">Codec</string>
+    <string name="player_stats_decoder">Decoder</string>
+    <string name="player_stats_dropped_frames">Dropped frames</string>
+    <string name="player_stats_audio_layout">Format</string>
+    <string name="player_stats_buffer">Buffer</string>
+    <string name="player_stats_speed">Speed</string>
+    <string name="player_stats_hw">HW</string>
+    <string name="player_stats_sw">SW</string>
+
+    <!-- Subtitle-only download -->
+    <string name="player_sub_dl_title">Download subtitles (.srt)</string>
+    <string name="player_sub_dl_desc">Downloads only the subtitle track by link without downloading the video.</string>
+    <string name="player_sub_dl_url_hint">Video link (YouTube, etc.)</string>
+    <string name="player_sub_dl_action">Download .srt</string>
+    <string name="player_sub_dl_loading">Downloading subtitles…</string>
+    <string name="player_sub_dl_error">Could not download subtitles</string>
+    <string name="player_sub_dl_ready">Ready: %1$s</string>
+    <string name="player_sub_attach_primary">Primary</string>
+    <string name="player_sub_attach_secondary">2nd track</string>
+
+    <!-- TV Cast notification remote -->
+    <string name="player_tv_cast_notif_channel">TV cast remote</string>
+    <string name="player_tv_cast_notif_channel_desc">Playback controls while casting to a TV</string>
+    <string name="player_tv_cast_notif_sub">Casting to %1$s</string>
+
+    <!-- Network folders (SMB / WebDAV) -->
+    <string name="network_title">Network folders (SMB / WebDAV)</string>
+    <string name="network_add_server">Add server</string>
+    <string name="network_edit_server">Edit server</string>
+    <string name="network_empty_servers">No saved PC, NAS, or Nextcloud servers yet.</string>
+    <string name="network_empty_folder">No playable media files in this folder.</string>
+    <string name="network_error_connect">Failed to connect to server</string>
+    <string name="network_field_name">Name</string>
+    <string name="network_field_host">Host / IP</string>
+    <string name="network_field_port">Port</string>
+    <string name="network_field_share">SMB share (e.g. Movies)</string>
+    <string name="network_field_path">WebDAV path (e.g. remote.php/webdav)</string>
+    <string name="network_field_user">Username (optional)</string>
+    <string name="network_field_password">Password (optional)</string>
+
+    <!-- Subtitle presets & style toggle -->
+    <string name="player_sub_preset_cinema">Cinema</string>
+    <string name="player_sub_preset_soft">Soft</string>
+    <string name="player_sub_preset_anime">Anime</string>
+    <string name="player_sub_preset_boxed">Boxed</string>
+    <string name="player_sub_style_customize">Customize style ▾</string>
+    <string name="player_sub_style_hide">Hide style ▴</string>
+
+    <!-- Book Reader enhanced TTS -->
+    <string name="reader_tts_sheet_title">Read aloud (TTS)</string>
+    <string name="reader_tts_sleep_title">Sleep timer</string>
+    <string name="reader_tts_sleep_off">Off</string>
+    <string name="reader_tts_sleep_chapter">End of chapter</string>
+    <string name="reader_tts_pitch">Pitch: %1$s</string>
+    <string name="reader_tts_auto_advance">Auto-advance pages</string>
+    <string name="reader_tts_background">Play in background</string>
+    <string name="reader_tts_voice_title">Voice</string>
+    <string name="reader_tts_voice_all">All</string>
+    <string name="reader_tts_voice_default">System default</string>
+    <string name="reader_tts_voice_empty">No voices found for this language.</string>
+    <string name="reader_tts_voice_online">Online (natural)</string>
+    <string name="reader_tts_voice_offline">Offline</string>
+    <string name="reader_tts_voice_preview">Preview voice</string>
+    <string name="reader_tts_preview_sample">This is a preview of the selected reading voice.</string>
+    <string name="reader_tts_notif_channel">Book reading aloud</string>
+    <string name="reader_tts_notif_channel_desc">Background text-to-speech controls for books</string>
+    <string name="reader_tts_notif_page">Page %1$s</string>
 </resources>

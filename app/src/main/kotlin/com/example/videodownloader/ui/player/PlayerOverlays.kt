@@ -46,10 +46,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,8 +76,11 @@ import com.example.videodownloader.data.DownloadedItem
 @Composable
 internal fun PlayerGestureHintStrip(
   allowBrightness: Boolean,
+  allowSeek: Boolean = true,
+  allowVolume: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
+  if (!allowBrightness && !allowSeek && !allowVolume) return
   Row(
     modifier = modifier.fillMaxWidth(),
     horizontalArrangement = Arrangement.SpaceBetween,
@@ -86,22 +94,30 @@ internal fun PlayerGestureHintStrip(
     } else {
       Spacer(modifier = Modifier.width(1.dp))
     }
-    Text(
-      text = stringResource(R.string.player_gesture_hint_seek),
-      color = Color.White.copy(alpha = 0.56f),
-      fontSize = 11.sp,
-      fontWeight = FontWeight.Medium,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      modifier =
-        Modifier
-          .background(Color.Black.copy(alpha = 0.30f), RoundedCornerShape(10.dp))
-          .padding(horizontal = 8.dp, vertical = 3.dp),
-    )
-    GestureHintPill(
-      icon = Icons.AutoMirrored.Filled.VolumeUp,
-      label = stringResource(R.string.player_gesture_hint_volume),
-    )
+    if (allowSeek) {
+      Text(
+        text = stringResource(R.string.player_gesture_hint_seek),
+        color = Color.White.copy(alpha = 0.56f),
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier =
+          Modifier
+            .background(Color.Black.copy(alpha = 0.30f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+      )
+    } else {
+      Spacer(modifier = Modifier.width(1.dp))
+    }
+    if (allowVolume) {
+      GestureHintPill(
+        icon = Icons.AutoMirrored.Filled.VolumeUp,
+        label = stringResource(R.string.player_gesture_hint_volume),
+      )
+    } else {
+      Spacer(modifier = Modifier.width(1.dp))
+    }
   }
 }
 
@@ -228,6 +244,8 @@ internal fun PlayerTracksDialog(
   onOpenOfflineSubtitleGenerator: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
+  val safeMarginDp = 4
+  var showDetailedStyle by remember { mutableStateOf(false) }
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -289,15 +307,34 @@ internal fun PlayerTracksDialog(
           }
 
           item(key = "divider_sub") {
+            val hasActiveSubtitle =
+              !subtitlesDisabled && (subtitleTracks.any { it.isSelected } || !externalSubtitleName.isNullOrBlank())
             Spacer(modifier = Modifier.height(6.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
-            Text(
-              text = stringResource(R.string.player_subtitles),
-              color = MaterialTheme.colorScheme.primary,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            )
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = stringResource(R.string.player_subtitles),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Switch(
+                checked = hasActiveSubtitle,
+                enabled = hasActiveSubtitle || subtitleTracks.isNotEmpty() || !externalSubtitleName.isNullOrBlank(),
+                onCheckedChange = { enable ->
+                  if (enable) {
+                    val target = subtitleTracks.firstOrNull { it.isSelected } ?: subtitleTracks.firstOrNull()
+                    if (target != null) onSelectSubtitle(target)
+                  } else {
+                    onDisableSubtitles()
+                  }
+                },
+              )
+            }
           }
           item(key = "sub_off") {
             TrackRow(
@@ -466,7 +503,7 @@ internal fun PlayerTracksDialog(
                 }
               }
 
-              // Subtitle appearance customization (color, background, opacity, edge/shadow, margin)
+              // Subtitle appearance customization (presets + collapsible fine controls)
               Spacer(modifier = Modifier.height(4.dp))
               Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -485,6 +522,38 @@ internal fun PlayerTracksDialog(
                   ) {
                     Text(stringResource(R.string.player_subtitle_style_reset), style = MaterialTheme.typography.labelSmall)
                   }
+                }
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                listOf(
+                  SubtitleStylePreset.CINEMA to R.string.player_sub_preset_cinema,
+                  SubtitleStylePreset.SOFT to R.string.player_sub_preset_soft,
+                  SubtitleStylePreset.ANIME to R.string.player_sub_preset_anime,
+                  SubtitleStylePreset.BOXED to R.string.player_sub_preset_boxed,
+                ).forEach { (preset, labelRes) ->
+                  val matchesPreset =
+                    subtitleStyle.textColor == preset.settings.textColor &&
+                      subtitleStyle.bgColor == preset.settings.bgColor &&
+                      subtitleStyle.bgOpacityPercent == preset.settings.bgOpacityPercent &&
+                      subtitleStyle.edgeStyle == preset.settings.edgeStyle
+                  FilterChip(
+                    selected = matchesPreset,
+                    onClick = {
+                      onSubtitleStyleChange(
+                        preset.settings.copy(bottomPaddingPercent = subtitleStyle.bottomPaddingPercent),
+                      )
+                    },
+                    label = { Text(stringResource(labelRes), maxLines = 1) },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        labelColor = Color.White,
+                        selectedLabelColor = Color.White,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                      ),
+                  )
                 }
               }
               // Live preview box
@@ -510,25 +579,43 @@ internal fun PlayerTracksDialog(
                     .background(Color(0xFF39424E))
                     .padding(horizontal = 10.dp, vertical = 10.dp),
               ) {
+                val previewBgMod =
+                  if (subtitleStyle.bgOpacityPercent > 0) {
+                    Modifier
+                      .background(
+                        subtitleStyle.bgColor.toComposeColor(subtitleStyle.bgOpacityPercent),
+                        RoundedCornerShape(6.dp),
+                      )
+                      .padding(horizontal = 8.dp, vertical = 3.dp)
+                  } else {
+                    Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                  }
                 Text(
                   text = stringResource(R.string.player_subtitle_style_preview),
                   color = subtitleStyle.textColor.toComposeColor(),
                   style =
                     TextStyle(
                       fontSize = previewSp,
-                      fontWeight = FontWeight.Medium,
+                      fontWeight = FontWeight.Bold,
                       textAlign = TextAlign.Center,
                       shadow = previewShadow,
                     ),
-                  modifier =
-                    Modifier
-                      .background(
-                        subtitleStyle.bgColor.toComposeColor(subtitleStyle.bgOpacityPercent),
-                        RoundedCornerShape(6.dp),
-                      )
-                      .padding(horizontal = 8.dp, vertical = 3.dp),
+                  modifier = previewBgMod,
                 )
               }
+              TextButton(
+                onClick = { showDetailedStyle = !showDetailedStyle },
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text =
+                    stringResource(
+                      if (showDetailedStyle) R.string.player_sub_style_hide else R.string.player_sub_style_customize,
+                    ),
+                  style = MaterialTheme.typography.labelMedium,
+                )
+              }
+              if (showDetailedStyle) {
               Text(
                 text = stringResource(R.string.player_subtitle_text_color),
                 color = Color.White.copy(alpha = 0.8f),
@@ -660,6 +747,7 @@ internal fun PlayerTracksDialog(
                   )
                 },
               )
+              }
             }
           }
 
@@ -856,6 +944,8 @@ internal fun PlayerPlaylistSheet(
     }
   }
 
+  val safeMarginDp = 4
+  var showDetailedStyle by remember { mutableStateOf(false) }
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -1055,6 +1145,8 @@ internal fun PlayerSleepTimerDialog(
   onSelectMinutes: (Int?) -> Unit,
   onDismiss: () -> Unit,
 ) {
+  val safeMarginDp = 4
+  var showDetailedStyle by remember { mutableStateOf(false) }
   Dialog(onDismissRequest = onDismiss) {
     Surface(
       color = Color(0xFF1A1C20),

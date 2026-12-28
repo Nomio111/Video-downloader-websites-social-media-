@@ -1019,4 +1019,108 @@
     <string name="sources_edit_name_title">Переименовать источник</string>
     <string name="sources_edit_name_label">Название</string>
     <string name="sources_reset_name">Сбросить имя</string>
+
+    <!-- Common -->
+    <string name="action_done">Готово</string>
+    <string name="action_copy">Копировать</string>
+
+    <!-- Player behavior, auto-pause, gestures -->
+    <string name="player_behavior_title">Жесты и автопауза</string>
+    <string name="player_autopause_section">Автопауза и аудио</string>
+    <string name="player_autopause_exit_label">Пауза при выходе в меню</string>
+    <string name="player_autopause_exit_desc">Ставить на паузу при сворачивании вместо фонового аудио</string>
+    <string name="player_autopause_unplug_label">Пауза при отключении наушников</string>
+    <string name="player_autopause_unplug_desc">Автопауза при отключении Bluetooth или проводной гарнитуры</string>
+    <string name="player_autoresume_reconnect_label">Автопродолжение при подключении</string>
+    <string name="player_autoresume_reconnect_desc">Продолжить воспроизведение при повторном подключении наушников</string>
+    <string name="player_autoresume_call_label">Продолжать после звонка</string>
+    <string name="player_autoresume_call_desc">Возобновлять воспроизведение после временного прерывания звука</string>
+    <string name="player_gestures_section">Жесты и экран</string>
+    <string name="player_gesture_brightness_label">Свайп слева: яркость</string>
+    <string name="player_gesture_volume_label">Свайп справа: громкость</string>
+    <string name="player_gesture_seek_label">Горизонтальный свайп: перемотка</string>
+    <string name="player_gesture_double_tap_label">Двойной тап: перемотка</string>
+    <string name="player_gesture_long_press_label">Удержание: ускорение 2×</string>
+    <string name="player_gesture_pinch_zoom_label">Зум видео щипком</string>
+    <string name="player_smart_rotation_label">Умная кнопка поворота</string>
+    <string name="player_smart_rotation_desc">Учитывает ориентацию видео при переключении экрана</string>
+    <string name="player_lock_autohide_label">Автоскрытие кнопки блокировки</string>
+    <string name="player_seconds_short">%1$d с</string>
+
+    <!-- Player media stats -->
+    <string name="player_stats_title">О файле (Для гиков)</string>
+    <string name="player_stats_file">Файл</string>
+    <string name="player_stats_section_video">Видео</string>
+    <string name="player_stats_section_audio">Аудио</string>
+    <string name="player_stats_section_playback">Воспроизведение</string>
+    <string name="player_stats_resolution">Разрешение</string>
+    <string name="player_stats_fps">FPS</string>
+    <string name="player_stats_bitrate">Битрейт</string>
+    <string name="player_stats_codec">Кодек</string>
+    <string name="player_stats_decoder">Декодер</string>
+    <string name="player_stats_dropped_frames">Пропущено кадров</string>
+    <string name="player_stats_audio_layout">Формат</string>
+    <string name="player_stats_buffer">Буфер</string>
+    <string name="player_stats_speed">Скорость</string>
+    <string name="player_stats_hw">HW</string>
+    <string name="player_stats_sw">SW</string>
+
+    <!-- Subtitle-only download -->
+    <string name="player_sub_dl_title">Скачать субтитры (.srt)</string>
+    <string name="player_sub_dl_desc">Скачивает только дорожку субтитров по ссылке без загрузки видео.</string>
+    <string name="player_sub_dl_url_hint">Ссылка на видео (YouTube и др.)</string>
+    <string name="player_sub_dl_action">Скачать .srt</string>
+    <string name="player_sub_dl_loading">Скачивание субтитров…</string>
+    <string name="player_sub_dl_error">Не удалось скачать субтитры</string>
+    <string name="player_sub_dl_ready">Готово: %1$s</string>
+    <string name="player_sub_attach_primary">Основная</string>
+    <string name="player_sub_attach_secondary">2-я дорожка</string>
+
+    <!-- TV Cast notification remote -->
+    <string name="player_tv_cast_notif_channel">Пульт трансляции на ТВ</string>
+    <string name="player_tv_cast_notif_channel_desc">Управление паузой и перемоткой при трансляции на телевизор</string>
+    <string name="player_tv_cast_notif_sub">Трансляция на %1$s</string>
+
+    <!-- Network folders (SMB / WebDAV) -->
+    <string name="network_title">Сетевые папки (SMB / WebDAV)</string>
+    <string name="network_add_server">Добавить сервер</string>
+    <string name="network_edit_server">Изменить сервер</string>
+    <string name="network_empty_servers">Пока нет добавленных серверов ПК, NAS или Nextcloud.</string>
+    <string name="network_empty_folder">В этой папке нет поддерживаемых видео или аудио.</string>
+    <string name="network_error_connect">Не удалось подключиться к серверу</string>
+    <string name="network_field_name">Название</string>
+    <string name="network_field_host">Хост / IP</string>
+    <string name="network_field_port">Порт</string>
+    <string name="network_field_share">Папка SMB (например, Movies)</string>
+    <string name="network_field_path">Путь WebDAV (например, remote.php/webdav)</string>
+    <string name="network_field_user">Логин (необязательно)</string>
+    <string name="network_field_password">Пароль (необязательно)</string>
+
+    <!-- Subtitle presets & style toggle -->
+    <string name="player_sub_preset_cinema">Кино</string>
+    <string name="player_sub_preset_soft">Мягкий</string>
+    <string name="player_sub_preset_anime">Аниме</string>
+    <string name="player_sub_preset_boxed">Подложка</string>
+    <string name="player_sub_style_customize">Настроить стиль ▾</string>
+    <string name="player_sub_style_hide">Скрыть настройки ▴</string>
+
+    <!-- Book Reader enhanced TTS -->
+    <string name="reader_tts_sheet_title">Озвучка книги (TTS)</string>
+    <string name="reader_tts_sleep_title">Таймер сна</string>
+    <string name="reader_tts_sleep_off">Выкл</string>
+    <string name="reader_tts_sleep_chapter">Конец главы</string>
+    <string name="reader_tts_pitch">Тон: %1$s</string>
+    <string name="reader_tts_auto_advance">Автопереход страниц</string>
+    <string name="reader_tts_background">Читать в фоне</string>
+    <string name="reader_tts_voice_title">Голос</string>
+    <string name="reader_tts_voice_all">Все</string>
+    <string name="reader_tts_voice_default">По умолчанию</string>
+    <string name="reader_tts_voice_empty">Для этого языка голосов не найдено.</string>
+    <string name="reader_tts_voice_online">Онлайн (живее)</string>
+    <string name="reader_tts_voice_offline">Офлайн</string>
+    <string name="reader_tts_voice_preview">Прослушать голос</string>
+    <string name="reader_tts_preview_sample">Привет! Так звучит выбранный голос для чтения книг.</string>
+    <string name="reader_tts_notif_channel">Озвучка книг</string>
+    <string name="reader_tts_notif_channel_desc">Управление фоновым чтением книг вслух</string>
+    <string name="reader_tts_notif_page">Стр. %1$s</string>
 </resources>

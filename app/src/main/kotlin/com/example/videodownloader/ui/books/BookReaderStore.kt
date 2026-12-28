@@ -49,6 +49,10 @@ class BookReaderStore(context: Context) {
           ReaderOrientationMode.fromCode(prefs.getInt(KEY_ORIENTATION, ReaderOrientationMode.AUTO.code)),
         brightnessOverride = safeBrightness,
         ttsSpeed = prefs.getFloat(KEY_TTS_SPEED, 1.0f).coerceIn(0.6f, 2.2f),
+        ttsPitch = prefs.getFloat(KEY_TTS_PITCH, 1.0f).coerceIn(0.7f, 1.4f),
+        ttsVoiceName = prefs.getString(KEY_TTS_VOICE_NAME, "").orEmpty(),
+        ttsAutoAdvancePages = prefs.getBoolean(KEY_TTS_AUTO_ADVANCE, true),
+        ttsBackgroundEnabled = prefs.getBoolean(KEY_TTS_BG_ENABLED, true),
         autoScrollSpeedDpPerSec =
           BookReaderSettings.sanitizeAutoScrollSpeed(
             prefs.getFloat(KEY_AUTO_SCROLL_SPEED, BookReaderSettings.DEFAULT_AUTO_SCROLL_SPEED_DP),
@@ -78,6 +82,10 @@ class BookReaderStore(context: Context) {
         .putInt(KEY_ORIENTATION, settings.orientationMode.code)
         .putFloat(KEY_BRIGHTNESS, safeBrightness)
         .putFloat(KEY_TTS_SPEED, settings.ttsSpeed.coerceIn(0.6f, 2.2f))
+        .putFloat(KEY_TTS_PITCH, settings.ttsPitch.coerceIn(0.7f, 1.4f))
+        .putString(KEY_TTS_VOICE_NAME, settings.ttsVoiceName)
+        .putBoolean(KEY_TTS_AUTO_ADVANCE, settings.ttsAutoAdvancePages)
+        .putBoolean(KEY_TTS_BG_ENABLED, settings.ttsBackgroundEnabled)
         .putFloat(KEY_AUTO_SCROLL_SPEED, BookReaderSettings.sanitizeAutoScrollSpeed(settings.autoScrollSpeedDpPerSec))
         .apply()
     }
@@ -395,6 +403,10 @@ class BookReaderStore(context: Context) {
     private const val KEY_ORIENTATION = "orientation_mode"
     private const val KEY_BRIGHTNESS = "brightness_override"
     private const val KEY_TTS_SPEED = "tts_speed"
+    private const val KEY_TTS_PITCH = "tts_pitch"
+    private const val KEY_TTS_VOICE_NAME = "tts_voice_name"
+    private const val KEY_TTS_AUTO_ADVANCE = "tts_auto_advance_pages"
+    private const val KEY_TTS_BG_ENABLED = "tts_background_enabled"
     private const val KEY_AUTO_SCROLL_SPEED = "auto_scroll_speed_dp"
     private const val KEY_TRANSLATOR_SOURCE = "translator_source_lang"
     private const val KEY_TRANSLATOR_TARGET = "translator_target_lang"

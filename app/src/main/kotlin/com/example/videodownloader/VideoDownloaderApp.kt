@@ -100,6 +100,18 @@ class VideoDownloaderApp : Application() {
         engineInitState = initState,
         scope = appScope,
         onStartForegroundService = {
+          val cur = queueManager.state.value
+          val taskTitle =
+            cur.activeTask?.options?.customTitle?.takeIf { it.isNotBlank() }
+              ?: cur.queuedTasks.firstOrNull()?.options?.customTitle?.takeIf { it.isNotBlank() }
+          DownloadNotifier.updateProgressNotification(
+            context = this,
+            percent = cur.progressPercent,
+            etaSeconds = cur.etaSeconds,
+            queuedCount = cur.queuedTasks.size,
+            statusLine = cur.statusMessage,
+            taskTitle = taskTitle,
+          )
           runCatching {
             ContextCompat.startForegroundService(
               this,
@@ -135,6 +147,35 @@ class VideoDownloaderApp : Application() {
         restoredState.pausedTask?.let { add(it.task.id) }
         restoredState.queuedTasks.forEach { add(it.id) }
       }
+
+    appScope.launch {
+      var lastFallbackNotifyMs = 0L
+      var fallbackShowing = false
+      queueManager.state.collect { state ->
+        val active = state.activeTask
+        if (active != null && !DownloadService.isForegroundActive) {
+          val now = System.currentTimeMillis()
+          if (!fallbackShowing || now - lastFallbackNotifyMs >= 500L) {
+            lastFallbackNotifyMs = now
+            fallbackShowing = true
+            val title =
+              active.options.customTitle?.trim()?.takeIf { it.isNotEmpty() }
+                ?: runCatching { android.net.Uri.parse(active.options.url).host?.removePrefix("www.") }.getOrNull()
+            DownloadNotifier.updateProgressNotification(
+              context = this@VideoDownloaderApp,
+              percent = state.progressPercent,
+              etaSeconds = state.etaSeconds,
+              queuedCount = state.queuedTasks.size,
+              statusLine = state.statusMessage,
+              taskTitle = title,
+            )
+          }
+        } else if (active == null && state.queuedTasks.isEmpty() && fallbackShowing) {
+          fallbackShowing = false
+          DownloadNotifier.cancelProgressNotification(this@VideoDownloaderApp)
+        }
+      }
+    }
 
     appScope.launch {
       repository.pruneOrphanedPartialJobs(retainedIds)

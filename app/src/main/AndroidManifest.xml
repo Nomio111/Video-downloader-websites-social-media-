@@ -156,6 +156,19 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <receiver
+            android:name=".ui.player.TvCastActionReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".ui.books.BookTtsService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <receiver
+            android:name=".ui.books.BookTtsActionReceiver"
+            android:exported="false" />
+
         <service
             android:name=".ui.player.BackgroundAudioPlaybackService"
             android:exported="true"

@@ -88,6 +88,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -319,83 +320,48 @@ fun BookReaderDialog(
   var currentPageBitmap by remember(bookKey) { mutableStateOf<Bitmap?>(null) }
   var readerViewportSize by remember(bookKey) { mutableStateOf(IntSize.Zero) }
 
-  // System Text-To-Speech (initialized ONLY for reflowable text books)
-  var ttsEngine by remember(bookKey) { mutableStateOf<TextToSpeech?>(null) }
-  var isTtsSpeaking by remember(bookKey) { mutableStateOf(false) }
+  // Process-wide audiobook Text-To-Speech state (supports background reading, sleep timer, voice picker)
+  val ttsState by BookTtsManager.state.collectAsState()
+  val isTtsSpeaking = ttsState.isSpeaking && ttsState.bookKey == bookKey
+  var showTtsDialog by remember(bookKey) { mutableStateOf(false) }
 
-  DisposableEffect(bookKey, format) {
-    if (!format.isReflowableText) {
-      return@DisposableEffect onDispose {}
+  LaunchedEffect(bookKey, format) {
+    if (format.isReflowableText) {
+      BookTtsManager.prepareVoices(context, settings)
     }
-    var disposed = false
-    var instance: TextToSpeech? = null
-    instance =
-      TextToSpeech(context.applicationContext) { status ->
-        mainHandler.post {
-          if (disposed) return@post
-          val engine = instance ?: return@post
-          if (status == TextToSpeech.SUCCESS) {
-            val res = engine.setLanguage(Locale.getDefault())
-            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-              engine.setLanguage(Locale.forLanguageTag("ru-RU"))
-            }
-            engine.setOnUtteranceProgressListener(
-              object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) {
-                  if (utteranceId?.startsWith("final_") == true) {
-                    mainHandler.post { if (!disposed) isTtsSpeaking = false }
-                  }
-                }
+  }
 
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                  mainHandler.post { if (!disposed) isTtsSpeaking = false }
-                }
-
-                override fun onError(utteranceId: String?, errorCode: Int) {
-                  mainHandler.post { if (!disposed) isTtsSpeaking = false }
-                }
-
-                override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                  mainHandler.post { if (!disposed) isTtsSpeaking = false }
-                }
-              },
-            )
-            ttsEngine = engine
-          }
-        }
+  LaunchedEffect(ttsState.bookKey, ttsState.currentPage, ttsState.isSpeaking) {
+    if (ttsState.isSpeaking && ttsState.bookKey == bookKey && ttsState.currentPage != currentPage) {
+      if (ttsState.currentPage in 0 until totalPages) {
+        userHasNavigated = true
+        currentPage = ttsState.currentPage
       }
+    }
+  }
+
+  DisposableEffect(bookKey) {
     onDispose {
-      disposed = true
-      isTtsSpeaking = false
-      ttsEngine = null
-      runCatching {
-        instance.stop()
-        instance.shutdown()
-      }
+      BookTtsManager.onReaderClosed(bookKey)
     }
   }
 
   val stopTts: () -> Unit = {
-    runCatching { ttsEngine?.stop() }
-    isTtsSpeaking = false
+    BookTtsManager.onReaderClosed(bookKey)
   }
 
   val speakCurrentPage: () -> Unit = {
-    val pageText = textBook?.pages?.getOrNull(currentPage)?.text.orEmpty()
-    val tts = ttsEngine
-    if (tts != null && pageText.isNotBlank()) {
-      tts.setSpeechRate(settings.ttsSpeed)
-      val chunks = splitForTts(pageText)
-      var ok = false
-      chunks.forEachIndexed { idx, chunk ->
-        val mode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-        val uttId = if (idx == chunks.lastIndex) "final_${currentPage}_$idx" else "part_${currentPage}_$idx"
-        val result = runCatching { tts.speak(chunk, mode, null, uttId) }.getOrDefault(TextToSpeech.ERROR)
-        if (result == TextToSpeech.SUCCESS) ok = true
-      }
-      isTtsSpeaking = ok
+    val pages = textBook?.pages.orEmpty()
+    val resolvedTitle = textBook?.title?.takeIf { it.isNotBlank() } ?: item.fileName
+    if (pages.isNotEmpty()) {
+      BookTtsManager.startReading(
+        context = context,
+        bookKey = bookKey,
+        bookTitle = resolvedTitle,
+        pages = pages,
+        startPage = currentPage,
+        settings = settings,
+      )
     }
   }
 
@@ -514,7 +480,7 @@ fun BookReaderDialog(
       if (clamped != currentPage) {
         userHasNavigated = true
         currentPage = clamped
-        if (isTtsSpeaking) stopTts()
+        if (isTtsSpeaking && ttsState.currentPage != clamped) stopTts()
       }
     }
   }
@@ -550,12 +516,9 @@ fun BookReaderDialog(
     }
 
   val handleUpdateSettings: (BookReaderSettings) -> Unit = { next ->
-    val speedChanged = next.ttsSpeed != settings.ttsSpeed
     settings = next
     store.saveSettings(next)
-    if (speedChanged) {
-      runCatching { ttsEngine?.setSpeechRate(next.ttsSpeed) }
-    }
+    BookTtsManager.updateSettings(next)
   }
 
   val latestZoomScale by rememberUpdatedState(zoomScale)
@@ -721,7 +684,7 @@ fun BookReaderDialog(
                 if (idx != currentPage && idx in 0 until totalPages) {
                   userHasNavigated = true
                   currentPage = idx
-                  if (isTtsSpeaking) stopTts()
+                  if (isTtsSpeaking && ttsState.currentPage != idx) stopTts()
                 }
               }
             }
@@ -733,7 +696,7 @@ fun BookReaderDialog(
                 if (idx != currentPage && idx in 0 until totalPages) {
                   userHasNavigated = true
                   currentPage = idx
-                  if (isTtsSpeaking) stopTts()
+                  if (isTtsSpeaking && ttsState.currentPage != idx) stopTts()
                 }
               }
             }
@@ -1406,12 +1369,12 @@ fun BookReaderDialog(
 
               if (format.isReflowableText) {
                 IconButton(
-                  onClick = { if (isTtsSpeaking) stopTts() else speakCurrentPage() },
+                  onClick = { showTtsDialog = true },
                   modifier = Modifier.size(34.dp),
                 ) {
                   Icon(
                     imageVector = if (isTtsSpeaking) Icons.Default.Stop else Icons.Default.RecordVoiceOver,
-                    contentDescription = stringResource(R.string.reader_tts_start),
+                    contentDescription = stringResource(R.string.reader_tts_sheet_title),
                     tint = if (isTtsSpeaking) Color(0xFFFFB4CC) else Color.White,
                     modifier = Modifier.size(19.dp),
                   )
@@ -1533,6 +1496,37 @@ fun BookReaderDialog(
     )
   }
 
+  if (showTtsDialog && format.isReflowableText) {
+    val resolvedTitle = textBook?.title?.takeIf { it.isNotBlank() } ?: item.fileName
+    val sampleText =
+      textBook?.pages?.getOrNull(currentPage)?.text
+        ?.trim()
+        ?.take(120)
+        ?.ifBlank { stringResource(R.string.reader_tts_preview_sample) }
+        ?: stringResource(R.string.reader_tts_preview_sample)
+    BookTtsControlDialog(
+      ttsState = ttsState,
+      settings = settings,
+      bookTitle = resolvedTitle,
+      currentPage = currentPage,
+      totalPages = totalPages,
+      onTogglePlay = {
+        val pages = textBook?.pages.orEmpty()
+        if (pages.isNotEmpty()) {
+          BookTtsManager.togglePlayPause(context, bookKey, resolvedTitle, pages, currentPage, settings)
+        }
+      },
+      onPrevPage = { BookTtsManager.previousPage() },
+      onNextPage = { BookTtsManager.nextPage() },
+      onSettingsChange = handleUpdateSettings,
+      onSelectSleepTimer = { opt -> BookTtsManager.setSleepTimer(opt) },
+      onPreviewVoice = { voiceName ->
+        BookTtsManager.previewVoice(context, voiceName, settings.ttsSpeed, settings.ttsPitch, sampleText)
+      },
+      onDismiss = { showTtsDialog = false },
+    )
+  }
+
   if (showSettingsSheet) {
     BookReaderSettingsSheet(
       settings = settings,
@@ -1545,7 +1539,7 @@ fun BookReaderDialog(
         pageMode = next
         handleUpdateSettings(settings.copy(pageMode = next))
       },
-      onToggleTts = { if (isTtsSpeaking) stopTts() else speakCurrentPage() },
+      onToggleTts = { showTtsDialog = true },
       onDismiss = { showSettingsSheet = false },
     )
   }

@@ -141,6 +141,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
+import com.example.videodownloader.data.BrowserAdBlocker
 import com.example.videodownloader.data.BrowserHistoryItem
 import com.example.videodownloader.data.DownloadTimeRange
 import com.example.videodownloader.data.TimeRangeParseResult
@@ -517,14 +518,21 @@ fun BrowserScreen(
             pendingNavigationReferer = state.pendingNavigationReferer,
             isDesktopMode = state.isDesktopMode,
             isDarkModeEnabled = state.isDarkModeEnabled,
+            isAdBlockEnabled = state.isAdBlockEnabled,
             onPendingNavigationConsumed = viewModel::consumePendingNavigation,
             onPageStarted = { url ->
               viewModel.onPageStarted(url)
               webViewHolder.webView?.evaluateJavascript(BrowserDomScanner.networkHookScript, null)
+              if (state.isAdBlockEnabled) {
+                webViewHolder.webView?.evaluateJavascript(BrowserAdBlocker.cosmeticAndAntiPopupScript, null)
+              }
             },
             onPageFinished = { url, canBack, canFwd ->
               viewModel.onPageFinished(url, canBack, canFwd)
               webViewHolder.webView?.evaluateJavascript(BrowserDomScanner.networkHookScript, null)
+              if (state.isAdBlockEnabled) {
+                webViewHolder.webView?.evaluateJavascript(BrowserAdBlocker.cosmeticAndAntiPopupScript, null)
+              }
               runDomScan()
             },
             onNavigationHistoryChanged = viewModel::onNavigationHistoryChanged,

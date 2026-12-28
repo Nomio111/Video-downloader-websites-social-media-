@@ -141,6 +141,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
+import com.example.videodownloader.data.BrowserAdBlocker
 import com.example.videodownloader.data.BrowserHistoryItem
 import com.example.videodownloader.data.DownloadTimeRange
 import com.example.videodownloader.data.TimeRangeParseResult
@@ -191,6 +192,7 @@ internal fun EmbeddedWebView(
   pendingNavigationReferer: String?,
   isDesktopMode: Boolean,
   isDarkModeEnabled: Boolean,
+  isAdBlockEnabled: Boolean = true,
   onPendingNavigationConsumed: () -> Unit,
   onPageStarted: (String?) -> Unit,
   onPageFinished: (String?, Boolean, Boolean) -> Unit,
@@ -237,6 +239,7 @@ internal fun EmbeddedWebView(
             holder = webViewHolder,
             isDesktopMode = isDesktopMode,
             isDarkModeEnabled = isDarkModeEnabled,
+            isAdBlockEnabled = isAdBlockEnabled,
           ).also { created ->
             webViewHolder.webView = created
           }
@@ -299,6 +302,7 @@ internal fun createConfiguredWebView(
   holder: BrowserWebViewHolder,
   isDesktopMode: Boolean,
   isDarkModeEnabled: Boolean,
+  isAdBlockEnabled: Boolean = true,
 ): WebView {
   val rawDefaultUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
   val cleanMobileUa = rawDefaultUa.replace("; wv)", ")").replace("; wv;", ";")
@@ -391,7 +395,7 @@ internal fun createConfiguredWebView(
           if (request == null) return null
           val url = request.url.toString()
           if (!request.isForMainFrame && holder.callbacks.shouldBlockSubresource(url)) {
-            return emptyAdBlockResponse()
+            return emptyAdBlockResponse(url)
           }
           holder.callbacks.onNetworkRequest(
             url,
@@ -418,12 +422,17 @@ internal fun createConfiguredWebView(
           isUserGesture: Boolean,
           resultMsg: android.os.Message?,
         ): Boolean {
-          if (isUserGesture) {
-            val extraUrl = view?.hitTestResult?.extra
-            if (!extraUrl.isNullOrBlank()) {
-              holder.callbacks.onPopupBlocked(extraUrl)
+          val hit = if (isUserGesture) view?.hitTestResult else null
+          val extraUrl =
+            if (hit != null &&
+              (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)
+            ) {
+              hit.extra
+            } else {
+              null
             }
-          }
+          holder.callbacks.onPopupBlocked(extraUrl)
           return false
         }
 
@@ -466,15 +475,18 @@ internal fun createConfiguredWebView(
   }
 }
 
-internal fun emptyAdBlockResponse(): WebResourceResponse =
-  WebResourceResponse(
-    "text/plain",
+internal fun emptyAdBlockResponse(requestUrl: String = ""): WebResourceResponse {
+  val mime = BrowserAdBlocker.resolveStubMimeType(requestUrl)
+  val body = if (mime == "application/json") "{}" else ""
+  return WebResourceResponse(
+    mime,
     "utf-8",
     200,
     "OK",
     emptyMap(),
-    ByteArrayInputStream(ByteArray(0)),
+    ByteArrayInputStream(body.toByteArray(Charsets.UTF_8)),
   )
+}
 
 internal fun clearWebViewCookiesAndCache(
   context: Context,

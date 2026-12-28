@@ -140,6 +140,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.R
+import com.example.videodownloader.notifications.NotificationPermissionHelper
+import com.example.videodownloader.notifications.NotificationPermissionStatus
 import com.example.videodownloader.VideoDownloaderApp
 import com.example.videodownloader.data.AppLanguage
 import com.example.videodownloader.data.AppReleaseInfo
@@ -230,7 +232,8 @@ internal fun GlobalEngineSettingsSheetHost(
       if (uri != null) {
         runCatching {
           val playerBackup = com.example.videodownloader.ui.player.PlaybackPreferencesStore(context).exportBackup()
-          val payload = viewModel.exportBackupJson(playerBackup)
+          val readerBackup = com.example.videodownloader.ui.books.BookReaderStore(context).exportBackupSettings()
+          val payload = viewModel.exportBackupJson(playerBackup, readerBackup)
           context.contentResolver.openOutputStream(uri)?.use { out ->
             out.write(payload.toByteArray(Charsets.UTF_8))
           }
@@ -247,7 +250,12 @@ internal fun GlobalEngineSettingsSheetHost(
           }.getOrNull()
         if (!raw.isNullOrBlank()) {
           val playerPrefs = com.example.videodownloader.ui.player.PlaybackPreferencesStore(context)
-          viewModel.importBackupJson(raw, onRestorePlayerLibrary = { lib -> playerPrefs.restoreBackup(lib) })
+          val readerStore = com.example.videodownloader.ui.books.BookReaderStore(context)
+          viewModel.importBackupJson(
+            raw,
+            onRestorePlayerLibrary = { lib -> playerPrefs.restoreBackup(lib) },
+            onRestoreBookReaderSettings = { br -> readerStore.restoreBackupSettings(br) },
+          )
         }
       }
     }
@@ -1547,6 +1555,63 @@ internal fun EngineSettingsSheet(
         expanded = dataExpanded,
         onToggle = { dataExpanded = !dataExpanded },
       ) {
+        val settingsContext = LocalContext.current
+        val settingsLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        var notifStatus by remember { mutableStateOf(NotificationPermissionHelper.checkStatus(settingsContext)) }
+        androidx.compose.runtime.DisposableEffect(settingsLifecycle) {
+          val obs =
+            androidx.lifecycle.LifecycleEventObserver { _, event ->
+              if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                notifStatus = NotificationPermissionHelper.checkStatus(settingsContext)
+              }
+            }
+          settingsLifecycle.lifecycle.addObserver(obs)
+          onDispose { settingsLifecycle.lifecycle.removeObserver(obs) }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+              text = stringResource(R.string.settings_notif_title),
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.Medium,
+            )
+            Text(
+              text =
+                stringResource(
+                  when (notifStatus) {
+                    NotificationPermissionStatus.ENABLED -> R.string.settings_notif_on
+                    NotificationPermissionStatus.PROGRESS_CHANNEL_DISABLED -> R.string.settings_notif_channel_off
+                    NotificationPermissionStatus.DISABLED -> R.string.settings_notif_off
+                  },
+                ),
+              style = MaterialTheme.typography.bodySmall,
+              color =
+                if (notifStatus == NotificationPermissionStatus.ENABLED) {
+                  MaterialTheme.colorScheme.primary
+                } else {
+                  MaterialTheme.colorScheme.error
+                },
+            )
+          }
+          FilledTonalButton(
+            onClick = { NotificationPermissionHelper.openNotificationSettings(settingsContext, notifStatus) },
+          ) {
+            Text(
+              stringResource(
+                if (notifStatus == NotificationPermissionStatus.ENABLED) {
+                  R.string.settings_notif_manage
+                } else {
+                  R.string.notif_banner_enable
+                },
+              ),
+            )
+          }
+        }
+        HorizontalDivider()
         StorageCleanupCard(
           breakdown = breakdown,
           isClearingCache = state.isClearingCache,

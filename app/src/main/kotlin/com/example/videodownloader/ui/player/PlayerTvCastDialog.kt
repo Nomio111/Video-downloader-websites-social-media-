@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -149,6 +150,16 @@ internal fun PlayerTvCastDialog(
 
           // Active cast remote control card
           if (activeDevice != null) {
+            val posMs = if (castState.isActive) castState.positionMs else currentPositionMs
+            val durMs = if (castState.isActive) castState.durationMs else 0L
+            val castProgress =
+              if (durMs > 0L) (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f) else 0f
+            val positionLabel =
+              if (durMs > 0L) {
+                "${PlayerFormatHelper.formatPlayerTimeMs(posMs)} / ${PlayerFormatHelper.formatPlayerTimeMs(durMs)}"
+              } else {
+                PlayerFormatHelper.formatPlayerTimeMs(posMs)
+              }
             Column(
               modifier =
                 Modifier
@@ -158,12 +169,47 @@ internal fun PlayerTvCastDialog(
                   .padding(12.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Text(
-                text = stringResource(R.string.player_tv_cast_active, activeDevice.friendlyName),
-                color = Color.White,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-              )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Text(
+                  text = stringResource(R.string.player_tv_cast_active, activeDevice.friendlyName),
+                  color = Color.White,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                Text(
+                  text = positionLabel,
+                  color = Color.White.copy(alpha = 0.85f),
+                  style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                  fontWeight = FontWeight.Medium,
+                  maxLines = 1,
+                )
+              }
+              if (durMs > 0L) {
+                Box(
+                  modifier =
+                    Modifier
+                      .fillMaxWidth()
+                      .height(4.dp)
+                      .clip(RoundedCornerShape(2.dp))
+                      .background(Color.White.copy(alpha = 0.16f)),
+                ) {
+                  Box(
+                    modifier =
+                      Modifier
+                        .fillMaxWidth(castProgress)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.primary),
+                  )
+                }
+              }
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,

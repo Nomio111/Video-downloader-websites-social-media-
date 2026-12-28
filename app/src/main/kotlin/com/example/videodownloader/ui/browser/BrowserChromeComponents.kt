@@ -52,6 +52,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
@@ -356,7 +357,7 @@ internal fun BrowserToolbar(
           if (!isOnStartPage) {
             DropdownMenuItem(
               text = { Text(stringResource(R.string.browser_menu_collect_episodes)) },
-              leadingIcon = { Icon(Icons.Default.ViewList, contentDescription = null) },
+              leadingIcon = { Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = null) },
               onClick = {
                 showMenu = false
                 onCollectEpisodes()

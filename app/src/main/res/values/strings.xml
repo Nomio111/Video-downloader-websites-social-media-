@@ -140,7 +140,7 @@
     <string name="completed_prefix">Completed: %1$s</string>
     <string name="download_complete_title">Download complete!</string>
     <string name="saved_to_location">Saved to %1$s</string>
-    <string name="downloaded_files_header">Downloaded files (%1$d)</string>
+    <string name="downloaded_files_header">Downloads (%1$d)</string>
     <string name="clear_history">Clear history</string>
     <string name="search_history_hint">Search by name</string>
     <string name="delete_confirm_title">Delete file from device?</string>
@@ -1123,4 +1123,28 @@
     <string name="reader_tts_notif_channel">Book reading aloud</string>
     <string name="reader_tts_notif_channel_desc">Background text-to-speech controls for books</string>
     <string name="reader_tts_notif_page">Page %1$s</string>
+
+    <!-- Notification permission banner & settings status -->
+    <string name="notif_banner_title">Notifications are off</string>
+    <string name="notif_banner_channel_title">Download progress channel is muted</string>
+    <string name="notif_banner_desc">Enable them to see download progress, TV remote, and background book reading.</string>
+    <string name="notif_banner_enable">Enable</string>
+    <string name="settings_notif_title">Notifications</string>
+    <string name="settings_notif_on">Enabled</string>
+    <string name="settings_notif_off">Disabled</string>
+    <string name="settings_notif_channel_off">Progress channel disabled</string>
+    <string name="settings_notif_manage">Manage</string>
+    <string name="history_filter_type">Type</string>
+
+    <!-- Format & quality bottom sheet -->
+    <string name="format_sheet_title">Format &amp; quality</string>
+    <string name="format_sheet_tab_video">Video</string>
+    <string name="format_sheet_tab_audio">Audio</string>
+    <string name="format_sheet_tab_gif">GIF</string>
+    <string name="format_sheet_mode_section">Download mode</string>
+    <string name="format_sheet_audio_hint_m4a">Universal &amp; compact</string>
+    <string name="format_sheet_audio_hint_mp3">Best compatibility</string>
+    <string name="format_sheet_audio_hint_opus">Smallest size</string>
+    <string name="format_sheet_audio_hint_flac">Lossless quality</string>
+    <string name="format_sheet_gif_hint">Animated loop (up to 360p)</string>
 </resources>

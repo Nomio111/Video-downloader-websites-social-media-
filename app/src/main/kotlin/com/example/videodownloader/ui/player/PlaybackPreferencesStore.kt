@@ -162,6 +162,11 @@ class PlaybackPreferencesStore(context: Context) {
   fun exportBackup(): PlayerLibraryBackup {
     synchronized(PREFS_LOCK) {
       val s = loadSettings()
+      val subStyle = loadSubtitleStyle()
+      val eq = loadEqualizerSettings()
+      val g = loadGestureSettings()
+      val ap = loadAutoPauseSettings()
+      val seekStep = loadSeekStepSeconds()
       val bookmarksByKey =
         buildMap<String, List<BackupVideoBookmark>> {
           val raw = prefs.getString(KEY_BOOKMARKS_JSON, null)
@@ -222,6 +227,28 @@ class PlaybackPreferencesStore(context: Context) {
             autoPlayNextEnabled = s.autoPlayNextEnabled,
             volumeBoostPercent = s.volumeBoostPercent,
             pipControlModeCode = s.pipControlMode.code,
+            seekStepSeconds = seekStep,
+            subtitleTextColorCode = subStyle.textColor.code,
+            subtitleBgColorCode = subStyle.bgColor.code,
+            subtitleBgOpacityPercent = subStyle.bgOpacityPercent,
+            subtitleEdgeStyleCode = subStyle.edgeStyle.code,
+            subtitleBottomPaddingPercent = subStyle.bottomPaddingPercent,
+            eqEnabled = eq.enabled,
+            eqPresetCode = eq.preset.code,
+            eqBassBoostStrength = eq.bassBoostStrength,
+            eqCustomBandLevelsMb = eq.customBandLevelsMb,
+            gestureBrightnessEnabled = g.brightnessSwipeEnabled,
+            gestureVolumeEnabled = g.volumeSwipeEnabled,
+            gestureSeekEnabled = g.seekSwipeEnabled,
+            gestureDoubleTapEnabled = g.doubleTapSeekEnabled,
+            gestureLongPress2xEnabled = g.longPressSpeedBoostEnabled,
+            gesturePinchZoomEnabled = g.pinchZoomEnabled,
+            lockHintAutoHideSeconds = g.lockHintAutoHideSeconds,
+            smartRotationEnabled = g.smartRotationEnabled,
+            autoPauseOnExit = ap.autoPauseOnExit,
+            pauseOnAudioUnplug = ap.pauseOnAudioUnplug,
+            autoResumeOnAudioReconnect = ap.autoResumeOnAudioReconnect,
+            autoResumeAfterCall = ap.autoResumeAfterCall,
           ),
         playlists =
           loadPlaylists().map { pl ->
@@ -263,6 +290,28 @@ class PlaybackPreferencesStore(context: Context) {
       editor.putBoolean(KEY_AUTO_PLAY_NEXT, s.autoPlayNextEnabled)
       editor.putInt(KEY_VOLUME_BOOST_PERCENT, VolumeBoostHelper.sanitizePercent(s.volumeBoostPercent))
       editor.putInt(KEY_PIP_CONTROL_MODE, PipControlMode.fromCode(s.pipControlModeCode).code)
+      editor.putInt(KEY_SEEK_STEP_SEC, SeekStepHelper.sanitizeStepSeconds(s.seekStepSeconds))
+      editor.putInt(KEY_SUBTITLE_TEXT_COLOR, SubtitleTextColor.fromCode(s.subtitleTextColorCode).code)
+      editor.putInt(KEY_SUBTITLE_BG_COLOR, SubtitleBgColor.fromCode(s.subtitleBgColorCode).code)
+      editor.putInt(KEY_SUBTITLE_BG_OPACITY, SubtitleStyleHelper.sanitizeOpacityPercent(s.subtitleBgOpacityPercent))
+      editor.putInt(KEY_SUBTITLE_EDGE_STYLE, SubtitleEdgeStyle.fromCode(s.subtitleEdgeStyleCode).code)
+      editor.putInt(KEY_SUBTITLE_BOTTOM_PADDING, SubtitleStyleHelper.sanitizeBottomPaddingPercent(s.subtitleBottomPaddingPercent))
+      editor.putBoolean(KEY_EQ_ENABLED, s.eqEnabled)
+      editor.putInt(KEY_EQ_PRESET, EqualizerPreset.fromCode(s.eqPresetCode).code)
+      editor.putInt(KEY_EQ_BASS_BOOST, EqualizerHelper.sanitizeBassStrength(s.eqBassBoostStrength))
+      editor.putString(KEY_EQ_CUSTOM_BANDS, s.eqCustomBandLevelsMb.joinToString(","))
+      editor.putBoolean(KEY_GESTURE_BRIGHTNESS, s.gestureBrightnessEnabled)
+      editor.putBoolean(KEY_GESTURE_VOLUME, s.gestureVolumeEnabled)
+      editor.putBoolean(KEY_GESTURE_SEEK, s.gestureSeekEnabled)
+      editor.putBoolean(KEY_GESTURE_DOUBLE_TAP, s.gestureDoubleTapEnabled)
+      editor.putBoolean(KEY_GESTURE_LONG_PRESS_2X, s.gestureLongPress2xEnabled)
+      editor.putBoolean(KEY_GESTURE_PINCH_ZOOM, s.gesturePinchZoomEnabled)
+      editor.putInt(KEY_LOCK_HINT_AUTO_HIDE_SEC, PlayerGestureSettings.sanitizeLockHintSeconds(s.lockHintAutoHideSeconds))
+      editor.putBoolean(KEY_SMART_ROTATION, s.smartRotationEnabled)
+      editor.putBoolean(KEY_AUTOPAUSE_EXIT, s.autoPauseOnExit)
+      editor.putBoolean(KEY_AUTOPAUSE_UNPLUG, s.pauseOnAudioUnplug)
+      editor.putBoolean(KEY_AUTORESUME_RECONNECT, s.autoResumeOnAudioReconnect)
+      editor.putBoolean(KEY_AUTORESUME_CALL, s.autoResumeAfterCall)
 
       val playlistsArr = JSONArray()
       backup.playlists.forEach { pl ->

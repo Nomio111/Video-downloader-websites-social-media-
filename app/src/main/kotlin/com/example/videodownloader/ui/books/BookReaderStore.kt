@@ -92,6 +92,36 @@ class BookReaderStore(context: Context) {
     bumpRevision()
   }
 
+  fun exportBackupSettings(): com.example.videodownloader.data.BackupBookReaderSettings {
+    val s = loadSettings()
+    return com.example.videodownloader.data.BackupBookReaderSettings(
+      fitPageWidth = s.fitPageWidth,
+      lockZoomAcrossPages = s.lockZoomAcrossPages,
+      autoScrollSpeedDpPerSec = s.autoScrollSpeedDpPerSec,
+      ttsSpeed = s.ttsSpeed,
+      ttsPitch = s.ttsPitch,
+      ttsVoiceName = s.ttsVoiceName,
+      ttsAutoAdvancePages = s.ttsAutoAdvancePages,
+      ttsBackgroundEnabled = s.ttsBackgroundEnabled,
+    )
+  }
+
+  fun restoreBackupSettings(backup: com.example.videodownloader.data.BackupBookReaderSettings) {
+    val current = loadSettings()
+    saveSettings(
+      current.copy(
+        fitPageWidth = backup.fitPageWidth,
+        lockZoomAcrossPages = backup.lockZoomAcrossPages,
+        autoScrollSpeedDpPerSec = BookReaderSettings.sanitizeAutoScrollSpeed(backup.autoScrollSpeedDpPerSec),
+        ttsSpeed = backup.ttsSpeed.coerceIn(0.6f, 2.2f),
+        ttsPitch = backup.ttsPitch.coerceIn(0.7f, 1.4f),
+        ttsVoiceName = backup.ttsVoiceName,
+        ttsAutoAdvancePages = backup.ttsAutoAdvancePages,
+        ttsBackgroundEnabled = backup.ttsBackgroundEnabled,
+      ),
+    )
+  }
+
   fun loadAllProgress(): Map<String, BookReadingProgress> =
     synchronized(storeLock) {
       val raw = prefs.getString(KEY_PROGRESS_DATA, null) ?: return@synchronized emptyMap()

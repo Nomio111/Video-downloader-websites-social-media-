@@ -29,6 +29,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -152,6 +153,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.videodownloader.EngineInitState
 import com.example.videodownloader.R
+import com.example.videodownloader.notifications.NotificationPermissionHelper
+import com.example.videodownloader.notifications.NotificationPermissionStatus
 import com.example.videodownloader.VideoDownloaderApp
 import com.example.videodownloader.data.AppLanguage
 import com.example.videodownloader.data.AppReleaseInfo
@@ -362,8 +365,8 @@ internal fun MainScreenContent(
     }
   }
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
-  var moreQualitiesExpanded by rememberSaveable { mutableStateOf(false) }
-  var formatModeExpanded by rememberSaveable { mutableStateOf(false) }
+  var showFormatQualitySheet by remember { mutableStateOf(false) }
+  var formatSheetCloseOnMode by remember { mutableStateOf(false) }
   var audioLangExpanded by rememberSaveable { mutableStateOf(false) }
   var subLangExpanded by rememberSaveable { mutableStateOf(false) }
   var historySearchExpanded by rememberSaveable { mutableStateOf(false) }
@@ -403,6 +406,34 @@ internal fun MainScreenContent(
     val popupNormalizedUrl = remember(state.urlInput) { UrlParser.extractUrl(state.urlInput) }
     var lastReadyPopupUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var showReadyPopup by rememberSaveable { mutableStateOf(false) }
+    val mainContext = LocalContext.current
+    val mainLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var notifStatus by remember { mutableStateOf(NotificationPermissionHelper.checkStatus(mainContext)) }
+    var showOneTimeNotifBanner by remember {
+      mutableStateOf(
+        notifStatus != NotificationPermissionStatus.ENABLED &&
+          !NotificationPermissionHelper.hasShownOneTimeBanner(mainContext),
+      )
+    }
+    androidx.compose.runtime.DisposableEffect(mainLifecycleOwner) {
+      val obs =
+        androidx.lifecycle.LifecycleEventObserver { _, event ->
+          if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+            val latest = NotificationPermissionHelper.checkStatus(mainContext)
+            notifStatus = latest
+            if (latest == NotificationPermissionStatus.ENABLED) {
+              showOneTimeNotifBanner = false
+            }
+          }
+        }
+      mainLifecycleOwner.lifecycle.addObserver(obs)
+      onDispose { mainLifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(showOneTimeNotifBanner) {
+      if (showOneTimeNotifBanner) {
+        NotificationPermissionHelper.markOneTimeBannerShown(mainContext)
+      }
+    }
 
     LaunchedEffect(popupNormalizedUrl) {
       val valid = popupNormalizedUrl != null && !UrlParser.isPurePlaylistUrl(popupNormalizedUrl)
@@ -434,6 +465,67 @@ internal fun MainScreenContent(
             message = state.engineInitState.message,
             onRetry = onRetryEngineInit,
           )
+        }
+      }
+
+      if (showOneTimeNotifBanner && notifStatus != NotificationPermissionStatus.ENABLED) {
+        item(key = "one_time_notif_banner") {
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                  text =
+                    stringResource(
+                      if (notifStatus == NotificationPermissionStatus.PROGRESS_CHANNEL_DISABLED) {
+                        R.string.notif_banner_channel_title
+                      } else {
+                        R.string.notif_banner_title
+                      },
+                    ),
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Text(
+                  text = stringResource(R.string.notif_banner_desc),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                )
+              }
+              Button(
+                onClick = {
+                  NotificationPermissionHelper.markOneTimeBannerShown(mainContext)
+                  showOneTimeNotifBanner = false
+                  NotificationPermissionHelper.openNotificationSettings(mainContext, notifStatus)
+                },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              ) {
+                Text(stringResource(R.string.notif_banner_enable), maxLines = 1)
+              }
+              IconButton(
+                onClick = {
+                  NotificationPermissionHelper.markOneTimeBannerShown(mainContext)
+                  showOneTimeNotifBanner = false
+                },
+                modifier = Modifier.size(28.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Close,
+                  contentDescription = stringResource(R.string.action_close),
+                  tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+            }
+          }
         }
       }
 
@@ -515,14 +607,16 @@ internal fun MainScreenContent(
         QualityAndModeSelectorSection(
           selectedQuality = state.selectedQuality,
           lastVideoQuality = state.lastVideoQuality,
+          selectedAudioFormat = state.selectedAudioFormat,
           formatOverride = state.formatOverride,
           activePreview = activePreview,
-          moreQualitiesExpanded = moreQualitiesExpanded,
-          formatModeExpanded = formatModeExpanded,
-          onMoreQualitiesExpandedChange = { moreQualitiesExpanded = it },
-          onFormatModeExpandedChange = { formatModeExpanded = it },
+          onOpenFormatSheet = { closeOnMode ->
+            audioLangExpanded = false
+            subLangExpanded = false
+            formatSheetCloseOnMode = closeOnMode
+            showFormatQualitySheet = true
+          },
           onQualitySelected = onQualitySelected,
-          onFormatOverrideSelected = onFormatOverrideSelected,
         )
       }
 
@@ -968,6 +1062,24 @@ internal fun MainScreenContent(
         onDismiss = onDismissAppUpdateDialog,
       )
     }
+  }
+
+  if (showFormatQualitySheet) {
+    val sheetUrl = remember(state.urlInput) { UrlParser.extractUrl(state.urlInput) }
+    val sheetPreview =
+      state.videoPreview?.takeIf { sheetUrl != null && it.sourceUrl == sheetUrl }
+    FormatQualitySheet(
+      selectedQuality = state.selectedQuality,
+      lastVideoQuality = state.lastVideoQuality,
+      selectedAudioFormat = state.selectedAudioFormat,
+      formatOverride = state.formatOverride,
+      activePreview = sheetPreview,
+      closeOnModeSelect = formatSheetCloseOnMode,
+      onQualitySelected = onQualitySelected,
+      onAudioFormatSelected = onAudioFormatSelected,
+      onFormatOverrideSelected = onFormatOverrideSelected,
+      onDismiss = { showFormatQualitySheet = false },
+    )
   }
 
   if (showCookiesHelpDialog) {

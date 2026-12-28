@@ -1167,8 +1167,11 @@ class MainScreenViewModel(
     }
   }
 
-  fun exportBackupJson(playerLibrary: PlayerLibraryBackup? = null): String {
-    val encoded = AppBackupCodec.encode(AppBackupSnapshot.fromStore(settings, playerLibrary))
+  fun exportBackupJson(
+    playerLibrary: PlayerLibraryBackup? = null,
+    bookReaderSettings: com.example.videodownloader.data.BackupBookReaderSettings? = null,
+  ): String {
+    val encoded = AppBackupCodec.encode(AppBackupSnapshot.fromStore(settings, playerLibrary, bookReaderSettings))
     localState.update { it.copy(backupStatusMessage = "Backup exported", localErrorMessage = null) }
     return encoded
   }
@@ -1176,6 +1179,7 @@ class MainScreenViewModel(
   fun importBackupJson(
     rawJson: String,
     onRestorePlayerLibrary: ((PlayerLibraryBackup) -> Unit)? = null,
+    onRestoreBookReaderSettings: ((com.example.videodownloader.data.BackupBookReaderSettings) -> Unit)? = null,
   ): Boolean {
     val snapshot = AppBackupCodec.decode(rawJson)
     if (snapshot == null) {
@@ -1189,6 +1193,7 @@ class MainScreenViewModel(
     }
     AppBackupSnapshot.applyToStore(snapshot, settings)
     snapshot.playerLibrary?.let { lib -> onRestorePlayerLibrary?.invoke(lib) }
+    snapshot.bookReaderSettings?.let { br -> onRestoreBookReaderSettings?.invoke(br) }
     NetworkProxyHelper.proxyUrl = settings.getProxyUrl()
     SpeedLimitParser.globalLimitBytesPerSecond =
       SpeedLimitParser.bytesPerSecond(settings.getDownloadSpeedLimit())

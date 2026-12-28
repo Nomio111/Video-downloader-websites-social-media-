@@ -21,8 +21,8 @@ android {
     applicationId = "com.example.videodownloader"
     minSdk = 24
     targetSdk = 36
-    versionCode = 34
-    versionName = "4.9"
+    versionCode = 35
+    versionName = "4.9.1"
     ndk {
       abiFilters += listOf("arm64-v8a")
     }

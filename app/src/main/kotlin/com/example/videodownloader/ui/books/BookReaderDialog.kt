@@ -22,6 +22,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
@@ -1070,6 +1071,44 @@ fun BookReaderDialog(
         }
       }
 
+      // Compact floating sleep-timer indicator during background TTS playback
+      val ttsSleepBadgeText =
+        if (isTtsSpeaking) {
+          val remSec = ttsState.sleepTimerRemainingSec
+          when {
+            remSec != null -> "⏱ ${BookTtsHelper.formatSleepCountdown(remSec)}"
+            ttsState.sleepTimerOption == TtsSleepTimerOption.END_OF_CHAPTER ->
+              "⏱ ${stringResource(R.string.reader_tts_sleep_chapter)}"
+            else -> null
+          }
+        } else {
+          null
+        }
+      if (ttsSleepBadgeText != null) {
+        Surface(
+          color = Color(0xCC211B2B),
+          shape = RoundedCornerShape(18.dp),
+          border = BorderStroke(1.dp, Color(0xFFFFB4CC).copy(alpha = 0.35f)),
+          shadowElevation = 4.dp,
+          onClick = { showTtsDialog = true },
+          modifier =
+            Modifier
+              .align(Alignment.TopEnd)
+              .safeDrawingPadding()
+              .padding(top = if (overlayVisible) 66.dp else 10.dp, end = 12.dp),
+        ) {
+          Text(
+            text = ttsSleepBadgeText,
+            color = Color(0xFFFFD8E8),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+          )
+        }
+      }
+
       // Top floating plum-tinted overlay bar
       AnimatedVisibility(
         visible = overlayVisible,
@@ -1102,14 +1141,14 @@ fun BookReaderDialog(
                 stopTts()
                 onDismiss()
               },
-              modifier = Modifier.size(40.dp),
+              modifier = Modifier.size(34.dp),
             ) {
               Box(contentAlignment = Alignment.Center) {
                 Icon(
                   imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                   contentDescription = stringResource(R.string.action_close),
                   tint = Color.White,
-                  modifier = Modifier.size(20.dp),
+                  modifier = Modifier.size(19.dp),
                 )
               }
             }
@@ -1159,23 +1198,12 @@ fun BookReaderDialog(
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 IconButton(
-                  onClick = { isFavorite = store.toggleFavorite(bookKey, item.fileName, item.contentUri) },
-                  modifier = Modifier.size(36.dp),
-                ) {
-                  Icon(
-                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = null,
-                    tint = if (isFavorite) Color(0xFFFF8DB3) else Color.White,
-                    modifier = Modifier.size(19.dp),
-                  )
-                }
-                IconButton(
                   onClick = {
                     val nextTheme =
                       if (effectiveTheme == ReadingTheme.NIGHT) ReadingTheme.DAY else ReadingTheme.NIGHT
                     handleUpdateSettings(settings.copy(followAppTheme = false, theme = nextTheme))
                   },
-                  modifier = Modifier.size(36.dp),
+                  modifier = Modifier.size(34.dp),
                 ) {
                   Icon(
                     imageVector = if (effectiveTheme == ReadingTheme.NIGHT) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -1185,19 +1213,8 @@ fun BookReaderDialog(
                   )
                 }
                 IconButton(
-                  onClick = { showAddBookmarkDialog = true },
-                  modifier = Modifier.size(36.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Default.BookmarkAdd,
-                    contentDescription = stringResource(R.string.reader_add_bookmark),
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp),
-                  )
-                }
-                IconButton(
                   onClick = { showTocSheet = true },
-                  modifier = Modifier.size(36.dp),
+                  modifier = Modifier.size(34.dp),
                 ) {
                   Icon(
                     imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
@@ -1208,7 +1225,7 @@ fun BookReaderDialog(
                 }
                 IconButton(
                   onClick = { showSettingsSheet = true },
-                  modifier = Modifier.size(36.dp),
+                  modifier = Modifier.size(34.dp),
                 ) {
                   Icon(
                     imageVector = Icons.Default.Tune,
@@ -1291,44 +1308,50 @@ fun BookReaderDialog(
                 fontWeight = FontWeight.Bold,
               )
             }
-            Row(
+            Box(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+              contentAlignment = Alignment.Center,
             ) {
-              val modeLabelRes =
-                when (pageMode) {
-                  ReaderPageMode.PAGED_LTR -> R.string.reader_mode_ltr
-                  ReaderPageMode.PAGED_RTL -> R.string.reader_mode_rtl
-                  ReaderPageMode.VERTICAL_SCROLL -> R.string.reader_mode_vertical
-                }
-              Surface(
-                color = Color.White.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                  onClick = {
-                  val next =
-                    when (pageMode) {
-                      ReaderPageMode.PAGED_LTR -> ReaderPageMode.PAGED_RTL
-                      ReaderPageMode.PAGED_RTL -> ReaderPageMode.VERTICAL_SCROLL
-                      ReaderPageMode.VERTICAL_SCROLL -> ReaderPageMode.PAGED_LTR
-                    }
-                  if (next != ReaderPageMode.VERTICAL_SCROLL) {
-                    autoScrollActive = false
-                    autoScrollPaused = false
-                  }
-                  pageMode = next
-                  handleUpdateSettings(settings.copy(pageMode = next))
-                },
+              Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
               ) {
-                Text(
-                  text = stringResource(modeLabelRes),
-                  color = Color.White,
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.Medium,
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-              }
+                val modeLabelRes =
+                  when (pageMode) {
+                    ReaderPageMode.PAGED_LTR -> R.string.reader_mode_ltr
+                    ReaderPageMode.PAGED_RTL -> R.string.reader_mode_rtl
+                    ReaderPageMode.VERTICAL_SCROLL -> R.string.reader_mode_vertical
+                  }
+                Surface(
+                  color = Color.White.copy(alpha = 0.14f),
+                  shape = RoundedCornerShape(14.dp),
+                  border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                  onClick = {
+                    val next =
+                      when (pageMode) {
+                        ReaderPageMode.PAGED_LTR -> ReaderPageMode.PAGED_RTL
+                        ReaderPageMode.PAGED_RTL -> ReaderPageMode.VERTICAL_SCROLL
+                        ReaderPageMode.VERTICAL_SCROLL -> ReaderPageMode.PAGED_LTR
+                      }
+                    if (next != ReaderPageMode.VERTICAL_SCROLL) {
+                      autoScrollActive = false
+                      autoScrollPaused = false
+                    }
+                    pageMode = next
+                    handleUpdateSettings(settings.copy(pageMode = next))
+                  },
+                ) {
+                  Text(
+                    text = stringResource(modeLabelRes),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  )
+                }
 
               IconButton(
                 onClick = {
@@ -1352,6 +1375,30 @@ fun BookReaderDialog(
                   contentDescription = stringResource(R.string.reader_auto_scroll_toggle),
                   tint = if (autoScrollActive) Color(0xFFFFB4CC) else Color.White,
                   modifier = Modifier.size(20.dp),
+                )
+              }
+
+              IconButton(
+                onClick = { isFavorite = store.toggleFavorite(bookKey, item.fileName, item.contentUri) },
+                modifier = Modifier.size(34.dp),
+              ) {
+                Icon(
+                  imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                  contentDescription = null,
+                  tint = if (isFavorite) Color(0xFFFF8DB3) else Color.White,
+                  modifier = Modifier.size(19.dp),
+                )
+              }
+
+              IconButton(
+                onClick = { showAddBookmarkDialog = true },
+                modifier = Modifier.size(34.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Default.BookmarkAdd,
+                  contentDescription = stringResource(R.string.reader_add_bookmark),
+                  tint = Color.White,
+                  modifier = Modifier.size(19.dp),
                 )
               }
 
@@ -1472,6 +1519,7 @@ fun BookReaderDialog(
                   tint = Color.White,
                   modifier = Modifier.size(19.dp),
                 )
+              }
               }
             }
           }

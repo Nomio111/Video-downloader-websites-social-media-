@@ -554,43 +554,49 @@ internal fun CustomNameFolderSection(
 internal fun QualityAndModeSelectorSection(
   selectedQuality: VideoQuality,
   lastVideoQuality: VideoQuality,
+  selectedAudioFormat: AudioFormat,
   formatOverride: DownloadFormatOverride,
   activePreview: VideoPreviewInfo?,
-  moreQualitiesExpanded: Boolean,
-  formatModeExpanded: Boolean,
-  onMoreQualitiesExpandedChange: (Boolean) -> Unit,
-  onFormatModeExpandedChange: (Boolean) -> Unit,
+  onOpenFormatSheet: (closeOnModeSelect: Boolean) -> Unit,
   onQualitySelected: (VideoQuality) -> Unit,
-  onFormatOverrideSelected: (DownloadFormatOverride) -> Unit,
 ) {
-  val labelFor: @Composable (VideoQuality) -> String = { quality ->
-    val base = quality.localizedLabel()
-    val approxBytes = activePreview?.estimatedSizesByQuality?.get(quality)
-    if (approxBytes != null && approxBytes > 0L) {
-      "$base • ~${formatFileSize(approxBytes)}"
-    } else {
-      base
-    }
-  }
   val rememberedVideoQuality =
     lastVideoQuality.takeUnless { it.isAudioOnly || it.isGif } ?: VideoQuality.P720
-  val displayedMoreQuality =
+  val displayedVideoQuality =
     if (selectedQuality.isAudioOnly || selectedQuality.isGif) {
       rememberedVideoQuality
     } else {
       selectedQuality
     }
-  val moreLabel =
-    stringResource(R.string.action_more_selected, displayedMoreQuality.localizedLabel())
+  val isOnVideoQuality = !selectedQuality.isAudioOnly && !selectedQuality.isGif
   val selectedApproxBytes = activePreview?.estimatedSizesByQuality?.get(selectedQuality)
   Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     ScrollableChipRow {
+      ExpandableToggleChip(
+        label = displayedVideoQuality.localizedLabel(),
+        selected = isOnVideoQuality,
+        expanded = false,
+        onClick = { onOpenFormatSheet(false) },
+        contentDescription = stringResource(R.string.format_sheet_title),
+      )
       FilterChip(
         selected = selectedQuality == VideoQuality.AUDIO,
-        onClick = { onQualitySelected(VideoQuality.AUDIO) },
+        onClick = {
+          if (selectedQuality == VideoQuality.AUDIO) {
+            onOpenFormatSheet(false)
+          } else {
+            onQualitySelected(VideoQuality.AUDIO)
+          }
+        },
         label = {
+          val text =
+            if (selectedQuality == VideoQuality.AUDIO) {
+              "${VideoQuality.AUDIO.localizedLabel()} • ${selectedAudioFormat.label}"
+            } else {
+              VideoQuality.AUDIO.localizedLabel()
+            }
           Text(
-            text = VideoQuality.AUDIO.localizedLabel(),
+            text = text,
             maxLines = 1,
             softWrap = false,
           )
@@ -607,22 +613,6 @@ internal fun QualityAndModeSelectorSection(
           )
         },
       )
-      val isOnVideoQuality = !selectedQuality.isAudioOnly && !selectedQuality.isGif
-      ExpandableToggleChip(
-        label = moreLabel,
-        selected = isOnVideoQuality,
-        expanded = moreQualitiesExpanded,
-        onClick = {
-          if (!isOnVideoQuality) {
-            onQualitySelected(rememberedVideoQuality)
-            onMoreQualitiesExpandedChange(false)
-          } else {
-            onMoreQualitiesExpandedChange(!moreQualitiesExpanded)
-          }
-        },
-        contentDescription =
-          if (moreQualitiesExpanded) "Hide video qualities" else "Show video qualities",
-      )
       val formatModeLabel =
         when (formatOverride) {
           DownloadFormatOverride.AUTO -> stringResource(R.string.format_mode_auto)
@@ -634,29 +624,10 @@ internal fun QualityAndModeSelectorSection(
       ExpandableToggleChip(
         label = stringResource(R.string.format_mode_chip, formatModeLabel),
         selected = formatOverride != DownloadFormatOverride.AUTO,
-        expanded = formatModeExpanded,
-        onClick = { onFormatModeExpandedChange(!formatModeExpanded) },
-        contentDescription = "Select manual download mode",
+        expanded = false,
+        onClick = { onOpenFormatSheet(true) },
+        contentDescription = stringResource(R.string.format_sheet_mode_section),
       )
-    }
-
-    ExpandableOptionsFlowRow(visible = formatModeExpanded) {
-      listOf(
-        DownloadFormatOverride.AUTO to R.string.format_mode_auto,
-        DownloadFormatOverride.FORCE_GIF to R.string.format_mode_force_gif,
-        DownloadFormatOverride.FORCE_VIDEO to R.string.format_mode_force_video,
-        DownloadFormatOverride.FORCE_AUDIO to R.string.format_mode_force_audio,
-        DownloadFormatOverride.FORCE_RAW to R.string.format_mode_force_raw,
-      ).forEach { (override, labelRes) ->
-        FilterChip(
-          selected = formatOverride == override,
-          onClick = {
-            onFormatOverrideSelected(override)
-            onFormatModeExpandedChange(false)
-          },
-          label = { Text(stringResource(labelRes), maxLines = 1, softWrap = false) },
-        )
-      }
     }
 
     if (selectedApproxBytes != null && selectedApproxBytes > 0L) {
@@ -673,21 +644,6 @@ internal fun QualityAndModeSelectorSection(
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(start = 4.dp),
       )
-    }
-
-    ExpandableOptionsFlowRow(visible = moreQualitiesExpanded) {
-      VideoQuality.entries
-        .filterNot { it.isAudioOnly || it.isGif }
-        .forEach { quality ->
-          FilterChip(
-            selected = quality == displayedMoreQuality,
-            onClick = {
-              onQualitySelected(quality)
-              onMoreQualitiesExpandedChange(false)
-            },
-            label = { Text(labelFor(quality)) },
-          )
-        }
     }
   }
 }
@@ -1217,7 +1173,7 @@ internal fun HistoryHeaderBar(
   onClearHistory: () -> Unit,
 ) {
   var showSortMenu by remember { mutableStateOf(false) }
-  var showTypeMenu by remember { mutableStateOf(false) }
+  val hasAnyActiveFilter = hasActiveHistorySortOrFilter || historyFilter != HistoryMediaFilter.ALL
   Row(
     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -1230,41 +1186,6 @@ internal fun HistoryHeaderBar(
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.weight(1f),
     )
-    Box {
-      FilterChip(
-        selected = historyFilter != HistoryMediaFilter.ALL,
-        onClick = { showTypeMenu = true },
-        label = {
-          Text(
-            text = "${historyFilter.localizedLabel()} ▾",
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-          )
-        },
-        modifier = Modifier.padding(end = 2.dp),
-      )
-      DropdownMenu(
-        expanded = showTypeMenu,
-        onDismissRequest = { showTypeMenu = false },
-      ) {
-        HistoryMediaFilter.entries.forEach { filter ->
-          DropdownMenuItem(
-            text = { Text(filter.localizedLabel()) },
-            trailingIcon = {
-              if (historyFilter == filter) {
-                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-              }
-            },
-            onClick = {
-              onHistoryFilterSelected(filter)
-              showTypeMenu = false
-            },
-          )
-        }
-      }
-    }
     IconButton(
       onClick = onToggleSearch,
       modifier = Modifier.size(36.dp),
@@ -1290,7 +1211,7 @@ internal fun HistoryHeaderBar(
           imageVector = Icons.AutoMirrored.Filled.Sort,
           contentDescription = stringResource(R.string.history_sort_filter),
           tint =
-            if (hasActiveHistorySortOrFilter) {
+            if (hasAnyActiveFilter) {
               MaterialTheme.colorScheme.primary
             } else {
               MaterialTheme.colorScheme.onSurfaceVariant
@@ -1302,6 +1223,32 @@ internal fun HistoryHeaderBar(
         expanded = showSortMenu,
         onDismissRequest = { showSortMenu = false },
       ) {
+        DropdownMenuItem(
+          text = {
+            Text(
+              stringResource(R.string.history_filter_type),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          },
+          onClick = {},
+          enabled = false,
+        )
+        HistoryMediaFilter.entries.forEach { filter ->
+          DropdownMenuItem(
+            text = { Text(filter.localizedLabel()) },
+            trailingIcon = {
+              if (historyFilter == filter) {
+                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+              }
+            },
+            onClick = {
+              onHistoryFilterSelected(filter)
+              showSortMenu = false
+            },
+          )
+        }
+        HorizontalDivider()
         DropdownMenuItem(
           text = {
             Text(
@@ -1438,7 +1385,7 @@ internal fun HistoryHeaderBar(
             )
           }
         }
-        if (hasActiveHistorySortOrFilter) {
+        if (hasAnyActiveFilter) {
           HorizontalDivider()
           DropdownMenuItem(
             text = {
@@ -1448,6 +1395,7 @@ internal fun HistoryHeaderBar(
               )
             },
             onClick = {
+              onHistoryFilterSelected(HistoryMediaFilter.ALL)
               onResetHistorySortAndFilters()
               showSortMenu = false
             },

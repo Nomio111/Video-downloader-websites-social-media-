@@ -83,6 +83,28 @@ class AppBackupCodecTest {
             autoPlayNextEnabled = false,
             volumeBoostPercent = 150,
             pipControlModeCode = 2,
+            seekStepSeconds = 15,
+            subtitleTextColorCode = 1,
+            subtitleBgColorCode = 2,
+            subtitleBgOpacityPercent = 0,
+            subtitleEdgeStyleCode = 2,
+            subtitleBottomPaddingPercent = 12,
+            eqEnabled = true,
+            eqPresetCode = 3,
+            eqBassBoostStrength = 400,
+            eqCustomBandLevelsMb = listOf(200, 0, -150, 100, 300),
+            gestureBrightnessEnabled = false,
+            gestureVolumeEnabled = true,
+            gestureSeekEnabled = true,
+            gestureDoubleTapEnabled = false,
+            gestureLongPress2xEnabled = true,
+            gesturePinchZoomEnabled = false,
+            lockHintAutoHideSeconds = 5,
+            smartRotationEnabled = false,
+            autoPauseOnExit = true,
+            pauseOnAudioUnplug = true,
+            autoResumeOnAudioReconnect = true,
+            autoResumeAfterCall = false,
           ),
         playlists =
           listOf(
@@ -125,16 +147,29 @@ class AppBackupCodecTest {
         lastWatchedUri = "content://media/2",
       )
 
-    val snapshot = AppBackupSnapshot(playerLibrary = playerLib)
+    val bookReaderSettings =
+      BackupBookReaderSettings(
+        fitPageWidth = true,
+        lockZoomAcrossPages = true,
+        autoScrollSpeedDpPerSec = 72f,
+        ttsSpeed = 1.3f,
+        ttsPitch = 0.95f,
+        ttsVoiceName = "ru-ru-x-ruf-network",
+        ttsAutoAdvancePages = false,
+        ttsBackgroundEnabled = true,
+      )
+    val snapshot = AppBackupSnapshot(playerLibrary = playerLib, bookReaderSettings = bookReaderSettings)
     val decoded = requireNotNull(AppBackupCodec.decode(AppBackupCodec.encode(snapshot)))
     assertEquals(AppBackupSnapshot.CURRENT_SCHEMA_VERSION, decoded.schemaVersion)
     assertEquals(playerLib, decoded.playerLibrary)
+    assertEquals(bookReaderSettings, decoded.bookReaderSettings)
 
-    // Backward compatibility: legacy v1 JSON without playerLibrary still decodes cleanly.
+    // Backward compatibility: legacy v1 JSON without playerLibrary/bookReaderSettings still decodes cleanly.
     val legacyV1 = """{"schemaVersion":1,"selectedQuality":"P1080"}"""
     val decodedLegacy = requireNotNull(AppBackupCodec.decode(legacyV1))
     assertEquals(1, decodedLegacy.schemaVersion)
     assertEquals(VideoQuality.P1080, decodedLegacy.selectedQuality)
     assertNull(decodedLegacy.playerLibrary)
+    assertNull(decodedLegacy.bookReaderSettings)
   }
 }

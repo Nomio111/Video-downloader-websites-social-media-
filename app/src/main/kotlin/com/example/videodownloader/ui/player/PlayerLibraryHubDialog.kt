@@ -575,7 +575,7 @@ fun PlayerLibraryHubDialog(
           Modifier
             .fillMaxWidth()
             .height(KAWAII_HEADER_ROW_HEIGHT)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Surface(
@@ -591,28 +591,30 @@ fun PlayerLibraryHubDialog(
               onDismiss()
             }
           },
-          modifier = Modifier.size(38.dp),
+          modifier = Modifier.size(34.dp),
         ) {
           Box(contentAlignment = Alignment.Center) {
             Icon(
               Icons.AutoMirrored.Filled.ArrowBack,
               contentDescription = stringResource(R.string.action_close),
               tint = headerContentColor,
-              modifier = Modifier.size(20.dp),
+              modifier = Modifier.size(19.dp),
             )
           }
         }
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(8.dp))
         if (isSelectionMode) {
           Text(
             text = stringResource(R.string.player_hub_selected_count, selectedMediaUris.size),
             color = headerContentColor,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
             fontWeight = FontWeight.Bold,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
+          Spacer(modifier = Modifier.width(4.dp))
           Surface(
             color = headerColors.surface.copy(alpha = if (isDarkHeaderSurface) 0.40f else 0.56f),
             shape = RoundedCornerShape(24.dp),
@@ -620,11 +622,11 @@ fun PlayerLibraryHubDialog(
           ) {
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
               Row(
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 IconButton(
-                  modifier = Modifier.size(40.dp),
+                  modifier = Modifier.size(34.dp),
                   onClick = {
                     val currentList =
                       when (val v = activeView) {
@@ -645,20 +647,20 @@ fun PlayerLibraryHubDialog(
                     selectedMediaUris = currentList.mapTo(LinkedHashSet()) { it.contentUri }
                   },
                 ) {
-                  Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.player_hub_select_all), tint = headerContentColor, modifier = Modifier.size(21.dp))
+                  Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.player_hub_select_all), tint = headerContentColor, modifier = Modifier.size(20.dp))
                 }
                 IconButton(
-                  modifier = Modifier.size(40.dp),
+                  modifier = Modifier.size(34.dp),
                   onClick = {
                     val uris = selectedMediaUris.toList()
                     selectedMediaUris = emptySet()
                     if (uris.isNotEmpty()) pendingAddUrisToPlaylist = uris
                   },
                 ) {
-                  Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = stringResource(R.string.player_hub_add_to_playlist), tint = headerContentColor, modifier = Modifier.size(21.dp))
+                  Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = stringResource(R.string.player_hub_add_to_playlist), tint = headerContentColor, modifier = Modifier.size(20.dp))
                 }
                 IconButton(
-                  modifier = Modifier.size(40.dp),
+                  modifier = Modifier.size(34.dp),
                   onClick = {
                     val selected = selectedMediaUris.mapNotNull { allMediaByUri[it] }
                     selectedMediaUris = emptySet()
@@ -682,10 +684,10 @@ fun PlayerLibraryHubDialog(
                     }
                   },
                 ) {
-                  Icon(Icons.Default.Share, contentDescription = stringResource(R.string.action_share), tint = headerContentColor, modifier = Modifier.size(21.dp))
+                  Icon(Icons.Default.Share, contentDescription = stringResource(R.string.action_share), tint = headerContentColor, modifier = Modifier.size(20.dp))
                 }
-                IconButton(modifier = Modifier.size(40.dp), onClick = { showBulkDeleteConfirm = true }) {
-                  Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.action_delete_file), tint = headerColors.error, modifier = Modifier.size(21.dp))
+                IconButton(modifier = Modifier.size(34.dp), onClick = { showBulkDeleteConfirm = true }) {
+                  Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.action_delete_file), tint = headerColors.error, modifier = Modifier.size(20.dp))
                 }
               }
             }
@@ -733,11 +735,11 @@ fun PlayerLibraryHubDialog(
               contentScale = ContentScale.Crop,
               modifier =
                 Modifier
-                  .size(40.dp)
-                  .clip(RoundedCornerShape(12.dp))
-                  .border(1.dp, headerColors.primary.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
+                  .size(34.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .border(1.dp, headerColors.primary.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
           }
           val headerTitle =
             when (val v = activeView) {
@@ -794,9 +796,10 @@ fun PlayerLibraryHubDialog(
             Text(
               text = headerTitle,
               color = headerContentColor,
-              style = MaterialTheme.typography.titleMedium,
+              style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
               fontWeight = FontWeight.Bold,
               maxLines = 1,
+              softWrap = false,
               overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -807,7 +810,7 @@ fun PlayerLibraryHubDialog(
               overflow = TextOverflow.Ellipsis,
             )
           }
-          Spacer(modifier = Modifier.width(6.dp))
+          Spacer(modifier = Modifier.width(4.dp))
           Surface(
             color = headerColors.surface.copy(alpha = if (isDarkHeaderSurface) 0.40f else 0.56f),
             shape = RoundedCornerShape(24.dp),
@@ -815,18 +818,18 @@ fun PlayerLibraryHubDialog(
           ) {
           CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
           Row(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-          IconButton(onClick = { isSearchVisible = true }, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.Default.Search, contentDescription = stringResource(R.string.player_hub_search), tint = headerContentColor, modifier = Modifier.size(21.dp))
+          IconButton(onClick = { isSearchVisible = true }, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Default.Search, contentDescription = stringResource(R.string.player_hub_search), tint = headerContentColor, modifier = Modifier.size(20.dp))
           }
-          IconButton(onClick = onOpenDeviceFile, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.Default.FolderOpen, contentDescription = stringResource(R.string.player_open_device_file), tint = headerContentColor, modifier = Modifier.size(21.dp))
+          IconButton(onClick = onOpenDeviceFile, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Default.FolderOpen, contentDescription = stringResource(R.string.player_open_device_file), tint = headerContentColor, modifier = Modifier.size(20.dp))
           }
           Box {
-            IconButton(onClick = { showTopMenu = true }, modifier = Modifier.size(40.dp)) {
-              Icon(Icons.Default.MoreVert, contentDescription = null, tint = headerContentColor, modifier = Modifier.size(21.dp))
+            IconButton(onClick = { showTopMenu = true }, modifier = Modifier.size(34.dp)) {
+              Icon(Icons.Default.MoreVert, contentDescription = null, tint = headerContentColor, modifier = Modifier.size(20.dp))
             }
             DropdownMenu(
               expanded = showTopMenu,

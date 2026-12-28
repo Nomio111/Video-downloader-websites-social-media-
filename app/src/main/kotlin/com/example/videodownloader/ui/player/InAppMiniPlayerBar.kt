@@ -1,6 +1,10 @@
 package com.example.videodownloader.ui.player
 
 import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.view.LayoutInflater
+import android.view.ViewGroup
+import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CastConnected
@@ -35,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -54,12 +60,42 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import com.example.videodownloader.R
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicLong
+
+/** Guarantees at most one mini-player bar (topmost visible overlay) binds to the shared ExoPlayer. */
+private object MiniPlayerSurfaceArbiter {
+  private val seq = AtomicLong(1L)
+  private val _stack = MutableStateFlow<List<Long>>(emptyList())
+  val stack = _stack.asStateFlow()
+
+  fun nextToken(): Long = seq.getAndIncrement()
+
+  fun register(token: Long) {
+    _stack.update { list -> if (token in list) list else list + token }
+  }
+
+  fun unregister(token: Long) {
+    _stack.update { list -> list.filterNot { it == token } }
+  }
+}
 
 /**
  * Compact persistent mini-player bar rendered above bottom navigation bars
  * (Downloader / Music / Movies / Books / Browser and inside the Player Library Hub).
  */
+@OptIn(UnstableApi::class)
 @Composable
 internal fun InAppMiniPlayerBar(
   state: PlayerEngineState,
@@ -75,7 +111,50 @@ internal fun InAppMiniPlayerBar(
 ) {
   val item = state.currentItem
   val castState by TvCastSessionManager.state.collectAsState()
+  val activeExoPlayer by UnifiedPlayerEngine.exoPlayerFlow.collectAsState()
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var isScreenStarted by remember(lifecycleOwner) {
+    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+  }
+  DisposableEffect(lifecycleOwner) {
+    val obs =
+      LifecycleEventObserver { _, event ->
+        when (event) {
+          Lifecycle.Event.ON_START -> isScreenStarted = true
+          Lifecycle.Event.ON_STOP -> isScreenStarted = false
+          else -> Unit
+        }
+      }
+    lifecycleOwner.lifecycle.addObserver(obs)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+  }
   val showCastRemote = castState.isActive
+  val localMiniVisible =
+    !showCastRemote &&
+      PlayerLifecyclePolicy.shouldShowMiniPlayer(
+        hasCurrentItem = item != null,
+        hasError = state.hasError,
+        isMinimizedToMiniPlayer = state.isMinimizedToMiniPlayer,
+      )
+  val surfaceToken = remember { MiniPlayerSurfaceArbiter.nextToken() }
+  val wantsLiveVideo = localMiniVisible && !state.isAudioOnly && isScreenStarted && activeExoPlayer != null
+  DisposableEffect(wantsLiveVideo, surfaceToken) {
+    if (wantsLiveVideo) MiniPlayerSurfaceArbiter.register(surfaceToken)
+    onDispose { MiniPlayerSurfaceArbiter.unregister(surfaceToken) }
+  }
+  val ownerStack by MiniPlayerSurfaceArbiter.stack.collectAsState()
+  val isTopMiniOwner = ownerStack.lastOrNull() == surfaceToken
+  val showLiveVideo = wantsLiveVideo && isTopMiniOwner
+  DisposableEffect(showLiveVideo) {
+    if (showLiveVideo) {
+      UnifiedPlayerEngine.setMiniPlayerVideoSurfaceAttached(true)
+    }
+    onDispose {
+      if (showLiveVideo) {
+        UnifiedPlayerEngine.setMiniPlayerVideoSurfaceAttached(false)
+      }
+    }
+  }
   val visible =
     showCastRemote ||
       PlayerLifecyclePolicy.shouldShowMiniPlayer(
@@ -291,13 +370,18 @@ internal fun InAppMiniPlayerBar(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          // Artwork / video frame thumbnail
+          // Artwork / live video mini-preview
+          val thumbSizeModifier =
+            if (!state.isAudioOnly) {
+              Modifier.width(72.dp).height(42.dp)
+            } else {
+              Modifier.size(44.dp)
+            }
           Box(
             modifier =
-              Modifier
-                .size(44.dp)
+              thumbSizeModifier
                 .clip(RoundedCornerShape(8.dp))
-                .background(accentColor.copy(alpha = 0.14f)),
+                .background(if (!state.isAudioOnly) Color.Black else accentColor.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
           ) {
             if (displayThumb != null) {
@@ -320,6 +404,32 @@ internal fun InAppMiniPlayerBar(
                 contentDescription = null,
                 tint = accentColor,
                 modifier = Modifier.size(22.dp),
+              )
+            }
+            if (showLiveVideo) {
+              AndroidView(
+                factory = { ctx ->
+                  (LayoutInflater.from(ctx).inflate(R.layout.in_app_player_view, null, false) as PlayerView).apply {
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    setShutterBackgroundColor(AndroidColor.TRANSPARENT)
+                    layoutParams =
+                      ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                      )
+                    player = activeExoPlayer
+                  }
+                },
+                update = { view ->
+                  if (view.player !== activeExoPlayer) {
+                    view.player = activeExoPlayer
+                  }
+                },
+                onRelease = { view ->
+                  view.player = null
+                },
+                modifier = Modifier.fillMaxSize(),
               )
             }
           }

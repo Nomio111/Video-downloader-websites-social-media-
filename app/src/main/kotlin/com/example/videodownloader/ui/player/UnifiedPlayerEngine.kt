@@ -614,6 +614,37 @@ object UnifiedPlayerEngine {
     _state.update { it.copy(isMinimizedToMiniPlayer = true) }
   }
 
+  /**
+   * Re-enables or detaches [C.TRACK_TYPE_VIDEO] for the in-app mini-player live thumbnail so video
+   * visibly plays while inside the app without wasting battery when backgrounded.
+   */
+  fun setMiniPlayerVideoSurfaceAttached(attached: Boolean) {
+    val exo = exoPlayer ?: return
+    val st = _state.value
+    if (st.isAudioOnly || st.currentItem == null || st.hasError) return
+    if (attached) {
+      if (!st.isMinimizedToMiniPlayer) return
+      if (videoTrackDetachedForBg) {
+        videoTrackDetachedForBg = false
+        exo.trackSelectionParameters =
+          exo.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+            .build()
+        if (!exo.isPlaying && exo.playbackState == Player.STATE_READY && exo.currentPosition > 0L) {
+          exo.seekTo(exo.currentPosition)
+        }
+      }
+    } else if (activeClientToken == null && st.isMinimizedToMiniPlayer && !videoTrackDetachedForBg) {
+      videoTrackDetachedForBg = true
+      exo.trackSelectionParameters =
+        exo.trackSelectionParameters
+          .buildUpon()
+          .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+          .build()
+    }
+  }
+
   /** Stops playback unconditionally from the mini-player close button. */
   fun stopFromMiniPlayer() {
     stopPlaybackAndClear(activeClientToken ?: -1L)

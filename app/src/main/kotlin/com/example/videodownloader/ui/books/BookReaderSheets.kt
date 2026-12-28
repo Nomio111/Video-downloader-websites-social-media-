@@ -638,7 +638,7 @@ internal fun JumpToPageDialog(
   val parsed = input.toIntOrNull()
   val isValid = parsed != null && parsed in 1..totalPages.coerceAtLeast(1)
   val submit: () -> Unit = {
-    if (isValid && parsed != null) {
+    if (parsed != null && parsed in 1..totalPages.coerceAtLeast(1)) {
       onJump(parsed - 1)
     }
   }

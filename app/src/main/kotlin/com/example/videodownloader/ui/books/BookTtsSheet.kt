@@ -16,13 +16,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -333,7 +333,7 @@ internal fun BookTtsControlDialog(
                     modifier = Modifier.size(34.dp),
                   ) {
                     Icon(
-                      Icons.Default.VolumeUp,
+                      Icons.AutoMirrored.Filled.VolumeUp,
                       contentDescription = stringResource(R.string.reader_tts_voice_preview),
                       modifier = Modifier.size(18.dp),
                     )

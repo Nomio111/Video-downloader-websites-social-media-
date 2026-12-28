@@ -1123,4 +1123,28 @@
     <string name="reader_tts_notif_channel">Озвучка книг</string>
     <string name="reader_tts_notif_channel_desc">Управление фоновым чтением книг вслух</string>
     <string name="reader_tts_notif_page">Стр. %1$s</string>
+
+    <!-- Notification permission banner & settings status -->
+    <string name="notif_banner_title">Уведомления отключены</string>
+    <string name="notif_banner_channel_title">Канал прогресса загрузок отключён</string>
+    <string name="notif_banner_desc">Включите их, чтобы видеть прогресс скачивания, пульт ТВ и фоновое чтение книг.</string>
+    <string name="notif_banner_enable">Включить</string>
+    <string name="settings_notif_title">Уведомления</string>
+    <string name="settings_notif_on">Включены</string>
+    <string name="settings_notif_off">Выключены</string>
+    <string name="settings_notif_channel_off">Канал прогресса отключён</string>
+    <string name="settings_notif_manage">Настроить</string>
+    <string name="history_filter_type">Тип</string>
+
+    <!-- Format & quality bottom sheet -->
+    <string name="format_sheet_title">Формат и качество</string>
+    <string name="format_sheet_tab_video">Видео</string>
+    <string name="format_sheet_tab_audio">Аудио</string>
+    <string name="format_sheet_tab_gif">GIF</string>
+    <string name="format_sheet_mode_section">Режим загрузки</string>
+    <string name="format_sheet_audio_hint_m4a">Универсальный и компактный</string>
+    <string name="format_sheet_audio_hint_mp3">Максимальная совместимость</string>
+    <string name="format_sheet_audio_hint_opus">Минимальный размер</string>
+    <string name="format_sheet_audio_hint_flac">Без потерь</string>
+    <string name="format_sheet_gif_hint">Анимация без звука (до 360p)</string>
 </resources>

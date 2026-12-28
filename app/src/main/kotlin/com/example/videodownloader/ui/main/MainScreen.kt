@@ -502,7 +502,8 @@ fun MainScreen(
       if (uri != null) {
         runCatching {
           val playerBackup = PlaybackPreferencesStore(context).exportBackup()
-          val payload = viewModel.exportBackupJson(playerBackup)
+          val readerBackup = com.example.videodownloader.ui.books.BookReaderStore(context).exportBackupSettings()
+          val payload = viewModel.exportBackupJson(playerBackup, readerBackup)
           context.contentResolver.openOutputStream(uri)?.use { out ->
             out.write(payload.toByteArray(Charsets.UTF_8))
           }
@@ -519,7 +520,12 @@ fun MainScreen(
           }.getOrNull()
         if (!raw.isNullOrBlank()) {
           val playerPrefs = PlaybackPreferencesStore(context)
-          viewModel.importBackupJson(raw, onRestorePlayerLibrary = { lib -> playerPrefs.restoreBackup(lib) })
+          val readerStore = com.example.videodownloader.ui.books.BookReaderStore(context)
+          viewModel.importBackupJson(
+            raw,
+            onRestorePlayerLibrary = { lib -> playerPrefs.restoreBackup(lib) },
+            onRestoreBookReaderSettings = { br -> readerStore.restoreBackupSettings(br) },
+          )
         }
       }
     }

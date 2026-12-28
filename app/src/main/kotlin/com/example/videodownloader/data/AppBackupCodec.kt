@@ -13,6 +13,39 @@ data class BackupPlayerSettings(
   val autoPlayNextEnabled: Boolean = true,
   val volumeBoostPercent: Int = 100,
   val pipControlModeCode: Int = 0,
+  val seekStepSeconds: Int = 10,
+  val subtitleTextColorCode: Int = 0,
+  val subtitleBgColorCode: Int = 0,
+  val subtitleBgOpacityPercent: Int = 0,
+  val subtitleEdgeStyleCode: Int = 2,
+  val subtitleBottomPaddingPercent: Int = 9,
+  val eqEnabled: Boolean = false,
+  val eqPresetCode: Int = 0,
+  val eqBassBoostStrength: Int = 0,
+  val eqCustomBandLevelsMb: List<Int> = emptyList(),
+  val gestureBrightnessEnabled: Boolean = true,
+  val gestureVolumeEnabled: Boolean = true,
+  val gestureSeekEnabled: Boolean = true,
+  val gestureDoubleTapEnabled: Boolean = true,
+  val gestureLongPress2xEnabled: Boolean = true,
+  val gesturePinchZoomEnabled: Boolean = true,
+  val lockHintAutoHideSeconds: Int = 3,
+  val smartRotationEnabled: Boolean = true,
+  val autoPauseOnExit: Boolean = false,
+  val pauseOnAudioUnplug: Boolean = true,
+  val autoResumeOnAudioReconnect: Boolean = false,
+  val autoResumeAfterCall: Boolean = true,
+)
+
+data class BackupBookReaderSettings(
+  val fitPageWidth: Boolean = false,
+  val lockZoomAcrossPages: Boolean = false,
+  val autoScrollSpeedDpPerSec: Float = 48f,
+  val ttsSpeed: Float = 1.0f,
+  val ttsPitch: Float = 1.0f,
+  val ttsVoiceName: String = "",
+  val ttsAutoAdvancePages: Boolean = true,
+  val ttsBackgroundEnabled: Boolean = true,
 )
 
 data class BackupMediaPlaylist(
@@ -100,13 +133,15 @@ data class AppBackupSnapshot(
   val browserBlockedDomains: Set<String> = emptySet(),
   val mediaBookmarks: List<MediaBookmark> = emptyList(),
   val playerLibrary: PlayerLibraryBackup? = null,
+  val bookReaderSettings: BackupBookReaderSettings? = null,
 ) {
   companion object {
-    const val CURRENT_SCHEMA_VERSION = 2
+    const val CURRENT_SCHEMA_VERSION = 3
 
     fun fromStore(
       store: SettingsStore,
       playerLibrary: PlayerLibraryBackup? = null,
+      bookReaderSettings: BackupBookReaderSettings? = null,
     ): AppBackupSnapshot =
       AppBackupSnapshot(
         selectedQuality = store.getSelectedQuality(),
@@ -147,6 +182,7 @@ data class AppBackupSnapshot(
         browserBlockedDomains = store.getBrowserBlockedDomains(),
         mediaBookmarks = store.getMediaBookmarks(),
         playerLibrary = playerLibrary,
+        bookReaderSettings = bookReaderSettings,
       )
 
     fun applyToStore(snapshot: AppBackupSnapshot, store: SettingsStore) {
@@ -313,6 +349,19 @@ object AppBackupCodec {
         appendKey("playerLibrary")
         appendPlayerLibrary(lib)
       }
+      snapshot.bookReaderSettings?.let { br ->
+        appendKey("bookReaderSettings")
+        append('{')
+        appendBool("fitPageWidth", br.fitPageWidth, first = true)
+        appendBool("lockZoomAcrossPages", br.lockZoomAcrossPages)
+        appendFloat("autoScrollSpeedDpPerSec", br.autoScrollSpeedDpPerSec)
+        appendFloat("ttsSpeed", br.ttsSpeed)
+        appendFloat("ttsPitch", br.ttsPitch)
+        appendStr("ttsVoiceName", br.ttsVoiceName)
+        appendBool("ttsAutoAdvancePages", br.ttsAutoAdvancePages)
+        appendBool("ttsBackgroundEnabled", br.ttsBackgroundEnabled)
+        append('}')
+      }
       append('}')
     }.toString()
 
@@ -442,8 +491,22 @@ object AppBackupCodec {
       browserBlockedDomains = blockedDomains,
       mediaBookmarks = bookmarks,
       playerLibrary = (root["playerLibrary"] as? Map<*, *>)?.let(::decodePlayerLibrary),
+      bookReaderSettings = (root["bookReaderSettings"] as? Map<*, *>)?.let(::decodeBookReaderSettings),
     )
   }
+
+  private fun decodeBookReaderSettings(m: Map<*, *>): BackupBookReaderSettings =
+    BackupBookReaderSettings(
+      fitPageWidth = (m["fitPageWidth"] as? Boolean) ?: false,
+      lockZoomAcrossPages = (m["lockZoomAcrossPages"] as? Boolean) ?: false,
+      autoScrollSpeedDpPerSec =
+        ((m["autoScrollSpeedDpPerSec"] as? Number)?.toFloat() ?: 48f).takeIf { it.isFinite() } ?: 48f,
+      ttsSpeed = ((m["ttsSpeed"] as? Number)?.toFloat() ?: 1.0f).takeIf { it.isFinite() } ?: 1.0f,
+      ttsPitch = ((m["ttsPitch"] as? Number)?.toFloat() ?: 1.0f).takeIf { it.isFinite() } ?: 1.0f,
+      ttsVoiceName = (m["ttsVoiceName"] as? String).orEmpty(),
+      ttsAutoAdvancePages = (m["ttsAutoAdvancePages"] as? Boolean) ?: true,
+      ttsBackgroundEnabled = (m["ttsBackgroundEnabled"] as? Boolean) ?: true,
+    )
 
   private fun StringBuilder.appendPlayerLibrary(lib: PlayerLibraryBackup) {
     append('{')
@@ -459,6 +522,34 @@ object AppBackupCodec {
     appendBool("autoPlayNextEnabled", lib.settings.autoPlayNextEnabled)
     appendInt("volumeBoostPercent", lib.settings.volumeBoostPercent)
     appendInt("pipControlModeCode", lib.settings.pipControlModeCode)
+    appendInt("seekStepSeconds", lib.settings.seekStepSeconds)
+    appendInt("subtitleTextColorCode", lib.settings.subtitleTextColorCode)
+    appendInt("subtitleBgColorCode", lib.settings.subtitleBgColorCode)
+    appendInt("subtitleBgOpacityPercent", lib.settings.subtitleBgOpacityPercent)
+    appendInt("subtitleEdgeStyleCode", lib.settings.subtitleEdgeStyleCode)
+    appendInt("subtitleBottomPaddingPercent", lib.settings.subtitleBottomPaddingPercent)
+    appendBool("eqEnabled", lib.settings.eqEnabled)
+    appendInt("eqPresetCode", lib.settings.eqPresetCode)
+    appendInt("eqBassBoostStrength", lib.settings.eqBassBoostStrength)
+    appendKey("eqCustomBandLevelsMb")
+    append('[')
+    lib.settings.eqCustomBandLevelsMb.forEachIndexed { idx, band ->
+      if (idx > 0) append(',')
+      append(band)
+    }
+    append(']')
+    appendBool("gestureBrightnessEnabled", lib.settings.gestureBrightnessEnabled)
+    appendBool("gestureVolumeEnabled", lib.settings.gestureVolumeEnabled)
+    appendBool("gestureSeekEnabled", lib.settings.gestureSeekEnabled)
+    appendBool("gestureDoubleTapEnabled", lib.settings.gestureDoubleTapEnabled)
+    appendBool("gestureLongPress2xEnabled", lib.settings.gestureLongPress2xEnabled)
+    appendBool("gesturePinchZoomEnabled", lib.settings.gesturePinchZoomEnabled)
+    appendInt("lockHintAutoHideSeconds", lib.settings.lockHintAutoHideSeconds)
+    appendBool("smartRotationEnabled", lib.settings.smartRotationEnabled)
+    appendBool("autoPauseOnExit", lib.settings.autoPauseOnExit)
+    appendBool("pauseOnAudioUnplug", lib.settings.pauseOnAudioUnplug)
+    appendBool("autoResumeOnAudioReconnect", lib.settings.autoResumeOnAudioReconnect)
+    appendBool("autoResumeAfterCall", lib.settings.autoResumeAfterCall)
     append('}')
 
     appendKey("playlists")
@@ -590,6 +681,31 @@ object AppBackupCodec {
         autoPlayNextEnabled = (s?.get("autoPlayNextEnabled") as? Boolean) ?: true,
         volumeBoostPercent = (s?.get("volumeBoostPercent") as? Number)?.toInt() ?: 100,
         pipControlModeCode = (s?.get("pipControlModeCode") as? Number)?.toInt() ?: 0,
+        seekStepSeconds = (s?.get("seekStepSeconds") as? Number)?.toInt() ?: 10,
+        subtitleTextColorCode = (s?.get("subtitleTextColorCode") as? Number)?.toInt() ?: 0,
+        subtitleBgColorCode = (s?.get("subtitleBgColorCode") as? Number)?.toInt() ?: 0,
+        subtitleBgOpacityPercent = (s?.get("subtitleBgOpacityPercent") as? Number)?.toInt() ?: 0,
+        subtitleEdgeStyleCode = (s?.get("subtitleEdgeStyleCode") as? Number)?.toInt() ?: 2,
+        subtitleBottomPaddingPercent = (s?.get("subtitleBottomPaddingPercent") as? Number)?.toInt() ?: 9,
+        eqEnabled = (s?.get("eqEnabled") as? Boolean) ?: false,
+        eqPresetCode = (s?.get("eqPresetCode") as? Number)?.toInt() ?: 0,
+        eqBassBoostStrength = (s?.get("eqBassBoostStrength") as? Number)?.toInt() ?: 0,
+        eqCustomBandLevelsMb =
+          (s?.get("eqCustomBandLevelsMb") as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toInt() }
+            .orEmpty(),
+        gestureBrightnessEnabled = (s?.get("gestureBrightnessEnabled") as? Boolean) ?: true,
+        gestureVolumeEnabled = (s?.get("gestureVolumeEnabled") as? Boolean) ?: true,
+        gestureSeekEnabled = (s?.get("gestureSeekEnabled") as? Boolean) ?: true,
+        gestureDoubleTapEnabled = (s?.get("gestureDoubleTapEnabled") as? Boolean) ?: true,
+        gestureLongPress2xEnabled = (s?.get("gestureLongPress2xEnabled") as? Boolean) ?: true,
+        gesturePinchZoomEnabled = (s?.get("gesturePinchZoomEnabled") as? Boolean) ?: true,
+        lockHintAutoHideSeconds = (s?.get("lockHintAutoHideSeconds") as? Number)?.toInt() ?: 3,
+        smartRotationEnabled = (s?.get("smartRotationEnabled") as? Boolean) ?: true,
+        autoPauseOnExit = (s?.get("autoPauseOnExit") as? Boolean) ?: false,
+        pauseOnAudioUnplug = (s?.get("pauseOnAudioUnplug") as? Boolean) ?: true,
+        autoResumeOnAudioReconnect = (s?.get("autoResumeOnAudioReconnect") as? Boolean) ?: false,
+        autoResumeAfterCall = (s?.get("autoResumeAfterCall") as? Boolean) ?: true,
       )
 
     val playlists =

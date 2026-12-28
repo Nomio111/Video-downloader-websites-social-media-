@@ -308,9 +308,10 @@ class GitHubAppUpdateRepository(
           if (totalBytes > 0L && downloaded < totalBytes) {
             throw IOException("Incomplete APK download ($downloaded of $totalBytes bytes)")
           }
-          if (sha256Digest != null && release.expectedSha256 != null) {
+          val expectedSha = release.expectedSha256
+          if (expectedSha != null && sha256Digest != null) {
             val actualHex = sha256Digest.digest().joinToString("") { "%02x".format(it) }
-            if (!actualHex.equals(release.expectedSha256, ignoreCase = true)) {
+            if (!actualHex.equals(expectedSha, ignoreCase = true)) {
               throw SecurityException("APK SHA-256 verification failed")
             }
           }

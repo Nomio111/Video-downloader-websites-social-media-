@@ -145,11 +145,11 @@ class DownloadService : Service() {
               val now = System.currentTimeMillis()
               val category = statusCategory(state.statusMessage)
               val categoryChanged = category != lastNotifiedStatusCategory
-              val taskChanged = state.activeTask?.id != lastNotifiedTaskId
+              val taskChanged = state.activeTask.id != lastNotifiedTaskId
               if (taskChanged || categoryChanged || now - lastNotificationUpdateMs >= 350L) {
                 lastNotificationUpdateMs = now
                 lastNotifiedStatusCategory = category
-                lastNotifiedTaskId = state.activeTask?.id
+                lastNotifiedTaskId = state.activeTask.id
                 DownloadNotifier.updateProgressNotification(
                   context = this@DownloadService,
                   percent = state.progressPercent,

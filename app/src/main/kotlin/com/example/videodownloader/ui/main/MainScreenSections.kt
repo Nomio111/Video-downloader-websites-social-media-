@@ -633,7 +633,7 @@ internal fun QualityAndModeSelectorSection(
               DropdownMenuItem(
                 text = {
                   Row(
-                    modifier = Modifier.widthIn(min = 196.dp),
+                    modifier = Modifier.width(196.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                   ) {
@@ -699,7 +699,7 @@ internal fun QualityAndModeSelectorSection(
             DropdownMenuItem(
               text = {
                 Row(
-                  modifier = Modifier.widthIn(min = 216.dp),
+                  modifier = Modifier.width(216.dp),
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.SpaceBetween,
                 ) {

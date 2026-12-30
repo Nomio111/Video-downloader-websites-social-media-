@@ -693,7 +693,14 @@ fun StyledDropdownMenuItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Column(modifier = Modifier.weight(1f, fill = trailingText != null)) {
+        Column(
+          modifier =
+            if (trailingText != null) {
+              Modifier.weight(1f, fill = true)
+            } else {
+              Modifier
+            },
+        ) {
           Text(
             text = label,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
@@ -818,7 +825,6 @@ fun CompactSelectorPill(
           maxLines = 1,
           softWrap = false,
           overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f, fill = false),
         )
         if (showChevron) {
           Icon(

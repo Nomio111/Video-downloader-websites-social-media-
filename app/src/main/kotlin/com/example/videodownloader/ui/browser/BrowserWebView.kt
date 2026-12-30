@@ -321,6 +321,14 @@ internal fun createConfiguredWebView(
       mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
       setSupportMultipleWindows(true)
       javaScriptCanOpenWindowsAutomatically = false
+      allowFileAccess = false
+      allowContentAccess = false
+      if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+        @Suppress("DEPRECATION")
+        allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        allowUniversalAccessFromFileURLs = false
+      }
       val targetUa = holder.effectiveUserAgent(isDesktopMode)
       if (targetUa.isNotBlank()) {
         userAgentString = targetUa

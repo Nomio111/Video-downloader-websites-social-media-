@@ -24,6 +24,7 @@ import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.PausedDownloadTask
 import com.example.videodownloader.data.formatEta
 import com.example.videodownloader.data.formatFileSize
+import com.example.videodownloader.service.DownloadActionReceiver
 import com.example.videodownloader.service.DownloadService
 
 /** Manages ongoing download progress, paused status, and completion notifications. */
@@ -285,10 +286,14 @@ object DownloadNotifier {
     requestCode: Int,
     action: String,
   ): PendingIntent {
-    val intent = Intent(context, DownloadService::class.java).apply { this.action = action }
     val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    val useForeground = action != DownloadService.ACTION_CANCEL_ALL
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && useForeground) {
+    if (action == DownloadService.ACTION_CANCEL_ALL) {
+      val receiverIntent =
+        Intent(context, DownloadActionReceiver::class.java).apply { this.action = action }
+      return PendingIntent.getBroadcast(context, requestCode, receiverIntent, flags)
+    }
+    val intent = Intent(context, DownloadService::class.java).apply { this.action = action }
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       PendingIntent.getForegroundService(context, requestCode, intent, flags)
     } else {
       PendingIntent.getService(context, requestCode, intent, flags)

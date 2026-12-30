@@ -5,6 +5,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import com.example.videodownloader.ui.common.ScrollableChipRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -29,7 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
@@ -38,14 +44,18 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GifBox
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -94,9 +104,12 @@ import com.example.videodownloader.data.VideoPreviewInfo
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.formatEta
 import com.example.videodownloader.data.formatFileSize
+import com.example.videodownloader.ui.common.AppDropdownShape
+import com.example.videodownloader.ui.common.CompactSelectorPill
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.ScrollableChipRow
+import com.example.videodownloader.ui.common.StyledDropdownMenuItem
 import com.example.videodownloader.ui.common.localizedLabel
 
 @Composable
@@ -557,9 +570,13 @@ internal fun QualityAndModeSelectorSection(
   selectedAudioFormat: AudioFormat,
   formatOverride: DownloadFormatOverride,
   activePreview: VideoPreviewInfo?,
-  onOpenFormatSheet: (closeOnModeSelect: Boolean) -> Unit,
+  onOpenModeSheet: () -> Unit,
   onQualitySelected: (VideoQuality) -> Unit,
+  onAudioFormatSelected: (AudioFormat) -> Unit,
 ) {
+  var videoMenuExpanded by remember { mutableStateOf(false) }
+  var audioMenuExpanded by remember { mutableStateOf(false) }
+
   val rememberedVideoQuality =
     lastVideoQuality.takeUnless { it.isAudioOnly || it.isGif } ?: VideoQuality.P720
   val displayedVideoQuality =
@@ -568,91 +585,221 @@ internal fun QualityAndModeSelectorSection(
     } else {
       selectedQuality
     }
-  val isOnVideoQuality = !selectedQuality.isAudioOnly && !selectedQuality.isGif
-  val selectedApproxBytes = activePreview?.estimatedSizesByQuality?.get(selectedQuality)
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    ScrollableChipRow {
-      ExpandableToggleChip(
-        label = displayedVideoQuality.localizedLabel(),
-        selected = isOnVideoQuality,
-        expanded = false,
-        onClick = { onOpenFormatSheet(false) },
-        contentDescription = stringResource(R.string.format_sheet_title),
-      )
-      FilterChip(
-        selected = selectedQuality == VideoQuality.AUDIO,
-        onClick = {
-          if (selectedQuality == VideoQuality.AUDIO) {
-            onOpenFormatSheet(false)
-          } else {
-            onQualitySelected(VideoQuality.AUDIO)
-          }
-        },
-        label = {
-          val text =
-            if (selectedQuality == VideoQuality.AUDIO) {
-              "${VideoQuality.AUDIO.localizedLabel()} • ${selectedAudioFormat.label}"
-            } else {
-              VideoQuality.AUDIO.localizedLabel()
-            }
-          Text(
-            text = text,
-            maxLines = 1,
-            softWrap = false,
-          )
-        },
-      )
-      FilterChip(
-        selected = selectedQuality == VideoQuality.GIF,
-        onClick = { onQualitySelected(VideoQuality.GIF) },
-        label = {
-          Text(
-            text = VideoQuality.GIF.localizedLabel(),
-            maxLines = 1,
-            softWrap = false,
-          )
-        },
-      )
-      val formatModeLabel =
-        when (formatOverride) {
-          DownloadFormatOverride.AUTO -> stringResource(R.string.format_mode_auto)
-          DownloadFormatOverride.FORCE_GIF -> stringResource(R.string.format_mode_force_gif)
-          DownloadFormatOverride.FORCE_VIDEO -> stringResource(R.string.format_mode_force_video)
-          DownloadFormatOverride.FORCE_AUDIO -> stringResource(R.string.format_mode_force_audio)
-          DownloadFormatOverride.FORCE_RAW -> stringResource(R.string.format_mode_force_raw)
-        }
-      ExpandableToggleChip(
-        label = stringResource(R.string.format_mode_chip, formatModeLabel),
-        selected = formatOverride != DownloadFormatOverride.AUTO,
-        expanded = false,
-        onClick = { onOpenFormatSheet(true) },
-        contentDescription = stringResource(R.string.format_sheet_mode_section),
-      )
+  val isVideoSelected = !selectedQuality.isAudioOnly && !selectedQuality.isGif
+  val isAudioSelected = selectedQuality.isAudioOnly
+  val isGifSelected = selectedQuality.isGif
+
+  val videoShortLabel =
+    if (displayedVideoQuality == VideoQuality.BEST) {
+      stringResource(R.string.quality_best_short)
+    } else {
+      displayedVideoQuality.label
+    }
+  val audioApproxBytes =
+    activePreview?.estimatedSizesByQuality?.get(VideoQuality.AUDIO)?.takeIf { it > 0L }
+
+  val formatModeLabel =
+    when (formatOverride) {
+      DownloadFormatOverride.AUTO -> stringResource(R.string.format_mode_auto)
+      DownloadFormatOverride.FORCE_GIF -> stringResource(R.string.format_mode_force_gif)
+      DownloadFormatOverride.FORCE_VIDEO -> stringResource(R.string.format_mode_force_video)
+      DownloadFormatOverride.FORCE_AUDIO -> stringResource(R.string.format_mode_force_audio)
+      DownloadFormatOverride.FORCE_RAW -> stringResource(R.string.format_mode_force_raw)
     }
 
-    if (selectedApproxBytes != null && selectedApproxBytes > 0L) {
-      Text(
-        text =
-          stringResource(
-            R.string.estimated_download_size,
-            selectedQuality.localizedLabel(),
-            formatFileSize(selectedApproxBytes),
-          ),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(start = 4.dp),
+  // All 4 separated selectors on a single compact horizontal row
+  ScrollableChipRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+      // 1. Video quality dropdown (strictly video qualities in a vertical list)
+      Box {
+        CompactSelectorPill(
+          leadingIcon = Icons.Default.Videocam,
+          label = videoShortLabel,
+          showChevron = true,
+          expanded = videoMenuExpanded,
+          selected = isVideoSelected,
+          horizontalPadding = 8.dp,
+          onClick = { videoMenuExpanded = true },
+        )
+        DropdownMenu(
+          expanded = videoMenuExpanded,
+          onDismissRequest = { videoMenuExpanded = false },
+          shape = AppDropdownShape,
+        ) {
+          VideoQuality.entries
+            .filterNot { it.isAudioOnly || it.isGif }
+            .forEach { quality ->
+              val isCurrent = isVideoSelected && quality == displayedVideoQuality
+              val approx = activePreview?.estimatedSizesByQuality?.get(quality)?.takeIf { it > 0L }
+              DropdownMenuItem(
+                text = {
+                  Row(
+                    modifier = Modifier.widthIn(min = 196.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    Text(
+                      text = quality.localizedLabel(),
+                      fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                      color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f),
+                    )
+                    if (approx != null) {
+                      Spacer(modifier = Modifier.width(8.dp))
+                      Text(
+                        text = "~${formatFileSize(approx)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                      )
+                    }
+                  }
+                },
+                leadingIcon = {
+                  if (isCurrent) {
+                    Icon(
+                      imageVector = Icons.Default.Check,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                  } else {
+                    Spacer(modifier = Modifier.size(18.dp))
+                  }
+                },
+                onClick = {
+                  videoMenuExpanded = false
+                  onQualitySelected(quality)
+                },
+              )
+            }
+        }
+      }
+
+      // 2. Audio format dropdown (strictly audio formats in a vertical list)
+      Box {
+        CompactSelectorPill(
+          leadingIcon = Icons.Default.AudioFile,
+          label = selectedAudioFormat.label,
+          showChevron = true,
+          expanded = audioMenuExpanded,
+          selected = isAudioSelected,
+          horizontalPadding = 8.dp,
+          onClick = { audioMenuExpanded = true },
+        )
+        DropdownMenu(
+          expanded = audioMenuExpanded,
+          onDismissRequest = { audioMenuExpanded = false },
+          shape = AppDropdownShape,
+        ) {
+          AudioFormat.entries.forEach { format ->
+            val isCurrent = isAudioSelected && selectedAudioFormat == format
+            DropdownMenuItem(
+              text = {
+                Row(
+                  modifier = Modifier.widthIn(min = 216.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = format.label,
+                      fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                      color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                      text = stringResource(audioFormatHintRes(format)),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  if (audioApproxBytes != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                      text = "~${formatFileSize(audioApproxBytes)}",
+                      style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                      color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              },
+              leadingIcon = {
+                if (isCurrent) {
+                  Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                } else {
+                  Spacer(modifier = Modifier.size(18.dp))
+                }
+              },
+              onClick = {
+                audioMenuExpanded = false
+                onQualitySelected(VideoQuality.AUDIO)
+                onAudioFormatSelected(format)
+              },
+            )
+          }
+        }
+      }
+
+      // 3. GIF quick toggle
+      CompactSelectorPill(
+        leadingIcon = Icons.Default.GifBox,
+        label = stringResource(R.string.format_sheet_tab_gif),
+        showChevron = false,
+        selected = isGifSelected,
+        horizontalPadding = 8.dp,
+        onClick = {
+          if (!isGifSelected) onQualitySelected(VideoQuality.GIF)
+        },
       )
-    }
+
+      // 4. Download mode selector inline in the same row
+      CompactSelectorPill(
+        label = stringResource(R.string.format_mode_chip, formatModeLabel),
+        showChevron = true,
+        selected = formatOverride != DownloadFormatOverride.AUTO,
+        horizontalPadding = 8.dp,
+        onClick = onOpenModeSheet,
+      )
   }
+}
+
+@Composable
+internal fun EstimatedDownloadSizeLabel(
+  selectedQuality: VideoQuality,
+  activePreview: VideoPreviewInfo?,
+  modifier: Modifier = Modifier,
+) {
+  val selectedApproxBytes =
+    activePreview?.estimatedSizesByQuality?.get(selectedQuality)?.takeIf { it > 0L }
+      ?: return
+  Text(
+    text =
+      stringResource(
+        R.string.estimated_download_size,
+        selectedQuality.localizedLabel(),
+        formatFileSize(selectedApproxBytes),
+      ),
+    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier.padding(start = 2.dp),
+  )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AudioVideoOptionsSection(
   selectedQuality: VideoQuality,
-  selectedAudioFormat: AudioFormat,
   selectedAudioLanguage: MediaLanguagePreference,
   selectedSubtitleLanguage: MediaLanguagePreference,
   includeSubtitles: Boolean,
@@ -661,62 +808,53 @@ internal fun AudioVideoOptionsSection(
   subLangExpanded: Boolean,
   onAudioLangExpandedChange: (Boolean) -> Unit,
   onSubLangExpandedChange: (Boolean) -> Unit,
-  onAudioFormatSelected: (AudioFormat) -> Unit,
   onAudioLanguageSelected: (MediaLanguagePreference) -> Unit,
   onSubtitleLanguageSelected: (MediaLanguagePreference) -> Unit,
   onIncludeSubtitlesChanged: (Boolean) -> Unit,
   onCutSectionEnabledChanged: (Boolean) -> Unit,
 ) {
   if (selectedQuality.isAudioOnly) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-      ) {
-        AudioFormat.entries.forEach { format ->
-          FilterChip(
-            selected = selectedAudioFormat == format,
-            onClick = { onAudioFormatSelected(format) },
-            label = { Text(stringResource(R.string.format_chip_label, format.label)) },
-          )
-        }
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+      itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box {
         ExpandableToggleChip(
           label = stringResource(R.string.audio_lang_chip_label, selectedAudioLanguage.localizedLabel()),
           selected = selectedAudioLanguage != MediaLanguagePreference.AUTO,
           expanded = audioLangExpanded,
           onClick = {
-            onAudioLangExpandedChange(!audioLangExpanded)
             onSubLangExpandedChange(false)
+            onAudioLangExpandedChange(true)
           },
           contentDescription =
             if (audioLangExpanded) "Hide audio track options" else "Show audio track options",
         )
-        FilterChip(
-          selected = isCutSectionEnabled,
-          onClick = { onCutSectionEnabledChanged(!isCutSectionEnabled) },
-          leadingIcon = {
-            Icon(
-              Icons.Default.ContentCut,
-              contentDescription = null,
-              modifier = Modifier.size(16.dp),
+        DropdownMenu(
+          expanded = audioLangExpanded,
+          onDismissRequest = { onAudioLangExpandedChange(false) },
+          shape = AppDropdownShape,
+        ) {
+          MediaLanguagePreference.entries.forEach { lang ->
+            StyledDropdownMenuItem(
+              label = lang.localizedLabel(),
+              selected = selectedAudioLanguage == lang,
+              minContentWidth = 148.dp,
+              onClick = {
+                onAudioLangExpandedChange(false)
+                onAudioLanguageSelected(lang)
+              },
             )
-          },
-          label = { Text(stringResource(R.string.label_cut_fragment)) },
-        )
-      }
-      ExpandableOptionsFlowRow(visible = audioLangExpanded) {
-        MediaLanguagePreference.entries.forEach { lang ->
-          FilterChip(
-            selected = selectedAudioLanguage == lang,
-            onClick = {
-              onAudioLanguageSelected(lang)
-              onAudioLangExpandedChange(false)
-            },
-            label = { Text(lang.localizedLabel()) },
-          )
+          }
         }
       }
+      CompactSelectorPill(
+        leadingIcon = Icons.Default.ContentCut,
+        label = stringResource(R.string.label_cut_fragment),
+        selected = isCutSectionEnabled,
+        onClick = { onCutSectionEnabledChanged(!isCutSectionEnabled) },
+      )
     }
   } else if (selectedQuality.isGif) {
     Row(
@@ -724,100 +862,97 @@ internal fun AudioVideoOptionsSection(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      FilterChip(
+      CompactSelectorPill(
+        leadingIcon = Icons.Default.ContentCut,
+        label = stringResource(R.string.label_cut_fragment),
         selected = isCutSectionEnabled,
         onClick = { onCutSectionEnabledChanged(!isCutSectionEnabled) },
-        leadingIcon = {
-          Icon(
-            Icons.Default.ContentCut,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-          )
-        },
-        label = {
-          Text(
-            stringResource(R.string.label_cut_fragment),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        },
       )
     }
   } else {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      ScrollableChipRow {
-        FilterChip(
+    val subChipLabel =
+      if (includeSubtitles) {
+        stringResource(R.string.sub_lang_chip_label, selectedSubtitleLanguage.localizedLabel())
+      } else {
+        stringResource(R.string.sub_lang_chip_label, stringResource(R.string.sub_off_label))
+      }
+    ScrollableChipRow {
+      Box {
+        CompactSelectorPill(
+          label = subChipLabel,
           selected = includeSubtitles,
+          showChevron = true,
+          expanded = subLangExpanded,
           onClick = {
-            val next = !includeSubtitles
-            onIncludeSubtitlesChanged(next)
-            if (!next) onSubLangExpandedChange(false)
+            onAudioLangExpandedChange(false)
+            onSubLangExpandedChange(true)
           },
-          label = { Text(stringResource(R.string.action_subtitles_full), maxLines = 1, softWrap = false) },
         )
-        if (includeSubtitles) {
-          ExpandableToggleChip(
-            label = stringResource(R.string.sub_lang_chip_label, selectedSubtitleLanguage.localizedLabel()),
-            selected = selectedSubtitleLanguage != MediaLanguagePreference.AUTO,
-            expanded = subLangExpanded,
+        DropdownMenu(
+          expanded = subLangExpanded,
+          onDismissRequest = { onSubLangExpandedChange(false) },
+          shape = AppDropdownShape,
+        ) {
+          StyledDropdownMenuItem(
+            label = stringResource(R.string.sub_off_label),
+            selected = !includeSubtitles,
+            minContentWidth = 148.dp,
             onClick = {
-              val next = !subLangExpanded
-              onSubLangExpandedChange(next)
-              if (next) onAudioLangExpandedChange(false)
+              onIncludeSubtitlesChanged(false)
+              onSubLangExpandedChange(false)
             },
-            contentDescription =
-              if (subLangExpanded) "Hide subtitle language options" else "Show subtitle language options",
           )
+          HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+          MediaLanguagePreference.entries.forEach { lang ->
+            StyledDropdownMenuItem(
+              label = lang.localizedLabel(),
+              selected = includeSubtitles && selectedSubtitleLanguage == lang,
+              minContentWidth = 148.dp,
+              onClick = {
+                onIncludeSubtitlesChanged(true)
+                onSubtitleLanguageSelected(lang)
+                onSubLangExpandedChange(false)
+              },
+            )
+          }
         }
+      }
+      Box {
         ExpandableToggleChip(
           label = stringResource(R.string.audio_lang_chip_label, selectedAudioLanguage.localizedLabel()),
           selected = selectedAudioLanguage != MediaLanguagePreference.AUTO,
           expanded = audioLangExpanded,
           onClick = {
-            val next = !audioLangExpanded
-            onAudioLangExpandedChange(next)
-            if (next) onSubLangExpandedChange(false)
+            onSubLangExpandedChange(false)
+            onAudioLangExpandedChange(true)
           },
           contentDescription =
             if (audioLangExpanded) "Hide audio track options" else "Show audio track options",
         )
-        FilterChip(
-          selected = isCutSectionEnabled,
-          onClick = { onCutSectionEnabledChanged(!isCutSectionEnabled) },
-          leadingIcon = {
-            Icon(
-              Icons.Default.ContentCut,
-              contentDescription = null,
-              modifier = Modifier.size(16.dp),
+        DropdownMenu(
+          expanded = audioLangExpanded,
+          onDismissRequest = { onAudioLangExpandedChange(false) },
+          shape = AppDropdownShape,
+        ) {
+          MediaLanguagePreference.entries.forEach { lang ->
+            StyledDropdownMenuItem(
+              label = lang.localizedLabel(),
+              selected = selectedAudioLanguage == lang,
+              minContentWidth = 148.dp,
+              onClick = {
+                onAudioLangExpandedChange(false)
+                onAudioLanguageSelected(lang)
+              },
             )
-          },
-          label = { Text(stringResource(R.string.label_cut_fragment), maxLines = 1, softWrap = false) },
-        )
-      }
-      ExpandableOptionsFlowRow(visible = audioLangExpanded) {
-        MediaLanguagePreference.entries.forEach { lang ->
-          FilterChip(
-            selected = selectedAudioLanguage == lang,
-            onClick = {
-              onAudioLanguageSelected(lang)
-              onAudioLangExpandedChange(false)
-            },
-            label = { Text(lang.localizedLabel()) },
-          )
+          }
         }
       }
-      ExpandableOptionsFlowRow(visible = includeSubtitles && subLangExpanded) {
-        MediaLanguagePreference.entries.forEach { lang ->
-          FilterChip(
-            selected = selectedSubtitleLanguage == lang,
-            onClick = {
-              onSubtitleLanguageSelected(lang)
-              onSubLangExpandedChange(false)
-            },
-            label = { Text(lang.localizedLabel()) },
-          )
-        }
-      }
+      CompactSelectorPill(
+        leadingIcon = Icons.Default.ContentCut,
+        label = stringResource(R.string.label_cut_fragment),
+        selected = isCutSectionEnabled,
+        onClick = { onCutSectionEnabledChanged(!isCutSectionEnabled) },
+      )
     }
   }
 }
@@ -1222,6 +1357,7 @@ internal fun HistoryHeaderBar(
       DropdownMenu(
         expanded = showSortMenu,
         onDismissRequest = { showSortMenu = false },
+        shape = AppDropdownShape,
       ) {
         DropdownMenuItem(
           text = {

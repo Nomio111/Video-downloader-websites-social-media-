@@ -208,6 +208,7 @@ class BooksViewModel(
   fun clearResults() {
     cancelSearch()
     dismissChaptersSheet()
+    dismissAudioChaptersSheet()
     _uiState.update {
       it.copy(
         queryInput = "",
@@ -494,7 +495,14 @@ class BooksViewModel(
 
       if (loadedAudio.isEmpty()) {
         viewModelScope.launch {
-          val fetched = runCatching { repository.fetchAudiobookChapters(item) }.getOrNull().orEmpty()
+          val fetched =
+            try {
+              repository.fetchAudiobookChapters(item)
+            } catch (e: CancellationException) {
+              throw e
+            } catch (_: Throwable) {
+              emptyList()
+            }
           if (fetched.isNotEmpty() && _uiState.value.bookmarks.any { it.id == id }) {
             val seeded = MediaBookmarkCodec.applyAudiobookFeedUpdate(bookmark, fetched, timeProvider())
             val refreshed =
@@ -528,7 +536,14 @@ class BooksViewModel(
     val mangaId = BookJsonParser.extractMangaDexId(item.targetUrl)
     if (mangaId != null && loadedChapters.isEmpty()) {
       viewModelScope.launch {
-        val fetched = runCatching { repository.fetchMangaChapters(mangaId) }.getOrNull().orEmpty()
+        val fetched =
+          try {
+            repository.fetchMangaChapters(mangaId)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: Throwable) {
+            emptyList()
+          }
         if (fetched.isNotEmpty() && _uiState.value.bookmarks.any { it.id == id }) {
           val seeded = MediaBookmarkCodec.applyMangaFeedUpdate(bookmark, fetched, timeProvider())
           val refreshed =
@@ -572,15 +587,27 @@ class BooksViewModel(
             when (b.kind) {
               SavedMediaKind.MANGA -> {
                 val mangaId = BookJsonParser.extractMangaDexId(b.targetUrl) ?: return@forEach
-                val chapters = runCatching { repository.fetchMangaChapters(mangaId) }.getOrNull() ?: return@forEach
+                val chapters =
+                  try {
+                    repository.fetchMangaChapters(mangaId)
+                  } catch (e: CancellationException) {
+                    throw e
+                  } catch (_: Throwable) {
+                    null
+                  } ?: return@forEach
                 val next = MediaBookmarkCodec.applyMangaFeedUpdate(b, chapters, timeProvider())
                 if (next.newUpdatesCount > 0) withNewCount++
                 updatesMap[b.id] = next
               }
               SavedMediaKind.AUDIOBOOK -> {
                 val chapters =
-                  runCatching { repository.fetchAudiobookChapters(toBookSearchResult(b)) }.getOrNull()
-                    ?: return@forEach
+                  try {
+                    repository.fetchAudiobookChapters(toBookSearchResult(b))
+                  } catch (e: CancellationException) {
+                    throw e
+                  } catch (_: Throwable) {
+                    null
+                  } ?: return@forEach
                 val next = MediaBookmarkCodec.applyAudiobookFeedUpdate(b, chapters, timeProvider())
                 if (next.newUpdatesCount > 0) withNewCount++
                 updatesMap[b.id] = next

@@ -183,6 +183,7 @@ import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.RemoteImageCache
 import com.example.videodownloader.ui.common.ScrollableChipRow
+import com.example.videodownloader.ui.common.AppDropdownShape
 import com.example.videodownloader.ui.common.localizedLabel
 import com.example.videodownloader.ui.player.ExternalMediaHelper
 import com.example.videodownloader.ui.player.ExternalMediaResolver
@@ -197,10 +198,25 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun ClipboardBanner(
   url: String,
+  preview: VideoPreviewInfo? = null,
+  isLoadingPreview: Boolean = false,
   onPaste: () -> Unit,
   onDownload: () -> Unit,
   onDismiss: () -> Unit,
 ) {
+  val context = LocalContext.current
+  val thumbBitmap by
+    produceState<ImageBitmap?>(initialValue = null, key1 = preview?.thumbnailUrl) {
+      value = null
+      value = preview?.thumbnailUrl?.let { RemoteImageCache.load(it, context) }
+    }
+  val durationLabel = preview?.durationSeconds?.takeIf { it > 0 }?.let { formatTimecode(it.toLong()) }
+  val metaLine =
+    listOfNotNull(
+      durationLabel,
+      preview?.uploader?.takeIf { it.isNotBlank() },
+    ).joinToString(" • ")
+
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
     modifier = Modifier.fillMaxWidth(),
@@ -213,6 +229,13 @@ internal fun ClipboardBanner(
           color = MaterialTheme.colorScheme.onTertiaryContainer,
           modifier = Modifier.weight(1f),
         )
+        if (isLoadingPreview && preview == null) {
+          CircularProgressIndicator(
+            modifier = Modifier.padding(end = 4.dp).size(14.dp),
+            strokeWidth = 1.8.dp,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
+          )
+        }
         IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
           Icon(
             Icons.Default.Close,
@@ -221,13 +244,66 @@ internal fun ClipboardBanner(
           )
         }
       }
-      Text(
-        text = url,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onTertiaryContainer,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+      if (preview != null) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .width(72.dp)
+                .height(42.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (thumbBitmap != null) {
+              Image(
+                bitmap = thumbBitmap!!,
+                contentDescription = preview.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            } else {
+              Icon(
+                imageVector = Icons.Default.PlayArrow,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = preview.title.ifBlank { url },
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onTertiaryContainer,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+            if (metaLine.isNotEmpty()) {
+              Text(
+                text = metaLine,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      } else {
+        Text(
+          text = url,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onTertiaryContainer,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = onPaste, modifier = Modifier.weight(1f)) {
           Text(stringResource(R.string.action_paste))
@@ -248,6 +324,7 @@ internal fun VideoPreviewCard(
   val context = LocalContext.current
   val thumbnailBitmap by
     produceState<ImageBitmap?>(initialValue = null, key1 = preview.thumbnailUrl) {
+      value = null
       value = preview.thumbnailUrl?.let { RemoteImageCache.load(it, context) }
     }
   val durationLabel = preview.durationSeconds?.takeIf { it > 0 }?.let { formatTimecode(it.toLong()) }
@@ -514,6 +591,7 @@ internal fun ActiveQueueSection(
               DropdownMenu(
                 expanded = showTaskMenu,
                 onDismissRequest = { showTaskMenu = false },
+                shape = AppDropdownShape,
               ) {
                 if (index > 0) {
                   DropdownMenuItem(
@@ -814,6 +892,7 @@ internal fun DownloadedItemCard(
         DropdownMenu(
           expanded = showItemMenu,
           onDismissRequest = { showItemMenu = false },
+          shape = AppDropdownShape,
         ) {
           DropdownMenuItem(
             text = { Text(stringResource(R.string.action_open)) },

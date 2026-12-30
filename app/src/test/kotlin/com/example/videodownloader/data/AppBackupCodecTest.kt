@@ -172,4 +172,37 @@ class AppBackupCodecTest {
     assertNull(decodedLegacy.playerLibrary)
     assertNull(decodedLegacy.bookReaderSettings)
   }
+
+  @Test
+  fun backupCodec_applyToStore_sanitizesSpeedLimitAndClearsEmptyListsForV3() {
+    val calls = mutableMapOf<String, Any?>()
+    val fake =
+      java.lang.reflect.Proxy.newProxyInstance(
+        SettingsStore::class.java.classLoader,
+        arrayOf(SettingsStore::class.java),
+      ) { _, method, args ->
+        when (method.name) {
+          "setDownloadSpeedLimit", "setOpdsCatalogs", "setCustomSearchSources" -> {
+            calls[method.name] = args?.firstOrNull()
+            Unit
+          }
+          else -> null
+        }
+      } as SettingsStore
+    calls["setOpdsCatalogs"] = listOf(OpdsCatalogEntry("id", "Name", "https://example.org/opds"))
+    calls["setCustomSearchSources"] =
+      listOf(CustomSearchSource("id", "Site", "https://example.org/?q={q}", CustomSourceType.WEB_SEARCH))
+    AppBackupSnapshot.applyToStore(
+      AppBackupSnapshot(
+        schemaVersion = 3,
+        downloadSpeedLimit = "not-a-speed",
+        opdsCatalogs = emptyList(),
+        customSearchSources = emptyList(),
+      ),
+      fake,
+    )
+    assertNull(calls["setDownloadSpeedLimit"])
+    assertEquals(emptyList<OpdsCatalogEntry>(), calls["setOpdsCatalogs"])
+    assertEquals(emptyList<CustomSearchSource>(), calls["setCustomSearchSources"])
+  }
 }

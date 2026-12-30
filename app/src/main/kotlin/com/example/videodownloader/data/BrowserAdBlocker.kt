@@ -316,10 +316,49 @@ object BrowserAdBlocker {
     }
   }
 
-  private fun parseHttpUri(url: String): URI? =
+  private fun parseHttpUri(url: String): URI? {
+    val trimmed = url.trim()
     runCatching {
-      val uri = URI(url.trim())
+      val uri = URI(trimmed)
       val scheme = uri.scheme?.lowercase()
-      if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) uri else null
+      if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) return uri
+    }
+    val schemeEnd = trimmed.indexOf("://")
+    if (schemeEnd <= 0) return null
+    val scheme = trimmed.substring(0, schemeEnd).lowercase()
+    if (scheme != "http" && scheme != "https") return null
+    val sanitized =
+      buildString(trimmed.length + 16) {
+        for (ch in trimmed) {
+          when (ch) {
+            '|' -> append("%7C")
+            '[' -> append("%5B")
+            ']' -> append("%5D")
+            '{' -> append("%7B")
+            '}' -> append("%7D")
+            '^' -> append("%5E")
+            '`' -> append("%60")
+            ' ' -> append("%20")
+            '\\' -> append("%5C")
+            '"' -> append("%22")
+            '<' -> append("%3C")
+            '>' -> append("%3E")
+            else -> append(ch)
+          }
+        }
+      }
+    runCatching {
+      val uri = URI(sanitized)
+      if (!uri.host.isNullOrBlank()) return uri
+    }
+    val afterScheme = sanitized.substring(schemeEnd + 3)
+    val authorityEnd =
+      afterScheme.indexOfAny(charArrayOf('/', '?', '#')).let { if (it < 0) afterScheme.length else it }
+    val authority = afterScheme.substring(0, authorityEnd)
+    if (authority.isBlank()) return null
+    return runCatching {
+      val uri = URI("$scheme://$authority")
+      if (!uri.host.isNullOrBlank()) uri else null
     }.getOrNull()
+  }
 }

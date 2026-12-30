@@ -71,6 +71,8 @@ object BookTtsManager {
 
   private var tts: TextToSpeech? = null
   private var ttsReady = false
+  private var serviceStartPending = false
+  private var stopRequestedBeforeAttach = false
   private var pendingSpeakAction: (() -> Unit)? = null
   private var activePages: List<TextBookPage> = emptyList()
   private var activeSessionToken: Int = 0
@@ -101,7 +103,7 @@ object BookTtsManager {
   fun attachService(service: BookTtsService) {
     appContext = service.applicationContext
     activeService = service
-    ensureEngine(service.applicationContext)
+    serviceStartPending = false
     val notif = BookTtsNotificationHelper.buildNotification(service, _state.value)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       service.startForeground(
@@ -111,6 +113,24 @@ object BookTtsManager {
       )
     } else {
       service.startForeground(BookTtsNotificationHelper.NOTIFICATION_ID, notif)
+    }
+    if (stopRequestedBeforeAttach || !_state.value.isSpeaking) {
+      stopRequestedBeforeAttach = false
+      stopServiceForeground(service)
+      return
+    }
+    ensureEngine(service.applicationContext)
+  }
+
+  private fun stopServiceForeground(svc: BookTtsService) {
+    runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        svc.stopForeground(Service.STOP_FOREGROUND_REMOVE)
+      } else {
+        @Suppress("DEPRECATION")
+        svc.stopForeground(true)
+      }
+      svc.stopSelf()
     }
   }
 
@@ -144,7 +164,12 @@ object BookTtsManager {
   ) {
     val ctx = context.applicationContext
     appContext = ctx
+    val switchingBooks = _state.value.bookKey.isNotEmpty() && _state.value.bookKey != bookKey
+    if (switchingBooks) {
+      clearSleepTimer()
+    }
     activePages = pages
+    stopRequestedBeforeAttach = false
     val safePage = startPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     val chTitle = pages.getOrNull(safePage)?.chapterTitle.orEmpty()
     val token = sessionSeq.incrementAndGet()
@@ -249,20 +274,18 @@ object BookTtsManager {
   fun stopReading() {
     sessionSeq.incrementAndGet()
     pendingSpeakAction = null
+    activePages = emptyList()
     mainHandler.removeCallbacks(sleepTickRunnable)
     sleepTickerRunning = false
     runCatching { tts?.stop() }
     _state.update { it.copy(isSpeaking = false, sleepTimerRemainingSec = null) }
-    activeService?.let { svc ->
-      runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-          svc.stopForeground(Service.STOP_FOREGROUND_REMOVE)
-        } else {
-          @Suppress("DEPRECATION")
-          svc.stopForeground(true)
-        }
-        svc.stopSelf()
-      }
+    val svc = activeService
+    if (svc != null) {
+      stopRequestedBeforeAttach = false
+      serviceStartPending = false
+      stopServiceForeground(svc)
+    } else if (serviceStartPending) {
+      stopRequestedBeforeAttach = true
     }
   }
 
@@ -372,6 +395,11 @@ object BookTtsManager {
           val engine = instance ?: return@post
           if (status != TextToSpeech.SUCCESS) {
             ttsReady = false
+            runCatching { engine.shutdown() }
+            if (tts === engine) tts = null
+            pendingSpeakAction = null
+            _state.update { it.copy(isEngineReady = false, isSpeaking = false) }
+            activeService?.let(::stopServiceForeground)
             return@post
           }
           val res = engine.setLanguage(Locale.getDefault())
@@ -401,12 +429,20 @@ object BookTtsManager {
               @Deprecated("Deprecated in Java")
               override fun onError(utteranceId: String?) {
                 if (utteranceId == "preview_sample") return
-                mainHandler.post { stopReading() }
+                val uttToken = utteranceId?.split('_')?.getOrNull(1)?.toIntOrNull()
+                if (uttToken != null && uttToken != activeSessionToken) return
+                mainHandler.post {
+                  if (uttToken == null || uttToken == activeSessionToken) stopReading()
+                }
               }
 
               override fun onError(utteranceId: String?, errorCode: Int) {
                 if (utteranceId == "preview_sample") return
-                mainHandler.post { stopReading() }
+                val uttToken = utteranceId?.split('_')?.getOrNull(1)?.toIntOrNull()
+                if (uttToken != null && uttToken != activeSessionToken) return
+                mainHandler.post {
+                  if (uttToken == null || uttToken == activeSessionToken) stopReading()
+                }
               }
 
               override fun onStop(utteranceId: String?, interrupted: Boolean) = Unit
@@ -444,12 +480,32 @@ object BookTtsManager {
     }
   }
 
-  private fun speakPageInternal(pageIndex: Int, token: Int) {
+  private fun speakPageInternal(startPageIndex: Int, token: Int) {
     val engine = tts ?: return
-    val pageText = activePages.getOrNull(pageIndex)?.text.orEmpty()
-    if (pageText.isBlank()) {
-      handlePageFinished(token)
-      return
+    val stopAtChapter = _state.value.sleepTimerOption == TtsSleepTimerOption.END_OF_CHAPTER
+    var pageIndex = startPageIndex
+    var pageText = ""
+    while (true) {
+      if (token != activeSessionToken) return
+      pageText = activePages.getOrNull(pageIndex)?.text.orEmpty()
+      if (pageText.isNotBlank()) break
+      val nextPage =
+        BookTtsHelper.resolveNextPageToSpeak(
+          currentPage = pageIndex,
+          pages = activePages,
+          autoAdvance = _state.value.autoAdvancePages,
+          stopAtEndOfChapter = stopAtChapter,
+        )
+      if (nextPage == null) {
+        if (stopAtChapter) clearSleepTimer()
+        stopReading()
+        return
+      }
+      pageIndex = nextPage
+    }
+    if (pageIndex != _state.value.currentPage) {
+      val chTitle = activePages.getOrNull(pageIndex)?.chapterTitle.orEmpty()
+      _state.update { it.copy(currentPage = pageIndex, chapterTitle = chTitle) }
     }
     val st = _state.value
     runCatching { engine.setSpeechRate(st.speed.coerceIn(0.6f, 2.2f)) }
@@ -484,6 +540,8 @@ object BookTtsManager {
   }
 
   private fun startForegroundService(ctx: Context) {
+    serviceStartPending = true
+    stopRequestedBeforeAttach = false
     runCatching {
       val intent = Intent(ctx, BookTtsService::class.java)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -491,6 +549,8 @@ object BookTtsManager {
       } else {
         ctx.startService(intent)
       }
+    }.onFailure {
+      serviceStartPending = false
     }
   }
 

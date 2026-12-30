@@ -117,6 +117,8 @@ sealed interface PendingDuplicatePrompt {
 data class MainUiState(
   val urlInput: String = "",
   val clipboardSuggestionUrl: String? = null,
+  val clipboardPreview: VideoPreviewInfo? = null,
+  val isLoadingClipboardPreview: Boolean = false,
   val selectedQuality: VideoQuality = VideoQuality.P720,
   val lastVideoQuality: VideoQuality = VideoQuality.P720,
   val formatOverride: DownloadFormatOverride = DownloadFormatOverride.AUTO,
@@ -241,6 +243,8 @@ data class MainUiState(
 internal data class LocalScreenState(
   val urlInput: String = "",
   val clipboardSuggestionUrl: String? = null,
+  val clipboardPreview: VideoPreviewInfo? = null,
+  val isLoadingClipboardPreview: Boolean = false,
   val selectedQuality: VideoQuality = VideoQuality.P720,
   val lastVideoQuality: VideoQuality = VideoQuality.P720,
   val formatOverride: DownloadFormatOverride = DownloadFormatOverride.AUTO,

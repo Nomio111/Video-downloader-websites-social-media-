@@ -221,6 +221,9 @@ fun MainScreen(
   onRequestDownloadWithPermissions: (fromClipboardSuggestion: Boolean) -> Unit = {},
   onRequestPlaylistDownloadWithPermissions: () -> Unit = {},
   onOpenUrlInBrowser: (String) -> Unit = {},
+  onOpenBrowserTab: () -> Unit = {},
+  onOpenMoviesTab: () -> Unit = {},
+  onOpenBooksTab: () -> Unit = {},
   bottomBar: @Composable () -> Unit = {},
   useExternalPermissionHandler: Boolean = false,
   showSnackbarHost: Boolean = true,
@@ -298,6 +301,7 @@ fun MainScreen(
       activePlayerItem = null
       activePlayerCustomPlaylist = null
       activeImageItem = null
+      activeBookItem = null
       onCloseStandalonePlayerConsumed()
     }
   }
@@ -500,13 +504,19 @@ fun MainScreen(
   val exportBackupLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
       if (uri != null) {
-        runCatching {
-          val playerBackup = PlaybackPreferencesStore(context).exportBackup()
-          val readerBackup = com.example.videodownloader.ui.books.BookReaderStore(context).exportBackupSettings()
-          val payload = viewModel.exportBackupJson(playerBackup, readerBackup)
-          context.contentResolver.openOutputStream(uri)?.use { out ->
-            out.write(payload.toByteArray(Charsets.UTF_8))
-          }
+        coroutineScope.launch {
+          val ok =
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+              runCatching {
+                val playerBackup = PlaybackPreferencesStore(context).exportBackup()
+                val readerBackup = com.example.videodownloader.ui.books.BookReaderStore(context).exportBackupSettings()
+                val payload = viewModel.exportBackupJson(playerBackup, readerBackup, markExported = false)
+                val out = context.contentResolver.openOutputStream(uri) ?: return@runCatching false
+                out.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                true
+              }.getOrDefault(false)
+            }
+          viewModel.reportBackupExportResult(ok)
         }
       }
     }
@@ -514,18 +524,22 @@ fun MainScreen(
   val importBackupLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri != null) {
-        val raw =
-          runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-          }.getOrNull()
-        if (!raw.isNullOrBlank()) {
-          val playerPrefs = PlaybackPreferencesStore(context)
-          val readerStore = com.example.videodownloader.ui.books.BookReaderStore(context)
-          viewModel.importBackupJson(
-            raw,
-            onRestorePlayerLibrary = { lib -> playerPrefs.restoreBackup(lib) },
-            onRestoreBookReaderSettings = { br -> readerStore.restoreBackupSettings(br) },
-          )
+        coroutineScope.launch {
+          val raw =
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+              runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+              }.getOrNull()
+            }
+          if (!raw.isNullOrBlank()) {
+            val playerPrefs = PlaybackPreferencesStore(context)
+            val readerStore = com.example.videodownloader.ui.books.BookReaderStore(context)
+            viewModel.importBackupJson(
+              raw,
+              onRestorePlayerLibrary = { lib -> playerPrefs.restoreBackup(lib) },
+              onRestoreBookReaderSettings = { br -> readerStore.restoreBackupSettings(br) },
+            )
+          }
         }
       }
     }
@@ -789,6 +803,9 @@ fun MainScreen(
     onScheduleWindowChanged = viewModel::onScheduleWindowChanged,
     onChargingOnlyDownloadsChanged = viewModel::onChargingOnlyDownloadsChanged,
     onOpenUrlInBrowser = onOpenUrlInBrowser,
+    onOpenBrowserTab = onOpenBrowserTab,
+    onOpenMoviesTab = onOpenMoviesTab,
+    onOpenBooksTab = onOpenBooksTab,
     bottomBar = bottomBar,
     showSnackbarHost = showSnackbarHost,
     onRetryEngineInit = { (context.applicationContext as VideoDownloaderApp).retryEngineInit() },

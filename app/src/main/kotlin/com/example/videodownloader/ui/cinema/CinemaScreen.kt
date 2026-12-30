@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -101,7 +102,10 @@ import com.example.videodownloader.ui.common.ManageBuiltInSourcesDialog
 import com.example.videodownloader.ui.common.SourcesMenuActionButton
 import com.example.videodownloader.ui.common.BookmarksBottomSheet
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
+import com.example.videodownloader.ui.common.AppDropdownShape
+import com.example.videodownloader.ui.common.CompactSelectorPill
 import com.example.videodownloader.ui.common.ExpandableToggleChip
+import com.example.videodownloader.ui.common.StyledDropdownMenuItem
 import com.example.videodownloader.ui.common.formatCinemaSourcesLabel
 import com.example.videodownloader.ui.common.QueueStatusSummaryCard
 import com.example.videodownloader.ui.common.ScrollableChipRow
@@ -136,10 +140,10 @@ fun CinemaScreen(
   val focusManager = LocalFocusManager.current
   var showBookmarksSheet by remember { mutableStateOf(false) }
   var showManageSourcesDialog by remember { mutableStateOf(false) }
-  var qualityOptionsExpanded by rememberSaveable { mutableStateOf(false) }
-  var sourceExpanded by rememberSaveable { mutableStateOf(false) }
-  var audioLangExpanded by rememberSaveable { mutableStateOf(false) }
-  var subLangExpanded by rememberSaveable { mutableStateOf(false) }
+  var qualityOptionsExpanded by remember { mutableStateOf(false) }
+  var sourceExpanded by remember { mutableStateOf(false) }
+  var audioLangExpanded by remember { mutableStateOf(false) }
+  var subLangExpanded by remember { mutableStateOf(false) }
 
   val appPrefs = remember(context) { (context.applicationContext as? VideoDownloaderApp)?.preferences }
   val sourcesRevision by (appPrefs?.sourcesRevisionFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsStateWithLifecycle()
@@ -279,23 +283,17 @@ fun CinemaScreen(
       item {
         ScrollableChipRow {
           CinemaCategory.entries.forEach { category ->
-            FilterChip(
+            CompactSelectorPill(
+              label = category.localizedLabel(),
               selected = state.selectedCategory == category,
               onClick = { viewModel.onCategorySelected(category) },
-              label = { Text(category.localizedLabel(), maxLines = 1, softWrap = false) },
             )
           }
-          FilterChip(
+          CompactSelectorPill(
+            leadingIcon = Icons.Default.Timer,
+            label = stringResource(R.string.cinema_10_min),
             selected = state.fullLengthOnly,
             onClick = { viewModel.onFullLengthOnlyChanged(!state.fullLengthOnly) },
-            leadingIcon = {
-              Icon(
-                Icons.Default.Timer,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-              )
-            },
-            label = { Text(stringResource(R.string.cinema_10_min), maxLines = 1, softWrap = false) },
           )
         }
       }
@@ -311,156 +309,164 @@ fun CinemaScreen(
           stringResource(R.string.action_more_selected, activeSummary.joinToString(", "))
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           ScrollableChipRow {
-            ExpandableToggleChip(
-              label = toggleLabel,
-              selected = true,
-              expanded = qualityOptionsExpanded,
-              onClick = {
-                val next = !qualityOptionsExpanded
-                qualityOptionsExpanded = next
-                if (next) {
+            Box {
+              ExpandableToggleChip(
+                label = toggleLabel,
+                selected = true,
+                expanded = qualityOptionsExpanded,
+                onClick = {
                   sourceExpanded = false
                   audioLangExpanded = false
                   subLangExpanded = false
-                }
-              },
-              contentDescription =
-                if (qualityOptionsExpanded) {
-                  "Hide quality and subtitle options"
-                } else {
-                  "Show quality and subtitle options"
+                  qualityOptionsExpanded = true
                 },
-            )
-            ExpandableToggleChip(
-              label = stringResource(R.string.audio_lang_chip_label, state.selectedAudioLanguage.localizedLabel()),
-              selected = state.selectedAudioLanguage != MediaLanguagePreference.AUTO,
-              expanded = audioLangExpanded,
-              onClick = {
-                val next = !audioLangExpanded
-                audioLangExpanded = next
-                if (next) {
+                contentDescription =
+                  if (qualityOptionsExpanded) {
+                    "Hide quality and subtitle options"
+                  } else {
+                    "Show quality and subtitle options"
+                  },
+              )
+              DropdownMenu(
+                expanded = qualityOptionsExpanded,
+                onDismissRequest = { qualityOptionsExpanded = false },
+                shape = AppDropdownShape,
+              ) {
+                cinemaVideoQualities.forEach { quality ->
+                  StyledDropdownMenuItem(
+                    label = quality.localizedLabel(),
+                    selected = state.selectedQuality == quality,
+                    minContentWidth = 156.dp,
+                    onClick = {
+                      qualityOptionsExpanded = false
+                      viewModel.onQualitySelected(quality)
+                    },
+                  )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                StyledDropdownMenuItem(
+                  label = subtitlesLabel,
+                  selected = state.includeSubtitles,
+                  leadingIcon = Icons.Default.Subtitles,
+                  minContentWidth = 156.dp,
+                  onClick = { viewModel.onIncludeSubtitlesChanged(!state.includeSubtitles) },
+                )
+              }
+            }
+            Box {
+              ExpandableToggleChip(
+                label = stringResource(R.string.audio_lang_chip_label, state.selectedAudioLanguage.localizedLabel()),
+                selected = state.selectedAudioLanguage != MediaLanguagePreference.AUTO,
+                expanded = audioLangExpanded,
+                onClick = {
                   qualityOptionsExpanded = false
                   sourceExpanded = false
                   subLangExpanded = false
+                  audioLangExpanded = true
+                },
+                contentDescription =
+                  if (audioLangExpanded) "Hide audio track options" else "Show audio track options",
+              )
+              DropdownMenu(
+                expanded = audioLangExpanded,
+                onDismissRequest = { audioLangExpanded = false },
+                shape = AppDropdownShape,
+              ) {
+                MediaLanguagePreference.entries.forEach { lang ->
+                  StyledDropdownMenuItem(
+                    label = lang.localizedLabel(),
+                    selected = state.selectedAudioLanguage == lang,
+                    minContentWidth = 148.dp,
+                    onClick = {
+                      audioLangExpanded = false
+                      viewModel.onAudioLanguageSelected(lang)
+                    },
+                  )
                 }
-              },
-              contentDescription =
-                if (audioLangExpanded) "Hide audio track options" else "Show audio track options",
-            )
+              }
+            }
             if (state.includeSubtitles) {
-              ExpandableToggleChip(
-                label = stringResource(R.string.sub_lang_chip_label, state.selectedSubtitleLanguage.localizedLabel()),
-                selected = state.selectedSubtitleLanguage != MediaLanguagePreference.AUTO,
-                expanded = subLangExpanded,
-                onClick = {
-                  val next = !subLangExpanded
-                  subLangExpanded = next
-                  if (next) {
+              Box {
+                ExpandableToggleChip(
+                  label = stringResource(R.string.sub_lang_chip_label, state.selectedSubtitleLanguage.localizedLabel()),
+                  selected = state.selectedSubtitleLanguage != MediaLanguagePreference.AUTO,
+                  expanded = subLangExpanded,
+                  onClick = {
                     qualityOptionsExpanded = false
                     sourceExpanded = false
                     audioLangExpanded = false
-                  }
-                },
-                contentDescription =
-                  if (subLangExpanded) "Hide subtitle language options" else "Show subtitle language options",
-              )
-            }
-            ExpandableToggleChip(
-              label = stringResource(R.string.source_chip_label, formatCinemaSourcesLabel(state.selectedSources)),
-              selected = true,
-              expanded = sourceExpanded,
-              onClick = {
-                val next = !sourceExpanded
-                sourceExpanded = next
-                if (next) {
-                  qualityOptionsExpanded = false
-                  audioLangExpanded = false
-                  subLangExpanded = false
-                }
-              },
-              contentDescription =
-                if (sourceExpanded) "Hide source options" else "Show source options",
-            )
-          }
-
-          ExpandableOptionsFlowRow(visible = qualityOptionsExpanded) {
-            cinemaVideoQualities.forEach { quality ->
-              FilterChip(
-                selected = state.selectedQuality == quality,
-                onClick = {
-                  viewModel.onQualitySelected(quality)
-                  qualityOptionsExpanded = false
-                },
-                label = { Text(quality.localizedLabel()) },
-              )
-            }
-            FilterChip(
-              selected = state.includeSubtitles,
-              onClick = { viewModel.onIncludeSubtitlesChanged(!state.includeSubtitles) },
-              leadingIcon = {
-                Icon(
-                  Icons.Default.Subtitles,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
+                    subLangExpanded = true
+                  },
+                  contentDescription =
+                    if (subLangExpanded) "Hide subtitle language options" else "Show subtitle language options",
                 )
-              },
-              label = { Text(subtitlesLabel) },
-            )
-          }
-
-          ExpandableOptionsFlowRow(visible = audioLangExpanded) {
-            MediaLanguagePreference.entries.forEach { lang ->
-              FilterChip(
-                selected = state.selectedAudioLanguage == lang,
-                onClick = {
-                  viewModel.onAudioLanguageSelected(lang)
-                  audioLangExpanded = false
-                },
-                label = { Text(lang.localizedLabel()) },
-              )
-            }
-          }
-
-          ExpandableOptionsFlowRow(visible = state.includeSubtitles && subLangExpanded) {
-            MediaLanguagePreference.entries.forEach { lang ->
-              FilterChip(
-                selected = state.selectedSubtitleLanguage == lang,
-                onClick = {
-                  viewModel.onSubtitleLanguageSelected(lang)
-                  subLangExpanded = false
-                },
-                label = { Text(lang.localizedLabel()) },
-              )
-            }
-          }
-
-          ExpandableOptionsFlowRow(visible = sourceExpanded) {
-            CinemaSource.entries
-              .filter { it == CinemaSource.AUTO || it.name !in hiddenCinemaNames }
-              .forEach { source ->
-                val isSelected = source in state.selectedSources
-                val label =
-                  if (source == CinemaSource.AUTO) {
-                    source.localizedLabel()
-                  } else {
-                    SourceVisibilityHelper.resolveLabel(
-                      SourceVisibilityHelper.PREFIX_CINEMA,
-                      source.name,
-                      source.localizedLabel(),
-                      sourceLabelOverrides,
+                DropdownMenu(
+                  expanded = subLangExpanded,
+                  onDismissRequest = { subLangExpanded = false },
+                  shape = AppDropdownShape,
+                ) {
+                  MediaLanguagePreference.entries.forEach { lang ->
+                    StyledDropdownMenuItem(
+                      label = lang.localizedLabel(),
+                      selected = state.selectedSubtitleLanguage == lang,
+                      minContentWidth = 148.dp,
+                      onClick = {
+                        subLangExpanded = false
+                        viewModel.onSubtitleLanguageSelected(lang)
+                      },
                     )
                   }
-                FilterChip(
-                  selected = isSelected,
-                  onClick = {
-                    viewModel.onSourceSelected(source)
-                    if (source == CinemaSource.AUTO) {
-                      sourceExpanded = false
-                    }
-                  },
-                  label = { Text(label) },
-                )
+                }
               }
+            }
+            Box {
+              ExpandableToggleChip(
+                label = stringResource(R.string.source_chip_label, formatCinemaSourcesLabel(state.selectedSources)),
+                selected = true,
+                expanded = sourceExpanded,
+                onClick = {
+                  qualityOptionsExpanded = false
+                  audioLangExpanded = false
+                  subLangExpanded = false
+                  sourceExpanded = true
+                },
+                contentDescription =
+                  if (sourceExpanded) "Hide source options" else "Show source options",
+              )
+              DropdownMenu(
+                expanded = sourceExpanded,
+                onDismissRequest = { sourceExpanded = false },
+                shape = AppDropdownShape,
+              ) {
+                CinemaSource.entries
+                  .filter { it == CinemaSource.AUTO || it.name !in hiddenCinemaNames }
+                  .forEach { source ->
+                    val isSelected = source in state.selectedSources
+                    val label =
+                      if (source == CinemaSource.AUTO) {
+                        source.localizedLabel()
+                      } else {
+                        SourceVisibilityHelper.resolveLabel(
+                          SourceVisibilityHelper.PREFIX_CINEMA,
+                          source.name,
+                          source.localizedLabel(),
+                          sourceLabelOverrides,
+                        )
+                      }
+                    StyledDropdownMenuItem(
+                      label = label,
+                      selected = isSelected,
+                      minContentWidth = 180.dp,
+                      onClick = {
+                        viewModel.onSourceSelected(source)
+                        if (source == CinemaSource.AUTO) {
+                          sourceExpanded = false
+                        }
+                      },
+                    )
+                  }
+              }
+            }
           }
           if (state.failedSourceLabels.isNotEmpty()) {
             Text(

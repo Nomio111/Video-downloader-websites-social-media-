@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,7 +83,10 @@ import com.example.videodownloader.data.SourceVisibilityHelper
 import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.EditableBuiltInSource
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
+import com.example.videodownloader.ui.common.AppDropdownShape
+import com.example.videodownloader.ui.common.CompactSelectorPill
 import com.example.videodownloader.ui.common.ExpandableToggleChip
+import com.example.videodownloader.ui.common.StyledDropdownMenuItem
 import com.example.videodownloader.ui.common.ManageBuiltInSourcesDialog
 import com.example.videodownloader.ui.common.SourcesMenuActionButton
 import com.example.videodownloader.ui.common.formatMusicSourcesLabel
@@ -114,9 +118,9 @@ fun MusicScreen(
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   var showManageSourcesDialog by remember { mutableStateOf(false) }
-  var formatExpanded by rememberSaveable { mutableStateOf(false) }
-  var bitrateExpanded by rememberSaveable { mutableStateOf(false) }
-  var sourceExpanded by rememberSaveable { mutableStateOf(false) }
+  var formatExpanded by remember { mutableStateOf(false) }
+  var bitrateExpanded by remember { mutableStateOf(false) }
+  var sourceExpanded by remember { mutableStateOf(false) }
 
   val appPrefs = remember(context) { (context.applicationContext as? VideoDownloaderApp)?.preferences }
   val sourcesRevision by (appPrefs?.sourcesRevisionFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsStateWithLifecycle()
@@ -229,120 +233,123 @@ fun MusicScreen(
         val showBitratePicker = state.selectedAudioFormat != AudioFormat.FLAC
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           ScrollableChipRow {
-            ExpandableToggleChip(
-              label = stringResource(R.string.format_chip_label, state.selectedAudioFormat.label),
-              selected = true,
-              expanded = formatExpanded,
-              onClick = {
-                val next = !formatExpanded
-                formatExpanded = next
-                if (next) {
+            Box {
+              ExpandableToggleChip(
+                label = stringResource(R.string.format_chip_label, state.selectedAudioFormat.label),
+                selected = true,
+                expanded = formatExpanded,
+                onClick = {
                   bitrateExpanded = false
                   sourceExpanded = false
-                }
-              },
-              contentDescription =
-                if (formatExpanded) "Hide format options" else "Show format options",
-            )
-            if (showBitratePicker) {
-              ExpandableToggleChip(
-                label = stringResource(R.string.bitrate_chip_label, state.selectedBitrate.localizedLabel()),
-                selected = true,
-                expanded = bitrateExpanded,
-                onClick = {
-                  val next = !bitrateExpanded
-                  bitrateExpanded = next
-                  if (next) {
-                    formatExpanded = false
-                    sourceExpanded = false
-                  }
+                  formatExpanded = true
                 },
                 contentDescription =
-                  if (bitrateExpanded) "Hide bitrate options" else "Show bitrate options",
+                  if (formatExpanded) "Hide format options" else "Show format options",
               )
-            }
-            FilterChip(
-              selected = state.embedLyrics,
-              onClick = { viewModel.onEmbedLyricsChanged(!state.embedLyrics) },
-              leadingIcon = {
-                Icon(
-                  Icons.Default.Lyrics,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
-                )
-              },
-              label = { Text(stringResource(R.string.music_lyrics_chip), maxLines = 1, softWrap = false) },
-            )
-            ExpandableToggleChip(
-              label = stringResource(R.string.source_chip_label, formatMusicSourcesLabel(state.selectedSources)),
-              selected = true,
-              expanded = sourceExpanded,
-              onClick = {
-                val next = !sourceExpanded
-                sourceExpanded = next
-                if (next) {
-                  formatExpanded = false
-                  bitrateExpanded = false
+              DropdownMenu(
+                expanded = formatExpanded,
+                onDismissRequest = { formatExpanded = false },
+                shape = AppDropdownShape,
+              ) {
+                AudioFormat.entries.forEach { format ->
+                  StyledDropdownMenuItem(
+                    label = format.label,
+                    selected = state.selectedAudioFormat == format,
+                    minContentWidth = 148.dp,
+                    onClick = {
+                      formatExpanded = false
+                      viewModel.onAudioFormatSelected(format)
+                    },
+                  )
                 }
-              },
-              contentDescription =
-                if (sourceExpanded) "Hide source options" else "Show source options",
-            )
-          }
-
-          ExpandableOptionsFlowRow(visible = formatExpanded) {
-            AudioFormat.entries.forEach { format ->
-              FilterChip(
-                selected = state.selectedAudioFormat == format,
-                onClick = {
-                  viewModel.onAudioFormatSelected(format)
-                  formatExpanded = false
-                },
-                label = { Text(format.label) },
-              )
+              }
             }
-          }
-
-          ExpandableOptionsFlowRow(visible = bitrateExpanded && showBitratePicker) {
-            AudioBitrate.entries.forEach { bitrate ->
-              FilterChip(
-                selected = state.selectedBitrate == bitrate,
-                onClick = {
-                  viewModel.onAudioBitrateSelected(bitrate)
-                  bitrateExpanded = false
-                },
-                label = { Text(bitrate.localizedLabel()) },
-              )
-            }
-          }
-
-          ExpandableOptionsFlowRow(visible = sourceExpanded) {
-            MusicSource.entries
-              .filter { it == MusicSource.AUTO || it.name !in hiddenMusicNames }
-              .forEach { source ->
-                val isSelected = source in state.selectedSources
-                val label =
-                  if (source == MusicSource.AUTO) {
-                    source.localizedLabel()
-                  } else {
-                    SourceVisibilityHelper.resolveLabel(
-                      SourceVisibilityHelper.PREFIX_MUSIC,
-                      source.name,
-                      source.localizedLabel(),
-                      sourceLabelOverrides,
+            if (showBitratePicker) {
+              Box {
+                ExpandableToggleChip(
+                  label = stringResource(R.string.bitrate_chip_label, state.selectedBitrate.localizedLabel()),
+                  selected = true,
+                  expanded = bitrateExpanded,
+                  onClick = {
+                    formatExpanded = false
+                    sourceExpanded = false
+                    bitrateExpanded = true
+                  },
+                  contentDescription =
+                    if (bitrateExpanded) "Hide bitrate options" else "Show bitrate options",
+                )
+                DropdownMenu(
+                  expanded = bitrateExpanded,
+                  onDismissRequest = { bitrateExpanded = false },
+                  shape = AppDropdownShape,
+                ) {
+                  AudioBitrate.entries.forEach { bitrate ->
+                    StyledDropdownMenuItem(
+                      label = bitrate.localizedLabel(),
+                      selected = state.selectedBitrate == bitrate,
+                      minContentWidth = 156.dp,
+                      onClick = {
+                        bitrateExpanded = false
+                        viewModel.onAudioBitrateSelected(bitrate)
+                      },
                     )
                   }
-                FilterChip(
-                  selected = isSelected,
-                  onClick = {
-                    viewModel.onMusicSourceSelected(source)
-                    if (source == MusicSource.AUTO) {
-                      sourceExpanded = false
-                    }
-                  },
-                  label = { Text(label) },
-                )
+                }
               }
+            }
+            CompactSelectorPill(
+              leadingIcon = Icons.Default.Lyrics,
+              label = stringResource(R.string.music_lyrics_chip),
+              selected = state.embedLyrics,
+              onClick = { viewModel.onEmbedLyricsChanged(!state.embedLyrics) },
+            )
+            Box {
+              ExpandableToggleChip(
+                label = stringResource(R.string.source_chip_label, formatMusicSourcesLabel(state.selectedSources)),
+                selected = true,
+                expanded = sourceExpanded,
+                onClick = {
+                  formatExpanded = false
+                  bitrateExpanded = false
+                  sourceExpanded = true
+                },
+                contentDescription =
+                  if (sourceExpanded) "Hide source options" else "Show source options",
+              )
+              DropdownMenu(
+                expanded = sourceExpanded,
+                onDismissRequest = { sourceExpanded = false },
+                shape = AppDropdownShape,
+              ) {
+                MusicSource.entries
+                  .filter { it == MusicSource.AUTO || it.name !in hiddenMusicNames }
+                  .forEach { source ->
+                    val isSelected = source in state.selectedSources
+                    val label =
+                      if (source == MusicSource.AUTO) {
+                        source.localizedLabel()
+                      } else {
+                        SourceVisibilityHelper.resolveLabel(
+                          SourceVisibilityHelper.PREFIX_MUSIC,
+                          source.name,
+                          source.localizedLabel(),
+                          sourceLabelOverrides,
+                        )
+                      }
+                    StyledDropdownMenuItem(
+                      label = label,
+                      selected = isSelected,
+                      minContentWidth = 180.dp,
+                      onClick = {
+                        viewModel.onMusicSourceSelected(source)
+                        if (source == MusicSource.AUTO) {
+                          sourceExpanded = false
+                        }
+                      },
+                    )
+                  }
+              }
+            }
           }
           if (state.failedSourceLabels.isNotEmpty()) {
             Text(

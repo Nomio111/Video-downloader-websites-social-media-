@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 data class TvCastSessionState(
   val activeDevice: DlnaRendererDevice? = null,
@@ -42,6 +44,8 @@ data class TvCastSessionState(
   val positionMs: Long = 0L,
   val durationMs: Long = 0L,
   val browserUrl: String? = null,
+  val serverStarting: Boolean = false,
+  val serverError: Boolean = false,
 ) {
   val isActive: Boolean get() = activeDevice != null
 }
@@ -56,6 +60,8 @@ object TvCastSessionManager {
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val serverMutex = Mutex()
+  private val commandMutex = Mutex()
+  private val sessionGeneration = AtomicLong(0L)
   private val _state = MutableStateFlow(TvCastSessionState())
   val state: StateFlow<TvCastSessionState> = _state.asStateFlow()
 
@@ -88,13 +94,14 @@ object TvCastSessionManager {
       val key = "${item.id}|${item.contentUri}|${subtitleUri?.toString().orEmpty()}"
       val current = httpServer
       if (current != null && serverKey == key) {
+        _state.update { it.copy(browserUrl = current.pageUrl, serverStarting = false, serverError = false) }
         return@withLock current.pageUrl
       }
       if (_state.value.isActive) {
         // Keep the active cast server alive until user explicitly stops casting.
         return@withLock current?.pageUrl
       }
-      current?.stop()
+      _state.update { it.copy(serverStarting = true, serverError = false) }
       val server =
         LocalMediaHttpServer(
           context = context.applicationContext,
@@ -106,10 +113,17 @@ object TvCastSessionManager {
           subtitleName = subtitleName,
         )
       val started = withContext(Dispatchers.IO) { server.start() }
-      if (!started) return@withLock null
+      if (!started) {
+        _state.update { it.copy(serverStarting = false, serverError = true) }
+        return@withLock null
+      }
+      val previous = httpServer
       httpServer = server
       serverKey = key
-      _state.update { it.copy(browserUrl = server.pageUrl) }
+      if (previous != null) {
+        withContext(Dispatchers.IO) { previous.stop() }
+      }
+      _state.update { it.copy(browserUrl = server.pageUrl, serverStarting = false, serverError = false) }
       server.pageUrl
     }
   }
@@ -118,10 +132,13 @@ object TvCastSessionManager {
     scope.launch {
       serverMutex.withLock {
         if (_state.value.isActive) return@withLock
-        httpServer?.stop()
+        val toStop = httpServer
         httpServer = null
         serverKey = null
-        _state.update { it.copy(browserUrl = null) }
+        if (toStop != null) {
+          toStop.stop()
+        }
+        _state.update { it.copy(browserUrl = null, serverStarting = false, serverError = false) }
       }
     }
   }
@@ -137,105 +154,148 @@ object TvCastSessionManager {
     subtitleName: String? = null,
   ): Boolean {
     initContext(context)
-    val (server, createdForThisAttempt) =
-      serverMutex.withLock {
-        val key = "${item.id}|${item.contentUri}|${subtitleUri?.toString().orEmpty()}"
-        val existing = httpServer
-        if (existing != null && serverKey == key) {
-          existing to false
-        } else {
-          existing?.stop()
-          val created =
-            LocalMediaHttpServer(
-              context = context.applicationContext,
-              mediaUri = Uri.parse(item.contentUri),
-              fileName = item.fileName,
-              mimeType = item.mimeType.ifBlank { if (isAudio) "audio/mpeg" else "video/mp4" },
-              isAudio = isAudio,
-              subtitleUri = subtitleUri,
-              subtitleName = subtitleName,
-            )
-          val started = withContext(Dispatchers.IO) { created.start() }
-          if (!started) {
-            return false
+    val appCtx = context.applicationContext
+    // Execute on manager scope so cancelling a dialog coroutine cannot leak the server or state.
+    return scope.async {
+      val gen = sessionGeneration.incrementAndGet()
+      val key = "${item.id}|${item.contentUri}|${subtitleUri?.toString().orEmpty()}"
+      val mime = item.mimeType.ifBlank { if (isAudio) "audio/mpeg" else "video/mp4" }
+
+      val (targetServer, createdForAttempt) =
+        serverMutex.withLock {
+          if (sessionGeneration.get() != gen) return@async false
+          val existing = httpServer
+          if (existing != null && serverKey == key) {
+            existing to false
+          } else {
+            val created =
+              LocalMediaHttpServer(
+                context = appCtx,
+                mediaUri = Uri.parse(item.contentUri),
+                fileName = item.fileName,
+                mimeType = mime,
+                isAudio = isAudio,
+                subtitleUri = subtitleUri,
+                subtitleName = subtitleName,
+              )
+            val started = created.start()
+            if (!started) {
+              _state.update { it.copy(serverStarting = false, serverError = true) }
+              return@async false
+            }
+            created to true
           }
-          httpServer = created
-          serverKey = key
-          created to true
         }
-      }
-    val ok =
-      DlnaCastClient.castMedia(
-        device = device,
-        mediaUrl = server.mediaUrl,
-        title = item.fileName,
-        mimeType = item.mimeType.ifBlank { if (isAudio) "audio/mpeg" else "video/mp4" },
-        isAudio = isAudio,
-        startPositionMs = startPositionMs,
-      )
-    if (ok) {
-      _state.value =
-        TvCastSessionState(
-          activeDevice = device,
-          itemId = item.id,
+
+      val ok =
+        DlnaCastClient.castMedia(
+          device = device,
+          mediaUrl = targetServer.mediaUrl,
           title = item.fileName,
+          mimeType = mime,
           isAudio = isAudio,
-          isPlaying = true,
-          positionMs = startPositionMs.coerceAtLeast(0L),
-          durationMs = durationMs.coerceAtLeast(0L),
-          browserUrl = server.pageUrl,
+          startPositionMs = startPositionMs,
         )
-      startTickLoop()
-      appContext?.let { TvCastNotificationController.showOrUpdate(it, _state.value) }
-    } else if (createdForThisAttempt && !_state.value.isActive) {
-      serverMutex.withLock {
-        if (!_state.value.isActive && httpServer === server) {
-          server.stop()
-          httpServer = null
-          serverKey = null
+
+      if (ok && sessionGeneration.get() == gen) {
+        val previousToStop =
+          serverMutex.withLock {
+            if (sessionGeneration.get() != gen) return@withLock targetServer.takeIf { createdForAttempt }
+            val prev = if (httpServer !== targetServer) httpServer else null
+            httpServer = targetServer
+            serverKey = key
+            prev
+          }
+        if (sessionGeneration.get() != gen) {
+          if (createdForAttempt && previousToStop === targetServer) {
+            targetServer.stop()
+          }
+          DlnaCastClient.stop(device)
+          return@async false
         }
+        previousToStop?.stop()
+        val initialPos = startPositionMs.coerceAtLeast(0L)
+        val newState =
+          TvCastSessionState(
+            activeDevice = device,
+            itemId = item.id,
+            title = item.fileName,
+            isAudio = isAudio,
+            isPlaying = true,
+            positionMs = initialPos,
+            durationMs = durationMs.coerceAtLeast(0L),
+            browserUrl = targetServer.pageUrl,
+            serverStarting = false,
+            serverError = false,
+          )
+        _state.value = newState
+        startTickLoop(gen)
+        appContext?.let { TvCastNotificationController.showOrUpdate(it, newState) }
+        true
+      } else {
+        if (createdForAttempt) {
+          targetServer.stop()
+        }
+        if (ok && sessionGeneration.get() != gen) {
+          // Stop was requested while castMedia() was in flight.
+          DlnaCastClient.stop(device)
+        }
+        false
       }
-    }
-    return ok
+    }.await()
   }
 
   fun togglePlayPause() {
-    val st = _state.value
-    val device = st.activeDevice ?: return
-    val nextPlaying = !st.isPlaying
     scope.launch {
-      val ok = if (nextPlaying) DlnaCastClient.play(device) else DlnaCastClient.pause(device)
-      if (ok) {
-        _state.update { it.copy(isPlaying = nextPlaying) }
-        appContext?.let { TvCastNotificationController.showOrUpdate(it, _state.value) }
+      commandMutex.withLock {
+        val gen = sessionGeneration.get()
+        val st = _state.value
+        val device = st.activeDevice ?: return@withLock
+        val nextPlaying = !st.isPlaying
+        val ok = if (nextPlaying) DlnaCastClient.play(device) else DlnaCastClient.pause(device)
+        if (ok && sessionGeneration.get() == gen && _state.value.activeDevice?.controlUrl == device.controlUrl) {
+          _state.update { it.copy(isPlaying = nextPlaying) }
+          appContext?.let { TvCastNotificationController.showOrUpdate(it, _state.value) }
+        }
       }
     }
   }
 
   fun seekBy(deltaMs: Long) {
-    val st = _state.value
-    val device = st.activeDevice ?: return
-    val target = computeClampedSeekTarget(st.positionMs, deltaMs, st.durationMs)
     scope.launch {
-      val ok = DlnaCastClient.seek(device, target)
-      if (ok) {
-        _state.update { it.copy(positionMs = target) }
-        appContext?.let { TvCastNotificationController.showOrUpdate(it, _state.value) }
+      commandMutex.withLock {
+        val gen = sessionGeneration.get()
+        val st = _state.value
+        val device = st.activeDevice ?: return@withLock
+        val target = computeClampedSeekTarget(st.positionMs, deltaMs, st.durationMs)
+        val ok = DlnaCastClient.seek(device, target)
+        if (ok && sessionGeneration.get() == gen && _state.value.activeDevice?.controlUrl == device.controlUrl) {
+          _state.update { it.copy(positionMs = target) }
+          appContext?.let { TvCastNotificationController.showOrUpdate(it, _state.value) }
+        }
       }
     }
   }
 
   fun stopCasting() {
+    sessionGeneration.incrementAndGet()
     val device = _state.value.activeDevice
     tickJob?.cancel()
     tickJob = null
-    httpServer?.stop()
-    httpServer = null
-    serverKey = null
     _state.value = TvCastSessionState()
     appContext?.let { TvCastNotificationController.cancel(it) }
-    if (device != null) {
-      scope.launch { DlnaCastClient.stop(device) }
+    scope.launch {
+      val serverToStop =
+        serverMutex.withLock {
+          val s = httpServer
+          httpServer = null
+          serverKey = null
+          s
+        }
+      serverToStop?.stop()
+      if (device != null) {
+        DlnaCastClient.stop(device)
+      }
     }
   }
 
@@ -244,14 +304,17 @@ object TvCastSessionManager {
     return if (durationMs > 0L) raw.coerceAtMost(durationMs) else raw
   }
 
-  private fun startTickLoop() {
+  private fun startTickLoop(gen: Long) {
     tickJob?.cancel()
     tickJob =
       scope.launch {
-        while (isActive) {
+        var tickCount = 0
+        while (isActive && sessionGeneration.get() == gen) {
           delay(1_000L)
+          if (sessionGeneration.get() != gen) break
           val st = _state.value
-          if (!st.isActive) break
+          val device = st.activeDevice ?: break
+          tickCount++
           if (st.isPlaying) {
             val nextPos =
               if (st.durationMs > 0L) {
@@ -259,7 +322,39 @@ object TvCastSessionManager {
               } else {
                 st.positionMs + 1_000L
               }
-            _state.update { it.copy(positionMs = nextPos) }
+            _state.update {
+              if (sessionGeneration.get() == gen && it.activeDevice?.controlUrl == device.controlUrl) {
+                it.copy(positionMs = nextPos)
+              } else {
+                it
+              }
+            }
+          }
+          if (tickCount % 5 == 0) {
+            val posInfo = DlnaCastClient.getPositionInfo(device)
+            val transport = DlnaCastClient.getTransportState(device)
+            if (sessionGeneration.get() != gen) break
+            var notify = false
+            _state.update { cur ->
+              if (cur.activeDevice?.controlUrl != device.controlUrl) return@update cur
+              val syncedPos = posInfo?.first ?: cur.positionMs
+              val syncedDur = posInfo?.second?.takeIf { it > 0L } ?: cur.durationMs
+              val syncedPlaying =
+                when (transport) {
+                  "PLAYING" -> true
+                  "PAUSED_PLAYBACK" -> false
+                  else -> cur.isPlaying
+                }
+              if (syncedPlaying != cur.isPlaying) notify = true
+              cur.copy(positionMs = syncedPos, durationMs = syncedDur, isPlaying = syncedPlaying)
+            }
+            if (notify) {
+              appContext?.let { TvCastNotificationController.showOrUpdate(it, _state.value) }
+            }
+            if (tickCount >= 10 && transport == "STOPPED") {
+              stopCasting()
+              break
+            }
           }
         }
       }

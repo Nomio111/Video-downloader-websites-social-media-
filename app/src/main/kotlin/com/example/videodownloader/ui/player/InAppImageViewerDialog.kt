@@ -3,13 +3,16 @@ package com.example.videodownloader.ui.player
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.graphics.Movie
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -512,16 +515,67 @@ private suspend fun loadImageContent(
           isAnimated = drawable is AnimatedImageDrawable,
         )
       } else {
+        val maxDim = 2048
         if (InAppImageViewerHelper.isAnimatedImage(mimeType, fileName)) {
-          @Suppress("DEPRECATION")
-          val movie = context.contentResolver.openInputStream(uri)?.use { Movie.decodeStream(it) }
-          if (movie != null && movie.width() > 0 && movie.height() > 0) {
-            return@runCatching LoadedImageContent.LegacyGifMovie(movie)
+          val sizeBytes =
+            runCatching {
+              context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            }.getOrDefault(-1L)
+          if (sizeBytes in 0L..(16L * 1024L * 1024L)) {
+            @Suppress("DEPRECATION")
+            run {
+              val movie = context.contentResolver.openInputStream(uri)?.use { Movie.decodeStream(it) }
+              if (movie != null && movie.width() > 0 && movie.height() > 0 && movie.width() <= maxDim && movie.height() <= maxDim) {
+                return@runCatching LoadedImageContent.LegacyGifMovie(movie)
+              }
+            }
           }
         }
-        val bitmap =
-          context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val rawW = bounds.outWidth
+        val rawH = bounds.outHeight
+        if (rawW <= 0 || rawH <= 0) return@runCatching LoadedImageContent.Error
+        var sampleSize = 1
+        while ((rawW / sampleSize) > maxDim || (rawH / sampleSize) > maxDim) {
+          sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val rawBitmap =
+          context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
             ?: return@runCatching LoadedImageContent.Error
+        val exifOrientation =
+          runCatching {
+            context.contentResolver.openInputStream(uri)?.use {
+              ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            } ?: ExifInterface.ORIENTATION_NORMAL
+          }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val matrix =
+          Matrix().apply {
+            when (exifOrientation) {
+              ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+              ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+              ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+              ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+              ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+              ExifInterface.ORIENTATION_TRANSPOSE -> {
+                postRotate(90f)
+                postScale(-1f, 1f)
+              }
+              ExifInterface.ORIENTATION_TRANSVERSE -> {
+                postRotate(270f)
+                postScale(-1f, 1f)
+              }
+            }
+          }
+        val bitmap =
+          if (!matrix.isIdentity) {
+            val rotated = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+            if (rotated !== rawBitmap) rawBitmap.recycle()
+            rotated
+          } else {
+            rawBitmap
+          }
         LoadedImageContent.DrawableContent(
           drawable = BitmapDrawable(context.resources, bitmap),
           isAnimated = false,

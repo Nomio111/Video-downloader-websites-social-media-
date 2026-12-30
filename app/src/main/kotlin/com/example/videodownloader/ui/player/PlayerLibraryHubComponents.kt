@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.videodownloader.R
+import com.example.videodownloader.ui.common.AppDropdownShape
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
 import java.util.UUID
@@ -255,6 +256,7 @@ internal fun ContinueWatchingCard(
     DropdownMenu(
       expanded = showMenu,
       onDismissRequest = { showMenu = false },
+      shape = AppDropdownShape,
     ) {
       DropdownMenuItem(
         text = { Text(stringResource(R.string.player_hub_remove_from_recent)) },
@@ -405,7 +407,11 @@ internal fun FolderListRow(
       IconButton(onClick = { showMenu = true }, modifier = Modifier.size(38.dp)) {
         Icon(Icons.Default.MoreVert, contentDescription = null, tint = HubMuted, modifier = Modifier.size(20.dp))
       }
-      DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+      DropdownMenu(
+        expanded = showMenu,
+        onDismissRequest = { showMenu = false },
+        shape = AppDropdownShape,
+      ) {
         DropdownMenuItem(
           text = { Text(stringResource(R.string.player_hub_play_folder)) },
           leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
@@ -704,7 +710,11 @@ internal fun MediaItemsListView(
           IconButton(onClick = { showMenu = true }, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Default.MoreVert, contentDescription = null, tint = HubMuted, modifier = Modifier.size(18.dp))
           }
-          DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+          DropdownMenu(
+        expanded = showMenu,
+        onDismissRequest = { showMenu = false },
+        shape = AppDropdownShape,
+      ) {
             DropdownMenuItem(
               text = { Text(stringResource(R.string.player_hub_play_next)) },
               leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },

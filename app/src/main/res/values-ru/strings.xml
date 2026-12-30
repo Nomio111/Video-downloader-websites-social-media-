@@ -353,6 +353,7 @@
     <string name="lang_pref_original">Оригинал</string>
     <string name="audio_lang_chip_label">Звук: %1$s</string>
     <string name="sub_lang_chip_label">Субт.: %1$s</string>
+    <string name="sub_off_label">Выкл</string>
     <string name="action_check_proxy">Проверить</string>
     <string name="proxy_checking">Проверка…</string>
     <string name="proxy_check_ok">Работает • %1$d мс</string>
@@ -1147,4 +1148,15 @@
     <string name="format_sheet_audio_hint_opus">Минимальный размер</string>
     <string name="format_sheet_audio_hint_flac">Без потерь</string>
     <string name="format_sheet_gif_hint">Анимация без звука (до 360p)</string>
+    <string name="quality_section_label">Качество</string>
+    <string name="audio_format_section_label">Формат аудио</string>
+    <string name="quality_best_short">Макс.</string>
+    <string name="quality_all_sizes">Размеры</string>
+    <string name="format_mode_desc_auto">Определять способ автоматически</string>
+    <string name="format_mode_desc_video">Всегда сохранять как видео</string>
+    <string name="format_mode_desc_audio">Извлекать только звук даже из видео</string>
+    <string name="format_mode_desc_gif">Конвертировать в анимированный GIF</string>
+    <string name="format_mode_desc_raw">Скачать файл напрямую без обработки</string>
+    <string name="empty_downloads_title">Готово к загрузке</string>
+    <string name="empty_downloads_hint">Вставьте ссылку выше или выберите быстрый старт ниже.</string>
 </resources>

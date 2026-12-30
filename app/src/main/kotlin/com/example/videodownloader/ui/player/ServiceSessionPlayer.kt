@@ -124,8 +124,9 @@ internal class ServiceSessionPlayer(
 
         override fun onVideoSizeChanged(videoSize: VideoSize) = listener.onVideoSizeChanged(videoSize)
       }
-    synchronized(wrappedListeners) {
-      wrappedListeners[listener] = proxy
+    val prevProxy = synchronized(wrappedListeners) { wrappedListeners.put(listener, proxy) }
+    if (prevProxy != null) {
+      super.removeListener(prevProxy)
     }
     super.addListener(proxy)
   }

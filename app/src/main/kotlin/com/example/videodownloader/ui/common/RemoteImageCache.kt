@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -81,6 +82,9 @@ object RemoteImageCache {
       }
       newDeferred.complete(bitmap)
       bitmap
+    } catch (e: CancellationException) {
+      newDeferred.cancel(e)
+      throw e
     } catch (e: Exception) {
       newDeferred.complete(null)
       null

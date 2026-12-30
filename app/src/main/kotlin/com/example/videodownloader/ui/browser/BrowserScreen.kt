@@ -142,6 +142,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.videodownloader.data.BrowserAdBlocker
+import com.example.videodownloader.ui.common.AppDropdownShape
 import com.example.videodownloader.data.BrowserHistoryItem
 import com.example.videodownloader.data.DownloadTimeRange
 import com.example.videodownloader.data.TimeRangeParseResult
@@ -311,11 +312,14 @@ fun BrowserScreen(
   fun runDomScan() {
     val wv = webViewHolder.webView ?: return
     val ua = wv.settings.userAgentString
+    val targetUrl = state.currentUrl
+    val targetTitle = state.pageTitle
     wv.evaluateJavascript(BrowserDomScanner.extractionScript) { rawResult ->
+      if (viewModel.uiState.value.currentUrl != targetUrl) return@evaluateJavascript
       viewModel.onDomScanResult(
         rawJsResult = rawResult,
-        pageUrl = state.currentUrl,
-        pageTitle = state.pageTitle,
+        pageUrl = targetUrl,
+        pageTitle = targetTitle,
         userAgent = ua,
       )
     }
@@ -433,8 +437,10 @@ fun BrowserScreen(
         onOpenBlockedDomains = { showBlockedDomainsDialog = true },
         onCollectEpisodes = {
           val wv = webViewHolder.webView ?: return@BrowserToolbar
+          val targetUrl = state.currentUrl
           wv.evaluateJavascript(EpisodeLinkExtractor.extractionScript) { raw ->
-            val episodes = EpisodeLinkExtractor.extractEpisodeLinks(raw, state.currentUrl)
+            if (viewModel.uiState.value.currentUrl != targetUrl) return@evaluateJavascript
+            val episodes = EpisodeLinkExtractor.extractEpisodeLinks(raw, targetUrl)
             if (episodes.isEmpty()) {
               onShowMessage(context.getString(R.string.browser_episodes_none))
             } else {
@@ -760,6 +766,7 @@ fun BrowserScreen(
           DropdownMenu(
             expanded = showCaptureMenu,
             onDismissRequest = { showCaptureMenu = false },
+            shape = AppDropdownShape,
           ) {
             BrowserCaptureFilter.entries.forEach { filter ->
               DropdownMenuItem(
@@ -1089,10 +1096,13 @@ fun BrowserScreen(
         webViewHolder.webView?.stopLoading()
         val closedLastIncognito = viewModel.closeTab(tabId)
         if (closedLastIncognito) {
+          val hasNormalHistory = viewModel.uiState.value.openTabs.any { !it.isIncognito && !it.url.isNullOrBlank() }
           webViewHolder.webView?.apply {
-            clearCache(true)
             clearFormData()
-            clearHistory()
+            if (!hasNormalHistory) {
+              clearCache(true)
+              clearHistory()
+            }
           }
           onShowMessage(context.getString(R.string.browser_incognito_cleared))
         }
@@ -1135,6 +1145,7 @@ fun BrowserScreen(
                 removeSponsors = removeSponsors,
                 embedAudioMetadata = embedAudioMetadata,
                 embedLyrics = embedLyrics,
+                isEmbed = false,
               )
             DownloadFormatGuard.normalizeAndVerify(rawOptions).options
           }

@@ -64,4 +64,27 @@ class BrowserAdBlockerTest {
     assertTrue(BrowserAdBlocker.shouldBlockNavigationRedirect("https://doubleclick.net./click"))
     assertEquals("example.org", BrowserAdBlocker.extractNormalizedDomain("https://www.example.org./path with space"))
   }
+
+  @Test
+  fun blocksAdDomainsEvenWhenQueryContainsUnencodedSpecialCharacters() {
+    val pageUrl = "https://movies.example.com/watch/1"
+    assertTrue(
+      BrowserAdBlocker.shouldBlockSubresource(
+        "https://c1.popads.net/pop.js?a=1|2&b=[x]&c={y}^z",
+        pageUrl,
+      ),
+    )
+    assertTrue(
+      BrowserAdBlocker.shouldBlockNavigationRedirect(
+        "https://www.popads.net/click?meta=a|b[0]{1}^2",
+        pageUrl,
+      ),
+    )
+    assertTrue(
+      BrowserAdBlocker.shouldBlockSubresource(
+        "https://cdn.partner-net.org/pagead/banner.js?q=a|b[0]{1}^2",
+        pageUrl,
+      ),
+    )
+  }
 }

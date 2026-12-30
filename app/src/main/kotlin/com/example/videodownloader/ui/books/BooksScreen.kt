@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -102,7 +103,10 @@ import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.data.formatTimecode
 import com.example.videodownloader.ui.common.BookmarksBottomSheet
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
+import com.example.videodownloader.ui.common.AppDropdownShape
+import com.example.videodownloader.ui.common.CompactSelectorPill
 import com.example.videodownloader.ui.common.ExpandableToggleChip
+import com.example.videodownloader.ui.common.StyledDropdownMenuItem
 import com.example.videodownloader.ui.common.formatBookSourcesLabel
 import com.example.videodownloader.ui.common.QueueStatusSummaryCard
 import com.example.videodownloader.ui.common.ScrollableChipRow
@@ -135,8 +139,8 @@ fun BooksScreen(
   val focusManager = LocalFocusManager.current
   var showBookmarksSheet by remember { mutableStateOf(false) }
   var showManageSourcesDialog by remember { mutableStateOf(false) }
-  var formatExpanded by rememberSaveable { mutableStateOf(false) }
-  var sourceExpanded by rememberSaveable { mutableStateOf(false) }
+  var formatExpanded by remember { mutableStateOf(false) }
+  var sourceExpanded by remember { mutableStateOf(false) }
 
   val appPrefs = remember(context) { (context.applicationContext as? VideoDownloaderApp)?.preferences }
   val sourcesRevision by (appPrefs?.sourcesRevisionFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsStateWithLifecycle()
@@ -274,10 +278,10 @@ fun BooksScreen(
       item {
         ScrollableChipRow {
           BookCategory.entries.forEach { category ->
-            FilterChip(
+            CompactSelectorPill(
+              label = category.localizedLabel(),
               selected = state.selectedCategory == category,
               onClick = { viewModel.onCategorySelected(category) },
-              label = { Text(category.localizedLabel(), maxLines = 1, softWrap = false) },
             )
           }
         }
@@ -285,77 +289,88 @@ fun BooksScreen(
 
       item {
         val showFormatPicker =
-          state.selectedCategory != BookCategory.AUDIOBOOKS && state.selectedSource != BookSource.LIBRIVOX
+          state.selectedCategory != BookCategory.AUDIOBOOKS &&
+            !(state.selectedSources.size == 1 && state.selectedSources.first() == BookSource.LIBRIVOX)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           ScrollableChipRow {
             if (showFormatPicker) {
-              ExpandableToggleChip(
-                label = stringResource(R.string.format_chip_label, state.selectedFormat.label),
-                selected = true,
-                expanded = formatExpanded,
-                onClick = {
-                  val next = !formatExpanded
-                  formatExpanded = next
-                  if (next) sourceExpanded = false
-                },
-                contentDescription =
-                  if (formatExpanded) "Hide format options" else "Show format options",
-              )
-            }
-            ExpandableToggleChip(
-              label = stringResource(R.string.source_chip_label, formatBookSourcesLabel(state.selectedSources)),
-              selected = true,
-              expanded = sourceExpanded,
-              onClick = {
-                val next = !sourceExpanded
-                sourceExpanded = next
-                if (next) formatExpanded = false
-              },
-              contentDescription =
-                if (sourceExpanded) "Hide source options" else "Show source options",
-            )
-          }
-
-          ExpandableOptionsFlowRow(visible = formatExpanded && showFormatPicker) {
-            BookFormat.entries.forEach { format ->
-              FilterChip(
-                selected = state.selectedFormat == format,
-                onClick = {
-                  viewModel.onFormatSelected(format)
-                  formatExpanded = false
-                },
-                label = { Text(format.label) },
-              )
-            }
-          }
-
-          ExpandableOptionsFlowRow(visible = sourceExpanded) {
-            BookSource.entries
-              .filter { it == BookSource.AUTO || it.name !in hiddenBookNames }
-              .forEach { source ->
-                val isSelected = source in state.selectedSources
-                val label =
-                  if (source == BookSource.AUTO) {
-                    source.localizedLabel()
-                  } else {
-                    SourceVisibilityHelper.resolveLabel(
-                      SourceVisibilityHelper.PREFIX_BOOK,
-                      source.name,
-                      source.localizedLabel(),
-                      sourceLabelOverrides,
+              Box {
+                ExpandableToggleChip(
+                  label = stringResource(R.string.format_chip_label, state.selectedFormat.label),
+                  selected = true,
+                  expanded = formatExpanded,
+                  onClick = {
+                    sourceExpanded = false
+                    formatExpanded = true
+                  },
+                  contentDescription =
+                    if (formatExpanded) "Hide format options" else "Show format options",
+                )
+                DropdownMenu(
+                  expanded = formatExpanded,
+                  onDismissRequest = { formatExpanded = false },
+                  shape = AppDropdownShape,
+                ) {
+                  BookFormat.entries.forEach { format ->
+                    StyledDropdownMenuItem(
+                      label = format.label,
+                      selected = state.selectedFormat == format,
+                      minContentWidth = 148.dp,
+                      onClick = {
+                        formatExpanded = false
+                        viewModel.onFormatSelected(format)
+                      },
                     )
                   }
-                FilterChip(
-                  selected = isSelected,
-                  onClick = {
-                    viewModel.onSourceSelected(source)
-                    if (source == BookSource.AUTO) {
-                      sourceExpanded = false
-                    }
-                  },
-                  label = { Text(label) },
-                )
+                }
               }
+            }
+            Box {
+              ExpandableToggleChip(
+                label = stringResource(R.string.source_chip_label, formatBookSourcesLabel(state.selectedSources)),
+                selected = true,
+                expanded = sourceExpanded,
+                onClick = {
+                  formatExpanded = false
+                  sourceExpanded = true
+                },
+                contentDescription =
+                  if (sourceExpanded) "Hide source options" else "Show source options",
+              )
+              DropdownMenu(
+                expanded = sourceExpanded,
+                onDismissRequest = { sourceExpanded = false },
+                shape = AppDropdownShape,
+              ) {
+                BookSource.entries
+                  .filter { it == BookSource.AUTO || it.name !in hiddenBookNames }
+                  .forEach { source ->
+                    val isSelected = source in state.selectedSources
+                    val label =
+                      if (source == BookSource.AUTO) {
+                        source.localizedLabel()
+                      } else {
+                        SourceVisibilityHelper.resolveLabel(
+                          SourceVisibilityHelper.PREFIX_BOOK,
+                          source.name,
+                          source.localizedLabel(),
+                          sourceLabelOverrides,
+                        )
+                      }
+                    StyledDropdownMenuItem(
+                      label = label,
+                      selected = isSelected,
+                      minContentWidth = 180.dp,
+                      onClick = {
+                        viewModel.onSourceSelected(source)
+                        if (source == BookSource.AUTO) {
+                          sourceExpanded = false
+                        }
+                      },
+                    )
+                  }
+              }
+            }
           }
           if (state.failedSourceLabels.isNotEmpty()) {
             Text(

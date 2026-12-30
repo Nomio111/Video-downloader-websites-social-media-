@@ -204,7 +204,11 @@ data class AppBackupSnapshot(
       store.setBrowserUserAgentProfile(snapshot.browserUserAgentProfile)
       store.setBrowserCustomUserAgent(snapshot.browserCustomUserAgent?.trim()?.takeIf { it.isNotEmpty() })
       store.setProxyUrl(snapshot.proxyUrl?.trim()?.takeIf { it.isNotEmpty() && NetworkProxyHelper.isValidProxyUrl(it) })
-      store.setDownloadSpeedLimit(snapshot.downloadSpeedLimit?.trim()?.takeIf { it.isNotEmpty() })
+      val validSpeedLimit =
+        snapshot.downloadSpeedLimit
+          ?.trim()
+          ?.takeIf { it.isNotEmpty() && SpeedLimitParser.parse(it) is SpeedLimitParseResult.Valid }
+      store.setDownloadSpeedLimit(validSpeedLimit)
       store.setConcurrentFragments(normalizeConcurrentFragments(snapshot.concurrentFragments))
       store.setSkipDuplicatesEnabled(snapshot.skipDuplicatesEnabled)
       store.setConfirmBeforeDeleteEnabled(snapshot.confirmBeforeDelete)
@@ -215,10 +219,10 @@ data class AppBackupSnapshot(
       store.setStripTrackingEnabled(snapshot.stripTrackingEnabled)
       store.setOpdsCatalogUrl(snapshot.opdsCatalogUrl?.trim()?.takeIf { it.isNotEmpty() })
       val migratedOpds = OpdsCatalogCodec.migrateIfNeeded(snapshot.opdsCatalogs, snapshot.opdsCatalogUrl)
-      if (migratedOpds.isNotEmpty()) {
+      if (snapshot.schemaVersion >= 3 || migratedOpds.isNotEmpty()) {
         store.setOpdsCatalogs(migratedOpds)
       }
-      if (snapshot.customSearchSources.isNotEmpty()) {
+      if (snapshot.schemaVersion >= 3 || snapshot.customSearchSources.isNotEmpty()) {
         store.setCustomSearchSources(snapshot.customSearchSources)
       }
       store.setThemeMode(snapshot.themeMode)

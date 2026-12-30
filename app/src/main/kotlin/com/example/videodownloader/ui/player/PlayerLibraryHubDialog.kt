@@ -113,6 +113,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.R
+import com.example.videodownloader.ui.common.AppDropdownShape
 import com.example.videodownloader.ui.network.NetworkMediaBrowserDialog
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
@@ -834,6 +835,7 @@ fun PlayerLibraryHubDialog(
             DropdownMenu(
               expanded = showTopMenu,
               onDismissRequest = { showTopMenu = false },
+              shape = AppDropdownShape,
             ) {
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.network_title)) },
@@ -892,7 +894,7 @@ fun PlayerLibraryHubDialog(
                   showTopMenu = false
                   val next = !autoPlayNextEnabled
                   autoPlayNextEnabled = next
-                  prefsStore.saveAutoPlayNextEnabled(next)
+                  UnifiedPlayerEngine.setAutoPlayNextEnabled(next)
                   Toast.makeText(
                     context,
                     context.getString(if (next) R.string.player_auto_next_on else R.string.player_auto_next_off),
@@ -1860,7 +1862,7 @@ fun PlayerLibraryHubDialog(
             onClick = {
               val next = !backgroundVideoAudioEnabled
               backgroundVideoAudioEnabled = next
-              prefsStore.saveBackgroundVideoAudioEnabled(next)
+              UnifiedPlayerEngine.setBackgroundVideoAudioEnabled(next)
               showBgAudioConfirmDialog = false
               Toast.makeText(
                 context,

@@ -179,6 +179,8 @@ import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.ui.player.StreamPlaybackHelper
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
+import com.example.videodownloader.ui.common.AppDropdownShape
+import com.example.videodownloader.ui.common.CompactSelectorPill
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.ScrollableChipRow
 import com.example.videodownloader.ui.common.localizedDescription
@@ -346,15 +348,15 @@ internal fun DetectedVideosSheet(
           stringResource(R.string.action_more_selected, selectedQuality.localizedLabel())
         }
       ScrollableChipRow {
-        FilterChip(
+        CompactSelectorPill(
+          label = VideoQuality.AUDIO.localizedLabel(),
           selected = selectedQuality == VideoQuality.AUDIO,
           onClick = { onQualitySelected(VideoQuality.AUDIO) },
-          label = { Text(VideoQuality.AUDIO.localizedLabel(), maxLines = 1, softWrap = false) },
         )
-        FilterChip(
+        CompactSelectorPill(
+          label = VideoQuality.GIF.localizedLabel(),
           selected = selectedQuality == VideoQuality.GIF,
           onClick = { onQualitySelected(VideoQuality.GIF) },
-          label = { Text(VideoQuality.GIF.localizedLabel(), maxLines = 1, softWrap = false) },
         )
         ExpandableToggleChip(
           label = moreQualityLabel,
@@ -364,20 +366,14 @@ internal fun DetectedVideosSheet(
           contentDescription =
             if (moreQualitiesExpanded) "Hide video qualities" else "Show video qualities",
         )
-        FilterChip(
+        CompactSelectorPill(
+          leadingIcon = Icons.Default.ContentCut,
+          label = stringResource(R.string.label_cut_fragment),
           selected = cutEnabled,
           onClick = {
             cutEnabled = !cutEnabled
             cutError = null
           },
-          leadingIcon = {
-            Icon(
-              Icons.Default.ContentCut,
-              contentDescription = null,
-              modifier = Modifier.size(16.dp),
-            )
-          },
-          label = { Text(stringResource(R.string.label_cut_fragment), maxLines = 1, softWrap = false) },
         )
       }
 
@@ -916,6 +912,7 @@ internal fun DetectedMediaCard(
           DropdownMenu(
             expanded = overrideMenuExpanded,
             onDismissRequest = { overrideMenuExpanded = false },
+            shape = AppDropdownShape,
           ) {
             DropdownMenuItem(
               text = { Text(stringResource(R.string.browser_download_as_gif)) },

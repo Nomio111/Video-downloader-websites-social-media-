@@ -19,6 +19,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -138,6 +139,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -335,6 +337,9 @@ internal fun MainScreenContent(
   onDownloadAllWatchLater: () -> Unit = {},
   onRemoveWatchLaterItem: (String) -> Unit = {},
   onClearWatchLater: () -> Unit = {},
+  onOpenBrowserTab: () -> Unit = {},
+  onOpenMoviesTab: () -> Unit = {},
+  onOpenBooksTab: () -> Unit = {},
 ) {
   val focusManager = LocalFocusManager.current
   val haptic = LocalHapticFeedback.current
@@ -365,8 +370,7 @@ internal fun MainScreenContent(
     }
   }
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
-  var showFormatQualitySheet by remember { mutableStateOf(false) }
-  var formatSheetCloseOnMode by remember { mutableStateOf(false) }
+  var showDownloadModeSheet by remember { mutableStateOf(false) }
   var audioLangExpanded by rememberSaveable { mutableStateOf(false) }
   var subLangExpanded by rememberSaveable { mutableStateOf(false) }
   var historySearchExpanded by rememberSaveable { mutableStateOf(false) }
@@ -407,15 +411,26 @@ internal fun MainScreenContent(
     var lastReadyPopupUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var showReadyPopup by rememberSaveable { mutableStateOf(false) }
     val mainContext = LocalContext.current
+    val isInspectionMode = LocalInspectionMode.current
     val mainLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    var notifStatus by remember { mutableStateOf(NotificationPermissionHelper.checkStatus(mainContext)) }
+    var notifStatus by remember {
+      mutableStateOf(
+        if (isInspectionMode) {
+          NotificationPermissionStatus.ENABLED
+        } else {
+          NotificationPermissionHelper.checkStatus(mainContext)
+        },
+      )
+    }
     var showOneTimeNotifBanner by remember {
       mutableStateOf(
-        notifStatus != NotificationPermissionStatus.ENABLED &&
+        !isInspectionMode &&
+          notifStatus != NotificationPermissionStatus.ENABLED &&
           !NotificationPermissionHelper.hasShownOneTimeBanner(mainContext),
       )
     }
-    androidx.compose.runtime.DisposableEffect(mainLifecycleOwner) {
+    androidx.compose.runtime.DisposableEffect(mainLifecycleOwner, isInspectionMode) {
+      if (isInspectionMode) return@DisposableEffect onDispose {}
       val obs =
         androidx.lifecycle.LifecycleEventObserver { _, event ->
           if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
@@ -428,11 +443,6 @@ internal fun MainScreenContent(
         }
       mainLifecycleOwner.lifecycle.addObserver(obs)
       onDispose { mainLifecycleOwner.lifecycle.removeObserver(obs) }
-    }
-    LaunchedEffect(showOneTimeNotifBanner) {
-      if (showOneTimeNotifBanner) {
-        NotificationPermissionHelper.markOneTimeBannerShown(mainContext)
-      }
     }
 
     LaunchedEffect(popupNormalizedUrl) {
@@ -533,6 +543,8 @@ internal fun MainScreenContent(
         item {
           ClipboardBanner(
             url = clipUrl,
+            preview = state.clipboardPreview,
+            isLoadingPreview = state.isLoadingClipboardPreview,
             onPaste = onAcceptClipboardPaste,
             onDownload = onAcceptClipboardDownload,
             onDismiss = onDismissClipboard,
@@ -610,20 +622,19 @@ internal fun MainScreenContent(
           selectedAudioFormat = state.selectedAudioFormat,
           formatOverride = state.formatOverride,
           activePreview = activePreview,
-          onOpenFormatSheet = { closeOnMode ->
+          onOpenModeSheet = {
             audioLangExpanded = false
             subLangExpanded = false
-            formatSheetCloseOnMode = closeOnMode
-            showFormatQualitySheet = true
+            showDownloadModeSheet = true
           },
           onQualitySelected = onQualitySelected,
+          onAudioFormatSelected = onAudioFormatSelected,
         )
       }
 
       item {
         AudioVideoOptionsSection(
           selectedQuality = state.selectedQuality,
-          selectedAudioFormat = state.selectedAudioFormat,
           selectedAudioLanguage = state.selectedAudioLanguage,
           selectedSubtitleLanguage = state.selectedSubtitleLanguage,
           includeSubtitles = state.includeSubtitles,
@@ -632,7 +643,6 @@ internal fun MainScreenContent(
           subLangExpanded = subLangExpanded,
           onAudioLangExpandedChange = { audioLangExpanded = it },
           onSubLangExpandedChange = { subLangExpanded = it },
-          onAudioFormatSelected = onAudioFormatSelected,
           onAudioLanguageSelected = onAudioLanguageSelected,
           onSubtitleLanguageSelected = onSubtitleLanguageSelected,
           onIncludeSubtitlesChanged = onIncludeSubtitlesChanged,
@@ -651,6 +661,15 @@ internal fun MainScreenContent(
         }
       }
 
+      if (activePreview?.estimatedSizesByQuality?.get(state.selectedQuality)?.let { it > 0L } == true) {
+        item(key = "estimated_size_label") {
+          EstimatedDownloadSizeLabel(
+            selectedQuality = state.selectedQuality,
+            activePreview = activePreview,
+          )
+        }
+      }
+
       item {
         DownloadActionButtonsSection(
           isDownloading = state.isDownloading,
@@ -658,6 +677,7 @@ internal fun MainScreenContent(
           urlInput = state.urlInput,
           isEngineReady = state.engineInitState is EngineInitState.Ready,
           onDownloadClicked = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             focusManager.clearFocus()
             onDownloadClicked()
           },
@@ -726,6 +746,67 @@ internal fun MainScreenContent(
             onRetryWithOverride = onRetryLastFailedWithOverride,
             onOpenUrlInBrowser = onOpenUrlInBrowser,
           )
+        }
+      }
+
+      if (
+        state.downloadedItems.isEmpty() &&
+        !state.isDownloading &&
+        !state.isPaused &&
+        state.queuedTasks.isEmpty() &&
+        state.urlInput.isBlank() &&
+        state.errorMessage == null
+      ) {
+        item(key = "empty_downloads_quick_start") {
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = stringResource(R.string.empty_downloads_title),
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text = stringResource(R.string.empty_downloads_hint),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                com.example.videodownloader.ui.common.CompactSelectorPill(
+                  label = stringResource(R.string.action_paste),
+                  selected = false,
+                  onClick = onPasteClicked,
+                )
+                com.example.videodownloader.ui.common.CompactSelectorPill(
+                  label = stringResource(R.string.tab_browser),
+                  selected = false,
+                  onClick = onOpenBrowserTab,
+                )
+                com.example.videodownloader.ui.common.CompactSelectorPill(
+                  label = stringResource(R.string.tab_movies),
+                  selected = false,
+                  onClick = onOpenMoviesTab,
+                )
+                com.example.videodownloader.ui.common.CompactSelectorPill(
+                  label = stringResource(R.string.tab_books),
+                  selected = false,
+                  onClick = onOpenBooksTab,
+                )
+              }
+            }
+          }
         }
       }
 
@@ -1064,21 +1145,11 @@ internal fun MainScreenContent(
     }
   }
 
-  if (showFormatQualitySheet) {
-    val sheetUrl = remember(state.urlInput) { UrlParser.extractUrl(state.urlInput) }
-    val sheetPreview =
-      state.videoPreview?.takeIf { sheetUrl != null && it.sourceUrl == sheetUrl }
-    FormatQualitySheet(
-      selectedQuality = state.selectedQuality,
-      lastVideoQuality = state.lastVideoQuality,
-      selectedAudioFormat = state.selectedAudioFormat,
+  if (showDownloadModeSheet) {
+    DownloadModeSheet(
       formatOverride = state.formatOverride,
-      activePreview = sheetPreview,
-      closeOnModeSelect = formatSheetCloseOnMode,
-      onQualitySelected = onQualitySelected,
-      onAudioFormatSelected = onAudioFormatSelected,
       onFormatOverrideSelected = onFormatOverrideSelected,
-      onDismiss = { showFormatQualitySheet = false },
+      onDismiss = { showDownloadModeSheet = false },
     )
   }
 

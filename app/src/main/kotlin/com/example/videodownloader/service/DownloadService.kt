@@ -1,6 +1,8 @@
 package com.example.videodownloader.service
 
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -203,5 +205,16 @@ class DownloadService : Service() {
     const val ACTION_PAUSE = "com.example.videodownloader.action.PAUSE"
     const val ACTION_RESUME = "com.example.videodownloader.action.RESUME"
     const val ACTION_CANCEL_ALL = "com.example.videodownloader.action.CANCEL_ALL"
+  }
+}
+
+/** Handles cancel actions from stopped-service paused notifications on Android 8+. */
+class DownloadActionReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent?) {
+    if (intent?.action != DownloadService.ACTION_CANCEL_ALL) return
+    val app = context.applicationContext as? VideoDownloaderApp ?: return
+    app.queueManager.cancelAll()
+    DownloadNotifier.cancelPausedNotification(context)
+    DownloadNotifier.cancelProgressNotification(context)
   }
 }

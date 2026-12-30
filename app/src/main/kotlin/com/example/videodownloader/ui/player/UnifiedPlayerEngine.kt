@@ -93,6 +93,18 @@ object UnifiedPlayerEngine {
   @Volatile
   private var isServiceStopping: Boolean = false
 
+  @Volatile
+  private var stoppedFromTaskRemoved: Boolean = false
+
+  @Volatile
+  private var restartRetryUsedForPendingLoad: Boolean = false
+
+  @Volatile
+  private var miniPlayerOwnerToken: Long = 0L
+
+  @Volatile
+  private var needsPausedFrameRefresh: Boolean = false
+
   private var exoPlayer: ExoPlayer? = null
   private var sessionPlayer: ServiceSessionPlayer? = null
   private var prefsStore: PlaybackPreferencesStore? = null
@@ -129,6 +141,7 @@ object UnifiedPlayerEngine {
     val playlist: List<DownloadedItem>,
     val startIndex: Int,
     val returnToStandalonePlayer: Boolean,
+    val isExpandedFromMiniPlayer: Boolean = false,
   )
 
   private val playerListener =
@@ -298,6 +311,12 @@ object UnifiedPlayerEngine {
     }
   }
 
+  fun consumeNeedsPausedFrameRefresh(): Boolean {
+    val v = needsPausedFrameRefresh
+    needsPausedFrameRefresh = false
+    return v
+  }
+
   /** Called by [BackgroundAudioPlaybackService.onCreate]. */
   fun attachService(
     service: BackgroundAudioPlaybackService,
@@ -351,13 +370,18 @@ object UnifiedPlayerEngine {
   /** Called by [BackgroundAudioPlaybackService.onDestroy]. */
   fun detachService(service: BackgroundAudioPlaybackService) {
     if (activeService !== service) return
+    val carryOverPending = if (stoppedFromTaskRemoved) null else pendingLoad
+    stoppedFromTaskRemoved = false
+    val restartCtx = appContext
     mainHandler.removeCallbacks(pollRunnable)
     mainHandler.removeCallbacks(sleepTimerRunnable)
     subtitleTokenSeq.incrementAndGet()
     chaptersTokenSeq.incrementAndGet()
     persistCurrentPosition(async = false)
     releaseActiveStreamBridgeIfIdle()
-    NetworkMediaStreamProxy.stop()
+    if (carryOverPending == null) {
+      NetworkMediaStreamProxy.stop()
+    }
     appContext?.cacheDir?.let { dir ->
       ioScope.launch { AdjacentSubtitleFinder.cleanupShiftedSubtitleCache(dir) }
     }
@@ -376,15 +400,20 @@ object UnifiedPlayerEngine {
     activeService = null
     onSessionPlayerSwapped = null
     onSessionActivityChanged = null
-    activeClientToken = null
+    if (carryOverPending == null) {
+      activeClientToken = null
+      lastReturnToStandalone = false
+      restartRetryUsedForPendingLoad = false
+    }
+    miniPlayerOwnerToken = 0L
     videoTrackDetachedForBg = false
+    needsPausedFrameRefresh = false
     tempSpeedBoostActive = false
     pendingResumeCheckMs = 0L
     pendingResumeTargetMs = 0L
     lastPersistedAtMs = 0L
-    lastReturnToStandalone = false
     isServiceStopping = false
-    pendingLoad = null
+    pendingLoad = carryOverPending
     artworkRequestedId = null
     currentArtworkBytes = null
     activeVideoDecoderName = ""
@@ -398,6 +427,38 @@ object UnifiedPlayerEngine {
     appliedSeriesPrefsForKey = null
     activeSeriesPref = null
     _state.value = PlayerEngineState()
+    if (carryOverPending != null && restartCtx != null && !restartRetryUsedForPendingLoad) {
+      restartRetryUsedForPendingLoad = true
+      val restartIntent =
+        Intent(restartCtx, BackgroundAudioPlaybackService::class.java).apply {
+          action = BackgroundAudioPlaybackService.ACTION_START_UNIFIED
+        }
+      runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          restartCtx.startForegroundService(restartIntent)
+        } else {
+          restartCtx.startService(restartIntent)
+        }
+      }.onFailure { e ->
+        pendingLoad = null
+        activeClientToken = null
+        restartRetryUsedForPendingLoad = false
+        NetworkMediaStreamProxy.stop()
+        val startItem = carryOverPending.playlist[carryOverPending.startIndex]
+        _state.update {
+          it.copy(
+            currentItem = startItem,
+            currentItemKey = PlayerResumePolicy.buildKey(startItem.id, startItem.contentUri),
+            playlist = carryOverPending.playlist,
+            currentIndex = carryOverPending.startIndex,
+            hasError = true,
+            isBuffering = false,
+            errorCategory = PlayerErrorCategory.UNKNOWN,
+            errorCodeName = e.javaClass.simpleName,
+          )
+        }
+      }
+    }
   }
 
   /** Ensures [BackgroundAudioPlaybackService] is started and claims client ownership. */
@@ -407,13 +468,13 @@ object UnifiedPlayerEngine {
     playlist: List<DownloadedItem>,
     startIndex: Int,
     returnToStandalonePlayer: Boolean,
+    isExpandedFromMiniPlayer: Boolean = false,
   ) {
     if (playlist.isEmpty()) return
     val ctx = context.applicationContext
     appContext = ctx
-    activeClientToken = clientToken
-    lastReturnToStandalone = returnToStandalonePlayer
-    onSessionActivityChanged?.invoke(returnToStandalonePlayer)
+    val prevToken = activeClientToken
+    val prevReturnStandalone = lastReturnToStandalone
 
     val request =
       PendingLoad(
@@ -421,9 +482,12 @@ object UnifiedPlayerEngine {
         playlist = playlist,
         startIndex = startIndex.coerceIn(0, playlist.lastIndex),
         returnToStandalonePlayer = returnToStandalonePlayer,
+        isExpandedFromMiniPlayer = isExpandedFromMiniPlayer,
       )
 
     if (isServiceStopping || activeService == null || exoPlayer == null) {
+      restartRetryUsedForPendingLoad = false
+      stoppedFromTaskRemoved = false
       pendingLoad = request
       val intent =
         Intent(ctx, BackgroundAudioPlaybackService::class.java).apply {
@@ -435,8 +499,13 @@ object UnifiedPlayerEngine {
         } else {
           ctx.startService(intent)
         }
+        activeClientToken = clientToken
+        lastReturnToStandalone = returnToStandalonePlayer
+        onSessionActivityChanged?.invoke(returnToStandalonePlayer)
       } catch (e: Exception) {
         pendingLoad = null
+        activeClientToken = prevToken
+        lastReturnToStandalone = prevReturnStandalone
         _state.update {
           it.copy(
             currentItem = playlist[request.startIndex],
@@ -452,6 +521,9 @@ object UnifiedPlayerEngine {
       }
       return
     }
+    activeClientToken = clientToken
+    lastReturnToStandalone = returnToStandalonePlayer
+    onSessionActivityChanged?.invoke(returnToStandalonePlayer)
     executeLoadPlaylist(request)
   }
 
@@ -480,7 +552,8 @@ object UnifiedPlayerEngine {
   }
 
   fun onUiStart(clientToken: Long, returnToStandalonePlayer: Boolean) {
-    // Do not steal ownership from another Activity that is actively running playback.
+    // Do not steal ownership from another Activity or a stopping service.
+    if (isServiceStopping) return
     if (activeClientToken != null && activeClientToken != clientToken) return
     val reclaimed = activeClientToken == null
     activeClientToken = clientToken
@@ -492,16 +565,19 @@ object UnifiedPlayerEngine {
       _state.update { it.copy(isMinimizedToMiniPlayer = false) }
     }
     var reattachedVideo = false
-    if (videoTrackDetachedForBg && !_state.value.isAudioOnly) {
-      videoTrackDetachedForBg = false
-      reattachedVideo = true
-      exo.trackSelectionParameters =
-        exo.trackSelectionParameters
-          .buildUpon()
-          .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
-          .build()
-      if (!exo.isPlaying && exo.playbackState == Player.STATE_READY && exo.currentPosition > 0L) {
-        exo.seekTo(exo.currentPosition)
+    if (!_state.value.isAudioOnly) {
+      val videoDisabled = C.TRACK_TYPE_VIDEO in exo.trackSelectionParameters.disabledTrackTypes
+      if (videoTrackDetachedForBg || videoDisabled) {
+        videoTrackDetachedForBg = false
+        reattachedVideo = true
+        exo.trackSelectionParameters =
+          exo.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+            .build()
+      }
+      if ((reattachedVideo || wasMinimized) && !exo.isPlaying && exo.playbackState == Player.STATE_READY) {
+        needsPausedFrameRefresh = true
       }
     }
     if ((reclaimed || wasMinimized || reattachedVideo) && exo.mediaItemCount > 0) {
@@ -581,15 +657,18 @@ object UnifiedPlayerEngine {
     persistCurrentPosition(async = false)
     val exo = exoPlayer
     val st = _state.value
-    return PlayerLifecyclePolicy.shouldStopOnTaskRemoved(
-      hasActiveClient = activeClientToken != null,
-      isPlayingOrReady = exo?.playWhenReady == true,
-      hasMediaItems = (exo?.mediaItemCount ?: 0) > 0,
-      isAudioOnly = st.isAudioOnly && !st.autoPauseSettings.autoPauseOnExit,
-      backgroundVideoAudioEnabled = st.backgroundVideoAudioEnabled && !st.autoPauseSettings.autoPauseOnExit,
-      hasError = st.hasError,
-      isEnded = exo?.playbackState == Player.STATE_ENDED,
-    )
+    val shouldStop =
+      PlayerLifecyclePolicy.shouldStopOnTaskRemoved(
+        hasActiveClient = activeClientToken != null,
+        isPlayingOrReady = exo?.playWhenReady == true,
+        hasMediaItems = (exo?.mediaItemCount ?: 0) > 0,
+        isAudioOnly = st.isAudioOnly && !st.autoPauseSettings.autoPauseOnExit,
+        backgroundVideoAudioEnabled = st.backgroundVideoAudioEnabled && !st.autoPauseSettings.autoPauseOnExit,
+        hasError = st.hasError,
+        isEnded = exo?.playbackState == Player.STATE_ENDED,
+      )
+    if (shouldStop) stoppedFromTaskRemoved = true
+    return shouldStop
   }
 
   /**
@@ -618,30 +697,37 @@ object UnifiedPlayerEngine {
    * Re-enables or detaches [C.TRACK_TYPE_VIDEO] for the in-app mini-player live thumbnail so video
    * visibly plays while inside the app without wasting battery when backgrounded.
    */
-  fun setMiniPlayerVideoSurfaceAttached(attached: Boolean) {
+  fun setMiniPlayerVideoSurfaceAttached(ownerToken: Long, attached: Boolean) {
     val exo = exoPlayer ?: return
     val st = _state.value
     if (st.isAudioOnly || st.currentItem == null || st.hasError) return
     if (attached) {
       if (!st.isMinimizedToMiniPlayer) return
-      if (videoTrackDetachedForBg) {
+      miniPlayerOwnerToken = ownerToken
+      val videoDisabled = C.TRACK_TYPE_VIDEO in exo.trackSelectionParameters.disabledTrackTypes
+      if (videoTrackDetachedForBg || videoDisabled) {
         videoTrackDetachedForBg = false
         exo.trackSelectionParameters =
           exo.trackSelectionParameters
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
             .build()
-        if (!exo.isPlaying && exo.playbackState == Player.STATE_READY && exo.currentPosition > 0L) {
+        if (!exo.isPlaying && exo.playbackState == Player.STATE_READY) {
           exo.seekTo(exo.currentPosition)
         }
       }
-    } else if (activeClientToken == null && st.isMinimizedToMiniPlayer && !videoTrackDetachedForBg) {
-      videoTrackDetachedForBg = true
-      exo.trackSelectionParameters =
-        exo.trackSelectionParameters
-          .buildUpon()
-          .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
-          .build()
+    } else {
+      // Only the current mini-player surface owner may detach the shared video track.
+      if (miniPlayerOwnerToken != 0L && miniPlayerOwnerToken != ownerToken) return
+      miniPlayerOwnerToken = 0L
+      if (activeClientToken == null && st.isMinimizedToMiniPlayer && !videoTrackDetachedForBg) {
+        videoTrackDetachedForBg = true
+        exo.trackSelectionParameters =
+          exo.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+            .build()
+      }
     }
   }
 
@@ -656,8 +742,14 @@ object UnifiedPlayerEngine {
     activeClientToken = null
     isServiceStopping = true
     pendingLoad = null
+    videoTrackDetachedForBg = false
     persistCurrentPosition(async = false)
     exoPlayer?.let { exo ->
+      exo.trackSelectionParameters =
+        exo.trackSelectionParameters
+          .buildUpon()
+          .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+          .build()
       exo.stop()
       exo.clearMediaItems()
     }
@@ -1086,7 +1178,14 @@ object UnifiedPlayerEngine {
 
     if (activeItem != null) {
       val mediaItem = buildSingleMediaItem(activeItem, currentSubtitleConfig)
-      newExo.trackSelectionParameters = savedTrackParams
+      val restoredParams =
+        if (!st.isAudioOnly) {
+          videoTrackDetachedForBg = false
+          savedTrackParams.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build()
+        } else {
+          savedTrackParams
+        }
+      newExo.trackSelectionParameters = restoredParams
       newExo.setMediaItem(mediaItem, keepPos)
       newExo.setPlaybackSpeed(if (tempSpeedBoostActive) 2f else st.playbackSpeed)
       newExo.volume = if (st.isMuted) 0f else 1f
@@ -1100,8 +1199,8 @@ object UnifiedPlayerEngine {
     onSessionPlayerSwapped?.invoke(newSessionPlayer)
     _exoPlayerFlow.value = newExo
 
-    // Release the old player ONLY AFTER MediaSession and PlayerView have swapped away from it.
-    oldExo.release()
+    // Release the old player after the current main-thread frame so PlayerView swaps away cleanly first.
+    mainHandler.post { oldExo.release() }
     syncLoudnessEnhancer(newExo.audioSessionId, st.volumeBoostPercent)
     syncEqualizerAndBass(newExo.audioSessionId, st.equalizerSettings)
   }
@@ -1146,13 +1245,15 @@ object UnifiedPlayerEngine {
     val requestedKey = PlayerResumePolicy.buildKey(startItem.id, startItem.contentUri)
     val currentState = _state.value
 
-    // If the exact same item is already live in the service, seamlessly re-attach with ZERO reload.
+    // If the exact same item is already live in the service, seamlessly re-attach with ZERO reload
+    // (unless ExoPlayer is idle/errored, in which case force a clean reload so replay always works).
     val shouldReload =
       PlayerLifecyclePolicy.shouldReloadOnLoadRequest(
         currentItemKey = currentState.currentItemKey.takeIf { it.isNotBlank() },
         requestedItemKey = requestedKey,
         hasMediaItems = exo.mediaItemCount > 0,
         hasError = currentState.hasError,
+        isIdle = exo.playbackState == Player.STATE_IDLE,
       )
     if (!shouldReload) {
       // Safe because ExoPlayer only holds the single active item (no internal queue to desync!).
@@ -1165,15 +1266,34 @@ object UnifiedPlayerEngine {
       } else if (wasMinimized) {
         _state.update { it.copy(isMinimizedToMiniPlayer = false) }
       }
-      if (videoTrackDetachedForBg && !currentState.isAudioOnly) {
-        videoTrackDetachedForBg = false
-        exo.trackSelectionParameters =
-          exo.trackSelectionParameters
-            .buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
-            .build()
-        _state.update { it.copy(surfaceRebindTick = it.surfaceRebindTick + 1L) }
-      } else if (wasMinimized && !currentState.isAudioOnly) {
+      var videoReattached = false
+      if (!currentState.isAudioOnly) {
+        val videoDisabled = C.TRACK_TYPE_VIDEO in exo.trackSelectionParameters.disabledTrackTypes
+        if (videoTrackDetachedForBg || videoDisabled) {
+          videoTrackDetachedForBg = false
+          videoReattached = true
+          exo.trackSelectionParameters =
+            exo.trackSelectionParameters
+              .buildUpon()
+              .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+              .build()
+        }
+      }
+      if (exo.playbackState == Player.STATE_ENDED) {
+        // Reopening a finished video must cleanly replay from the start instead of staying frozen.
+        exo.seekTo(0L)
+        exo.play()
+      } else if (!request.isExpandedFromMiniPlayer && !wasMinimized && !exo.isPlaying && exo.playbackState == Player.STATE_READY) {
+        exo.play()
+      } else if (
+        (request.isExpandedFromMiniPlayer || wasMinimized || videoReattached) &&
+        !exo.isPlaying &&
+        exo.playbackState == Player.STATE_READY &&
+        !currentState.isAudioOnly
+      ) {
+        needsPausedFrameRefresh = true
+      }
+      if ((wasMinimized || videoReattached) && !currentState.isAudioOnly) {
         _state.update { it.copy(surfaceRebindTick = it.surfaceRebindTick + 1L) }
       }
       return

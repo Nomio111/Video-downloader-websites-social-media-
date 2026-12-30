@@ -92,4 +92,20 @@ class PlayerTvCastHelperTest {
     assertTrue(didl.contains("<dc:title>Film &lt;4K&gt; &amp; More</dc:title>"))
     assertTrue(soap.contains("Film &amp;lt;4K&amp;gt; &amp;amp; More"))
   }
+
+  @Test
+  fun parseDlnaTimeAndTransportResponses_extractsPositionDurationAndState() {
+    assertEquals(3_725_000L, TvCastProtocolHelper.parseDlnaTimeToMs("01:02:05"))
+    assertEquals(65_500L, TvCastProtocolHelper.parseDlnaTimeToMs("0:01:05.5"))
+    assertNull(TvCastProtocolHelper.parseDlnaTimeToMs("NOT_IMPLEMENTED"))
+    assertNull(TvCastProtocolHelper.parseDlnaTimeToMs("bad"))
+
+    val posXml =
+      "<u:GetPositionInfoResponse><TrackDuration>00:42:10</TrackDuration><RelTime>00:01:23</RelTime></u:GetPositionInfoResponse>"
+    assertEquals(83_000L to 2_530_000L, TvCastProtocolHelper.parseGetPositionInfo(posXml))
+
+    val transportXml =
+      "<u:GetTransportInfoResponse><CurrentTransportState>PAUSED_PLAYBACK</CurrentTransportState></u:GetTransportInfoResponse>"
+    assertEquals("PAUSED_PLAYBACK", TvCastProtocolHelper.parseTransportState(transportXml))
+  }
 }

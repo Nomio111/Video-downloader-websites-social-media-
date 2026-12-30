@@ -348,8 +348,8 @@ internal fun buildPageYtDlpOptions(
   removeSponsors: Boolean = false,
   embedAudioMetadata: Boolean = true,
   embedLyrics: Boolean = true,
+  isEmbed: Boolean = (!parentPageUrl.isNullOrBlank() && parentPageUrl != pageUrl),
 ): DownloadRequestOptions {
-  val isEmbed = !parentPageUrl.isNullOrBlank() && parentPageUrl != pageUrl
   val cookiesMap =
     if (isEmbed) {
       collectBrowserCookies(pageUrl, parentPageUrl)

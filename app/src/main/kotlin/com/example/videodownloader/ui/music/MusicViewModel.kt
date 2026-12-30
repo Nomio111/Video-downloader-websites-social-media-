@@ -274,7 +274,13 @@ class MusicViewModel(
           durationSeconds = track.durationSeconds,
           thumbnailUrl = track.thumbnailUrl,
         ),
-      preferredMusicSource = state.selectedSource,
+      preferredMusicSource =
+        if (state.selectedSources.size == 1) {
+          state.selectedSources.first()
+        } else {
+          MusicSource.entries.firstOrNull { it.label.equals(track.sourceLabel, ignoreCase = true) }
+            ?: MusicSource.AUTO
+        },
       origin = DownloadOrigin.MUSIC,
     )
   }

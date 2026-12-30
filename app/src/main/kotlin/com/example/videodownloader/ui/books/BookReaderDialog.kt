@@ -116,7 +116,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -262,6 +264,7 @@ fun BookReaderDialog(
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
+  val haptic = LocalHapticFeedback.current
   val density = LocalDensity.current
   val config = LocalConfiguration.current
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -348,7 +351,7 @@ fun BookReaderDialog(
   }
 
   val stopTts: () -> Unit = {
-    BookTtsManager.onReaderClosed(bookKey)
+    BookTtsManager.stopReading()
   }
 
   val speakCurrentPage: () -> Unit = {
@@ -952,19 +955,24 @@ fun BookReaderDialog(
               )
             }
           } else if (bmp != null && !bmp.isRecycled && readerViewportSize.width > 0 && readerViewportSize.height > 0) {
+            val safeZoom = zoomScale.coerceAtLeast(1f)
+            val cw = readerViewportSize.width.toFloat()
+            val ch = readerViewportSize.height.toFloat()
+            val unzoomedTouchX = (touch.x - cw / 2f - panX) / safeZoom + cw / 2f
+            val unzoomedTouchY = (touch.y - ch / 2f - panY) / safeZoom + ch / 2f
             val drawRect =
               BookZoomHelper.computeImageDrawRect(
-                containerW = readerViewportSize.width.toFloat(),
-                containerH = readerViewportSize.height.toFloat(),
+                containerW = cw,
+                containerH = ch,
                 bitmapW = bmp.width,
                 bitmapH = bmp.height,
                 fillWidth = settings.fitPageWidth || pageMode == ReaderPageMode.VERTICAL_SCROLL,
               )
             val srcRect =
               BookZoomHelper.computeLoupeSourceRect(
-                touchX = touch.x,
-                touchY = touch.y,
-                loupeDiameterPx = loupeDiameterPx,
+                touchX = unzoomedTouchX,
+                touchY = unzoomedTouchY,
+                loupeDiameterPx = loupeDiameterPx / safeZoom,
                 drawRect = drawRect,
                 bitmapW = bmp.width,
                 bitmapH = bmp.height,
@@ -1068,44 +1076,6 @@ fun BookReaderDialog(
               Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_close), tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
             }
           }
-        }
-      }
-
-      // Compact floating sleep-timer indicator during background TTS playback
-      val ttsSleepBadgeText =
-        if (isTtsSpeaking) {
-          val remSec = ttsState.sleepTimerRemainingSec
-          when {
-            remSec != null -> "⏱ ${BookTtsHelper.formatSleepCountdown(remSec)}"
-            ttsState.sleepTimerOption == TtsSleepTimerOption.END_OF_CHAPTER ->
-              "⏱ ${stringResource(R.string.reader_tts_sleep_chapter)}"
-            else -> null
-          }
-        } else {
-          null
-        }
-      if (ttsSleepBadgeText != null) {
-        Surface(
-          color = Color(0xCC211B2B),
-          shape = RoundedCornerShape(18.dp),
-          border = BorderStroke(1.dp, Color(0xFFFFB4CC).copy(alpha = 0.35f)),
-          shadowElevation = 4.dp,
-          onClick = { showTtsDialog = true },
-          modifier =
-            Modifier
-              .align(Alignment.TopEnd)
-              .safeDrawingPadding()
-              .padding(top = if (overlayVisible) 66.dp else 10.dp, end = 12.dp),
-        ) {
-          Text(
-            text = ttsSleepBadgeText,
-            color = Color(0xFFFFD8E8),
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-          )
         }
       }
 
@@ -1237,6 +1207,44 @@ fun BookReaderDialog(
               }
             }
           }
+        }
+      }
+
+      // Compact floating sleep-timer indicator rendered above top overlay bar in z-order
+      val ttsSleepBadgeText =
+        if (isTtsSpeaking) {
+          val remSec = ttsState.sleepTimerRemainingSec
+          when {
+            remSec != null -> "⏱ ${BookTtsHelper.formatSleepCountdown(remSec)}"
+            ttsState.sleepTimerOption == TtsSleepTimerOption.END_OF_CHAPTER ->
+              "⏱ ${stringResource(R.string.reader_tts_sleep_chapter)}"
+            else -> null
+          }
+        } else {
+          null
+        }
+      if (ttsSleepBadgeText != null) {
+        Surface(
+          color = Color(0xCC211B2B),
+          shape = RoundedCornerShape(18.dp),
+          border = BorderStroke(1.dp, Color(0xFFFFB4CC).copy(alpha = 0.35f)),
+          shadowElevation = 4.dp,
+          onClick = { showTtsDialog = true },
+          modifier =
+            Modifier
+              .align(Alignment.TopEnd)
+              .safeDrawingPadding()
+              .padding(top = if (overlayVisible) 66.dp else 10.dp, end = 12.dp),
+        ) {
+          Text(
+            text = ttsSleepBadgeText,
+            color = Color(0xFFFFD8E8),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+          )
         }
       }
 
@@ -1379,7 +1387,10 @@ fun BookReaderDialog(
               }
 
               IconButton(
-                onClick = { isFavorite = store.toggleFavorite(bookKey, item.fileName, item.contentUri) },
+                onClick = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  isFavorite = store.toggleFavorite(bookKey, item.fileName, item.contentUri)
+                },
                 modifier = Modifier.size(34.dp),
               ) {
                 Icon(
@@ -1391,7 +1402,10 @@ fun BookReaderDialog(
               }
 
               IconButton(
-                onClick = { showAddBookmarkDialog = true },
+                onClick = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  showAddBookmarkDialog = true
+                },
                 modifier = Modifier.size(34.dp),
               ) {
                 Icon(

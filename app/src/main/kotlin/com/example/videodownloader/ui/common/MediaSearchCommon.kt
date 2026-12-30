@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,28 +29,34 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,10 +74,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import com.example.videodownloader.R
@@ -164,7 +176,9 @@ suspend fun loadRemoteImageBitmap(imageUrl: String, context: Context? = null): I
 
 fun readClipboardTextOrNull(context: Context): String? {
   val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-  return clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+  val clip = clipboard?.primaryClip ?: return null
+  if (clip.itemCount <= 0) return null
+  return clip.getItemAt(0)?.coerceToText(context)?.toString()
 }
 
 /** Collapsible saved bookmarks section ("Read / Watch Later") with update-check support. */
@@ -646,8 +660,181 @@ fun ScrollableChipRow(
   }
 }
 
+/** Shared corner shape for every vertical DropdownMenu across the app. */
+val AppDropdownShape = RoundedCornerShape(16.dp)
+
 /**
- * Renders a filter chip with an expand/collapse chevron for compact collapsible option pickers.
+ * Shared styled vertical DropdownMenuItem with consistent checkmark, primary highlight,
+ * optional 1-line subtitle, and right-aligned tabular trailing label (e.g. file size).
+ */
+@Composable
+fun StyledDropdownMenuItem(
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  subtitle: String? = null,
+  trailingText: String? = null,
+  leadingIcon: ImageVector? = null,
+  reserveLeadingSpace: Boolean = true,
+  minContentWidth: Dp = Dp.Unspecified,
+) {
+  DropdownMenuItem(
+    modifier = modifier,
+    text = {
+      val rowMod =
+        if (minContentWidth != Dp.Unspecified) {
+          Modifier.widthIn(min = minContentWidth)
+        } else {
+          Modifier.fillMaxWidth()
+        }
+      Row(
+        modifier = rowMod,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f, fill = trailingText != null)) {
+          Text(
+            text = label,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (!subtitle.isNullOrBlank()) {
+            Text(
+              text = subtitle,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        if (!trailingText.isNullOrBlank()) {
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = trailingText,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      }
+    },
+    leadingIcon =
+      if (selected || leadingIcon != null || reserveLeadingSpace) {
+        {
+          when {
+            selected ->
+              Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+            leadingIcon != null ->
+              Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            else -> Spacer(modifier = Modifier.size(18.dp))
+          }
+        }
+      } else {
+        null
+      },
+    onClick = onClick,
+  )
+}
+
+/**
+ * Unified compact selector / dropdown pill button shared across every tab in the app so all
+ * filter, quality, format, source, and mode pills share identical height, radius, border, and type.
+ */
+@Composable
+fun CompactSelectorPill(
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  leadingIcon: ImageVector? = null,
+  showChevron: Boolean = false,
+  expanded: Boolean = false,
+  chevronContentDescription: String? = null,
+  horizontalPadding: Dp = 9.dp,
+) {
+  val haptic = LocalHapticFeedback.current
+  CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+    Surface(
+      color =
+        if (selected) {
+          MaterialTheme.colorScheme.primary
+        } else {
+          MaterialTheme.colorScheme.surfaceContainerLow
+        },
+      contentColor =
+        if (selected) {
+          MaterialTheme.colorScheme.onPrimary
+        } else {
+          MaterialTheme.colorScheme.onSurface
+        },
+      shape = RoundedCornerShape(12.dp),
+      border =
+        BorderStroke(
+          width = 1.dp,
+          color =
+            if (selected) {
+              MaterialTheme.colorScheme.primary
+            } else {
+              MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            },
+        ),
+      onClick = {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onClick()
+      },
+      modifier = modifier.height(32.dp),
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = horizontalPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+      ) {
+        if (leadingIcon != null) {
+          Icon(
+            imageVector = leadingIcon,
+            contentDescription = null,
+            modifier = Modifier.size(15.dp),
+          )
+        }
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+          fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
+        )
+        if (showChevron) {
+          Icon(
+            imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            contentDescription = chevronContentDescription,
+            modifier = Modifier.size(15.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Renders a unified compact dropdown toggle pill with an expand/collapse chevron for collapsible
+ * option pickers across Main, Cinema, Music, Books, and Browser tabs.
  */
 @Composable
 fun ExpandableToggleChip(
@@ -658,28 +845,14 @@ fun ExpandableToggleChip(
   modifier: Modifier = Modifier,
   contentDescription: String? = null,
 ) {
-  FilterChip(
-    modifier = modifier,
+  CompactSelectorPill(
+    label = label,
     selected = selected,
     onClick = onClick,
-    label = {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-      ) {
-        Text(
-          text = label,
-          maxLines = 1,
-          softWrap = false,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Icon(
-          imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-          contentDescription = contentDescription ?: if (expanded) "Hide options" else "Show options",
-          modifier = Modifier.size(18.dp),
-        )
-      }
-    },
+    modifier = modifier,
+    showChevron = true,
+    expanded = expanded,
+    chevronContentDescription = contentDescription ?: if (expanded) "Hide options" else "Show options",
   )
 }
 

@@ -4,8 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,12 +16,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -31,14 +26,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,23 +43,63 @@ import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.ui.common.localizedLabel
 import com.example.videodownloader.ui.theme.VideoDownloaderTheme
 
-internal enum class FormatSheetTab {
-  VIDEO,
-  AUDIO,
-  GIF,
-}
-
+/** Video-only bottom sheet: strictly video qualities with estimated sizes. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FormatQualitySheet(
+internal fun VideoQualitySheet(
   selectedQuality: VideoQuality,
   lastVideoQuality: VideoQuality,
-  selectedAudioFormat: AudioFormat,
-  formatOverride: DownloadFormatOverride,
   activePreview: VideoPreviewInfo?,
-  closeOnModeSelect: Boolean,
   onQualitySelected: (VideoQuality) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+  ) {
+    VideoQualitySheetContent(
+      selectedQuality = selectedQuality,
+      lastVideoQuality = lastVideoQuality,
+      activePreview = activePreview,
+      onQualitySelected = onQualitySelected,
+      onDismiss = onDismiss,
+    )
+  }
+}
+
+/** Audio-only bottom sheet: strictly audio formats with hints and estimated size. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AudioFormatSheet(
+  selectedAudioFormat: AudioFormat,
+  isAudioSelected: Boolean,
+  activePreview: VideoPreviewInfo?,
   onAudioFormatSelected: (AudioFormat) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+  ) {
+    AudioFormatSheetContent(
+      selectedAudioFormat = selectedAudioFormat,
+      isAudioSelected = isAudioSelected,
+      activePreview = activePreview,
+      onAudioFormatSelected = onAudioFormatSelected,
+      onDismiss = onDismiss,
+    )
+  }
+}
+
+/** Separate bottom sheet strictly for manual download mode override (Auto / Force / Direct). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DownloadModeSheet(
+  formatOverride: DownloadFormatOverride,
   onFormatOverrideSelected: (DownloadFormatOverride) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -79,52 +109,29 @@ internal fun FormatQualitySheet(
     sheetState = sheetState,
     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
   ) {
-    FormatQualitySheetContent(
-      selectedQuality = selectedQuality,
-      lastVideoQuality = lastVideoQuality,
-      selectedAudioFormat = selectedAudioFormat,
+    DownloadModeSheetContent(
       formatOverride = formatOverride,
-      activePreview = activePreview,
-      closeOnModeSelect = closeOnModeSelect,
-      onQualitySelected = onQualitySelected,
-      onAudioFormatSelected = onAudioFormatSelected,
       onFormatOverrideSelected = onFormatOverrideSelected,
       onDismiss = onDismiss,
     )
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FormatQualitySheetContent(
+internal fun VideoQualitySheetContent(
   selectedQuality: VideoQuality,
   lastVideoQuality: VideoQuality,
-  selectedAudioFormat: AudioFormat,
-  formatOverride: DownloadFormatOverride,
   activePreview: VideoPreviewInfo?,
-  closeOnModeSelect: Boolean,
   onQualitySelected: (VideoQuality) -> Unit,
-  onAudioFormatSelected: (AudioFormat) -> Unit,
-  onFormatOverrideSelected: (DownloadFormatOverride) -> Unit,
   onDismiss: () -> Unit,
-  initialTab: FormatSheetTab? = null,
 ) {
-  var activeTab by remember(initialTab) {
-    mutableStateOf(
-      initialTab
-        ?: when {
-          selectedQuality.isAudioOnly -> FormatSheetTab.AUDIO
-          selectedQuality.isGif -> FormatSheetTab.GIF
-          else -> FormatSheetTab.VIDEO
-        },
-    )
-  }
   val activeVideoQuality =
     if (selectedQuality.isAudioOnly || selectedQuality.isGif) {
       lastVideoQuality.takeUnless { it.isAudioOnly || it.isGif } ?: VideoQuality.P720
     } else {
       selectedQuality
     }
+  val isVideoActive = !selectedQuality.isAudioOnly && !selectedQuality.isGif
 
   Column(
     modifier =
@@ -133,143 +140,97 @@ internal fun FormatQualitySheetContent(
         .verticalScroll(rememberScrollState())
         .padding(horizontal = 16.dp)
         .padding(bottom = 24.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Text(
-      text = stringResource(R.string.format_sheet_title),
-      style = MaterialTheme.typography.titleMedium,
-      fontWeight = FontWeight.Bold,
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
       modifier = Modifier.padding(horizontal = 4.dp),
-    )
-
-    // Segmented 3-tab switcher: Video / Audio / GIF
-    Surface(
-      color = MaterialTheme.colorScheme.surfaceContainerHigh,
-      shape = RoundedCornerShape(16.dp),
-      modifier = Modifier.fillMaxWidth(),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        FormatSheetSegmentTab(
-          label = stringResource(R.string.format_sheet_tab_video),
-          icon = Icons.Default.Videocam,
-          selected = activeTab == FormatSheetTab.VIDEO,
-          onClick = { activeTab = FormatSheetTab.VIDEO },
-          modifier = Modifier.weight(1f),
-        )
-        FormatSheetSegmentTab(
-          label = stringResource(R.string.format_sheet_tab_audio),
-          icon = Icons.Default.AudioFile,
-          selected = activeTab == FormatSheetTab.AUDIO,
-          onClick = { activeTab = FormatSheetTab.AUDIO },
-          modifier = Modifier.weight(1f),
-        )
-        FormatSheetSegmentTab(
-          label = stringResource(R.string.format_sheet_tab_gif),
-          icon = Icons.Default.GifBox,
-          selected = activeTab == FormatSheetTab.GIF,
-          onClick = { activeTab = FormatSheetTab.GIF },
-          modifier = Modifier.weight(1f),
-        )
-      }
+      Icon(
+        imageVector = Icons.Default.Videocam,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+      Text(
+        text = stringResource(R.string.quality_section_label),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+      )
     }
 
-    when (activeTab) {
-      FormatSheetTab.VIDEO -> {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          VideoQuality.entries
-            .filterNot { it.isAudioOnly || it.isGif }
-            .forEach { quality ->
-              val approxBytes = activePreview?.estimatedSizesByQuality?.get(quality)
-              FormatSheetOptionRow(
-                title = quality.localizedLabel(),
-                subtitle = null,
-                trailingSize = approxBytes?.takeIf { it > 0L }?.let { "~${formatFileSize(it)}" },
-                selected = !selectedQuality.isAudioOnly && !selectedQuality.isGif && quality == activeVideoQuality,
-                onClick = {
-                  onQualitySelected(quality)
-                  onDismiss()
-                },
-              )
-            }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      VideoQuality.entries
+        .filterNot { it.isAudioOnly || it.isGif }
+        .forEach { quality ->
+          val approxBytes = activePreview?.estimatedSizesByQuality?.get(quality)
+          FormatSheetOptionRow(
+            title = quality.localizedLabel(),
+            subtitle = null,
+            trailingSize = approxBytes?.takeIf { it > 0L }?.let { "~${formatFileSize(it)}" },
+            selected = isVideoActive && quality == activeVideoQuality,
+            onClick = {
+              onQualitySelected(quality)
+              onDismiss()
+            },
+          )
         }
-      }
+    }
+    Spacer(modifier = Modifier.height(2.dp))
+  }
+}
 
-      FormatSheetTab.AUDIO -> {
-        val audioApproxBytes =
-          activePreview?.estimatedSizesByQuality?.get(VideoQuality.AUDIO)?.takeIf { it > 0L }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          AudioFormat.entries.forEach { format ->
-            val hintRes =
-              when (format) {
-                AudioFormat.M4A -> R.string.format_sheet_audio_hint_m4a
-                AudioFormat.MP3 -> R.string.format_sheet_audio_hint_mp3
-                AudioFormat.OPUS -> R.string.format_sheet_audio_hint_opus
-                AudioFormat.FLAC -> R.string.format_sheet_audio_hint_flac
-              }
-            FormatSheetOptionRow(
-              title = format.label,
-              subtitle = stringResource(hintRes),
-              trailingSize = audioApproxBytes?.let { "~${formatFileSize(it)}" },
-              selected = selectedQuality.isAudioOnly && selectedAudioFormat == format,
-              onClick = {
-                onQualitySelected(VideoQuality.AUDIO)
-                onAudioFormatSelected(format)
-                onDismiss()
-              },
-            )
-          }
-        }
-      }
+@Composable
+internal fun AudioFormatSheetContent(
+  selectedAudioFormat: AudioFormat,
+  isAudioSelected: Boolean,
+  activePreview: VideoPreviewInfo?,
+  onAudioFormatSelected: (AudioFormat) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val audioApproxBytes =
+    activePreview?.estimatedSizesByQuality?.get(VideoQuality.AUDIO)?.takeIf { it > 0L }
 
-      FormatSheetTab.GIF -> {
-        val gifApproxBytes =
-          activePreview?.estimatedSizesByQuality?.get(VideoQuality.GIF)?.takeIf { it > 0L }
+  Column(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp)
+        .padding(bottom = 24.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.padding(horizontal = 4.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Default.AudioFile,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+      Text(
+        text = stringResource(R.string.audio_format_section_label),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      AudioFormat.entries.forEach { format ->
         FormatSheetOptionRow(
-          title = VideoQuality.GIF.localizedLabel(),
-          subtitle = stringResource(R.string.format_sheet_gif_hint),
-          trailingSize = gifApproxBytes?.let { "~${formatFileSize(it)}" },
-          selected = selectedQuality.isGif,
+          title = format.label,
+          subtitle = stringResource(audioFormatHintRes(format)),
+          trailingSize = audioApproxBytes?.let { "~${formatFileSize(it)}" },
+          selected = isAudioSelected && selectedAudioFormat == format,
           onClick = {
-            onQualitySelected(VideoQuality.GIF)
+            onAudioFormatSelected(format)
             onDismiss()
           },
         )
-      }
-    }
-
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Text(
-        text = stringResource(R.string.format_sheet_mode_section),
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(horizontal = 4.dp),
-      )
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        listOf(
-          DownloadFormatOverride.AUTO to R.string.format_mode_auto,
-          DownloadFormatOverride.FORCE_VIDEO to R.string.format_mode_force_video,
-          DownloadFormatOverride.FORCE_AUDIO to R.string.format_mode_force_audio,
-          DownloadFormatOverride.FORCE_GIF to R.string.format_mode_force_gif,
-          DownloadFormatOverride.FORCE_RAW to R.string.format_mode_force_raw,
-        ).forEach { (override, labelRes) ->
-          FilterChip(
-            selected = formatOverride == override,
-            onClick = {
-              onFormatOverrideSelected(override)
-              if (closeOnModeSelect) onDismiss()
-            },
-            label = { Text(stringResource(labelRes), maxLines = 1, softWrap = false) },
-          )
-        }
       }
     }
     Spacer(modifier = Modifier.height(2.dp))
@@ -277,38 +238,58 @@ internal fun FormatQualitySheetContent(
 }
 
 @Composable
-private fun FormatSheetSegmentTab(
-  label: String,
-  icon: ImageVector,
-  selected: Boolean,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
+internal fun DownloadModeSheetContent(
+  formatOverride: DownloadFormatOverride,
+  onFormatOverrideSelected: (DownloadFormatOverride) -> Unit,
+  onDismiss: () -> Unit,
 ) {
-  Surface(
-    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-    contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-    shape = RoundedCornerShape(12.dp),
-    shadowElevation = if (selected) 1.dp else 0.dp,
-    onClick = onClick,
-    modifier = modifier,
+  Column(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp)
+        .padding(bottom = 24.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
-      horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Ellipsis,
-      )
+    Text(
+      text = stringResource(R.string.format_sheet_mode_section),
+      style = MaterialTheme.typography.titleMedium,
+      fontWeight = FontWeight.Bold,
+      modifier = Modifier.padding(horizontal = 4.dp),
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      listOf(
+        Triple(DownloadFormatOverride.AUTO, R.string.format_mode_auto, R.string.format_mode_desc_auto),
+        Triple(DownloadFormatOverride.FORCE_VIDEO, R.string.format_mode_force_video, R.string.format_mode_desc_video),
+        Triple(DownloadFormatOverride.FORCE_AUDIO, R.string.format_mode_force_audio, R.string.format_mode_desc_audio),
+        Triple(DownloadFormatOverride.FORCE_GIF, R.string.format_mode_force_gif, R.string.format_mode_desc_gif),
+        Triple(DownloadFormatOverride.FORCE_RAW, R.string.format_mode_force_raw, R.string.format_mode_desc_raw),
+      ).forEach { (override, labelRes, descRes) ->
+        FormatSheetOptionRow(
+          title = stringResource(labelRes),
+          subtitle = stringResource(descRes),
+          trailingSize = null,
+          selected = formatOverride == override,
+          onClick = {
+            onFormatOverrideSelected(override)
+            onDismiss()
+          },
+        )
+      }
     }
+    Spacer(modifier = Modifier.height(2.dp))
   }
 }
+
+internal fun audioFormatHintRes(format: AudioFormat): Int =
+  when (format) {
+    AudioFormat.M4A -> R.string.format_sheet_audio_hint_m4a
+    AudioFormat.MP3 -> R.string.format_sheet_audio_hint_mp3
+    AudioFormat.OPUS -> R.string.format_sheet_audio_hint_opus
+    AudioFormat.FLAC -> R.string.format_sheet_audio_hint_flac
+  }
 
 @Composable
 private fun FormatSheetOptionRow(
@@ -396,54 +377,84 @@ private val previewSampleInfo =
       ),
   )
 
-@Preview(name = "Format Sheet Video (Light)", showBackground = true, widthDp = 390)
+@Preview(name = "Separated Cards — Video Active (Light)", showBackground = true, widthDp = 390)
 @Composable
-fun FormatQualitySheetVideoLightPreview() {
+fun SeparatedVideoActiveLightPreview() {
   VideoDownloaderTheme(darkTheme = false, dynamicColor = false) {
-    Surface(
-      color = MaterialTheme.colorScheme.surfaceContainerLow,
-      shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-    ) {
-      Column(modifier = Modifier.padding(top = 18.dp)) {
-        FormatQualitySheetContent(
+    Surface(color = MaterialTheme.colorScheme.background) {
+      Column(modifier = Modifier.padding(16.dp)) {
+        QualityAndModeSelectorSection(
           selectedQuality = VideoQuality.P720,
           lastVideoQuality = VideoQuality.P720,
           selectedAudioFormat = AudioFormat.M4A,
           formatOverride = DownloadFormatOverride.AUTO,
           activePreview = previewSampleInfo,
-          closeOnModeSelect = false,
+          onOpenModeSheet = {},
           onQualitySelected = {},
           onAudioFormatSelected = {},
-          onFormatOverrideSelected = {},
-          onDismiss = {},
-          initialTab = FormatSheetTab.VIDEO,
         )
       }
     }
   }
 }
 
-@Preview(name = "Format Sheet Audio (Dark)", showBackground = true, widthDp = 390, backgroundColor = 0xFF141218)
+@Preview(name = "Separated Cards — Audio Active (Dark)", showBackground = true, widthDp = 390, backgroundColor = 0xFF141218)
 @Composable
-fun FormatQualitySheetAudioDarkPreview() {
+fun SeparatedAudioActiveDarkPreview() {
+  VideoDownloaderTheme(darkTheme = true, dynamicColor = false) {
+    Surface(color = MaterialTheme.colorScheme.background) {
+      Column(modifier = Modifier.padding(16.dp)) {
+        QualityAndModeSelectorSection(
+          selectedQuality = VideoQuality.AUDIO,
+          lastVideoQuality = VideoQuality.P1080,
+          selectedAudioFormat = AudioFormat.OPUS,
+          formatOverride = DownloadFormatOverride.AUTO,
+          activePreview = previewSampleInfo,
+          onOpenModeSheet = {},
+          onQualitySelected = {},
+          onAudioFormatSelected = {},
+        )
+      }
+    }
+  }
+}
+
+@Preview(name = "Video Quality Sheet Only (Light)", showBackground = true, widthDp = 390)
+@Composable
+fun VideoQualitySheetOnlyLightPreview() {
+  VideoDownloaderTheme(darkTheme = false, dynamicColor = false) {
+    Surface(
+      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+      Column(modifier = Modifier.padding(top = 18.dp)) {
+        VideoQualitySheetContent(
+          selectedQuality = VideoQuality.P720,
+          lastVideoQuality = VideoQuality.P720,
+          activePreview = previewSampleInfo,
+          onQualitySelected = {},
+          onDismiss = {},
+        )
+      }
+    }
+  }
+}
+
+@Preview(name = "Audio Format Sheet Only (Dark)", showBackground = true, widthDp = 390, backgroundColor = 0xFF141218)
+@Composable
+fun AudioFormatSheetOnlyDarkPreview() {
   VideoDownloaderTheme(darkTheme = true, dynamicColor = false) {
     Surface(
       color = MaterialTheme.colorScheme.surfaceContainerLow,
       shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
       Column(modifier = Modifier.padding(top = 18.dp)) {
-        FormatQualitySheetContent(
-          selectedQuality = VideoQuality.AUDIO,
-          lastVideoQuality = VideoQuality.P1080,
+        AudioFormatSheetContent(
           selectedAudioFormat = AudioFormat.OPUS,
-          formatOverride = DownloadFormatOverride.AUTO,
+          isAudioSelected = true,
           activePreview = previewSampleInfo,
-          closeOnModeSelect = false,
-          onQualitySelected = {},
           onAudioFormatSelected = {},
-          onFormatOverrideSelected = {},
           onDismiss = {},
-          initialTab = FormatSheetTab.AUDIO,
         )
       }
     }

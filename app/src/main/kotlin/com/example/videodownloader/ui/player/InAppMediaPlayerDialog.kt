@@ -203,6 +203,7 @@ internal object TwoFingerTapHelper {
 fun InAppMediaPlayerDialog(
   item: DownloadedItem,
   playlist: List<DownloadedItem> = listOf(item),
+  isExpandedFromMiniPlayer: Boolean = false,
   onSelectItem: (DownloadedItem) -> Unit = {},
   onOpenDeviceFile: (() -> Unit)? = null,
   onCutRange: ((DownloadedItem, DownloadTimeRange, Boolean) -> Unit)? = null,
@@ -399,6 +400,7 @@ fun InAppMediaPlayerDialog(
           backgroundVideoAudioEnabled = backgroundVideoAudioEnabled,
           isPlaying = isPlaying,
           playWhenReady = engineState.playWhenReady,
+          isEnded = engineState.playbackState == Player.STATE_ENDED,
         )
       }
     if (shouldMinimize) {
@@ -429,7 +431,7 @@ fun InAppMediaPlayerDialog(
   }
 
   // Open or seamlessly re-attach to the service-owned ExoPlayer whenever the requested item changes.
-  LaunchedEffect(item.id, item.contentUri, clientToken, isStandaloneActivity) {
+  LaunchedEffect(item.id, item.contentUri, clientToken, isStandaloneActivity, isExpandedFromMiniPlayer) {
     val startIdx = playlist.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
     UnifiedPlayerEngine.openPlaylist(
       context = context,
@@ -437,6 +439,7 @@ fun InAppMediaPlayerDialog(
       playlist = playlist,
       startIndex = startIdx,
       returnToStandalonePlayer = isStandaloneActivity,
+      isExpandedFromMiniPlayer = isExpandedFromMiniPlayer,
     )
   }
 
@@ -502,6 +505,7 @@ fun InAppMediaPlayerDialog(
   var gestureTotalX by remember { mutableFloatStateOf(0f) }
   var gestureTotalY by remember { mutableFloatStateOf(0f) }
 
+  val latestIsSeeking by rememberUpdatedState(isSeeking)
   val latestIsSpeedBoostActive by rememberUpdatedState(isSpeedBoostActive)
   val latestIsControlsLocked by rememberUpdatedState(isControlsLocked)
   val latestHasError by rememberUpdatedState(hasError)
@@ -1231,16 +1235,28 @@ fun InAppMediaPlayerDialog(
             if (needSurfaceRebind) {
               lastSurfaceRebindTickRef[0] = engineState.surfaceRebindTick
               pendingRebindRunnableRef[0]?.let { view.removeCallbacks(it) }
-              view.player = null
-              if (view.isAttachedToWindow) {
+              if (view.player === latestExoPlayer && view.isAttachedToWindow) {
+                // Rebind an existing PlayerView whose TextureView surface was reclaimed across ON_STOP.
+                view.player = null
                 val r = Runnable {
                   if (view.isAttachedToWindow && view.player !== latestExoPlayer) {
                     view.player = latestExoPlayer
+                    val target = latestExoPlayer
+                    if (
+                      target != null &&
+                        !latestIsSeeking &&
+                        !target.isPlaying &&
+                        target.playbackState == Player.STATE_READY &&
+                        UnifiedPlayerEngine.consumeNeedsPausedFrameRefresh()
+                    ) {
+                      target.seekTo(target.currentPosition)
+                    }
                   }
                 }
                 pendingRebindRunnableRef[0] = r
                 view.post(r)
               } else {
+                // Brand-new PlayerView or swapped ExoPlayer: attach directly to avoid flashing black shutter.
                 view.player = latestExoPlayer
               }
             } else if (view.player !== activeExoPlayer) {
@@ -1860,6 +1876,8 @@ fun InAppMediaPlayerDialog(
           browserUrl = castState.browserUrl,
           activeDevice = activeCastDevice,
           currentPositionMs = if (castState.isActive) castState.positionMs else currentPositionMs,
+          serverStarting = castState.serverStarting,
+          serverError = castState.serverError,
           onStartCasting = { device ->
             coroutineScope.launch {
               val ok =

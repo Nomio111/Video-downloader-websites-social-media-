@@ -61,7 +61,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -264,9 +266,11 @@ private fun VideoDownloaderShell(
     }
   }
 
+  val appHaptic = LocalHapticFeedback.current
   val highlightedTab = pendingTapTab ?: appTabs.getOrNull(pagerState.currentPage) ?: selectedTab
   val selectAppTab: (AppTab) -> Unit = { target ->
     if (selectedTab != target) {
+      appHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
       pendingTapTab = target
       selectedTab = target
     }
@@ -306,10 +310,11 @@ private fun VideoDownloaderShell(
   // Restore the browser stream player dialog if MainActivity was recreated while a stream kept playing.
   val liveEngineState by UnifiedPlayerEngine.state.collectAsStateWithLifecycle()
   val liveEngineArtwork by UnifiedPlayerEngine.artworkBitmap.collectAsStateWithLifecycle()
-  LaunchedEffect(liveEngineState.currentItem?.id, liveEngineState.isMinimizedToMiniPlayer) {
+  LaunchedEffect(liveEngineState.currentItem?.id, liveEngineState.isMinimizedToMiniPlayer, standalonePlayerMode) {
     val liveItem = liveEngineState.currentItem ?: return@LaunchedEffect
     if (
-      !liveEngineState.isMinimizedToMiniPlayer &&
+      !standalonePlayerMode &&
+        !liveEngineState.isMinimizedToMiniPlayer &&
         activeStreamRequest == null &&
         StreamPlaybackHelper.isStreamItemId(liveItem.id)
     ) {
@@ -658,6 +663,9 @@ private fun VideoDownloaderShell(
                 browserViewModel.openUrl(targetUrl)
                 selectedTab = AppTab.BROWSER
               },
+              onOpenBrowserTab = { selectAppTab(AppTab.BROWSER) },
+              onOpenMoviesTab = { selectAppTab(AppTab.MOVIES) },
+              onOpenBooksTab = { selectAppTab(AppTab.BOOKS) },
               bottomBar = {},
               showSnackbarHost = false,
             )
@@ -849,6 +857,7 @@ private fun VideoDownloaderShell(
     InAppMediaPlayerDialog(
       item = miniItem,
       playlist = miniPlaylist,
+      isExpandedFromMiniPlayer = true,
       onSelectItem = { next ->
         expandedMiniPlayerRequest = next to miniPlaylist
       },

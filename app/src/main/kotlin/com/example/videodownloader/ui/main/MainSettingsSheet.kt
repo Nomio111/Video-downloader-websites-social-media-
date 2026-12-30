@@ -206,6 +206,7 @@ internal fun GlobalEngineSettingsSheetHost(
   onOpenAppUpdate: () -> Unit = {},
 ) {
   val context = LocalContext.current
+  val coroutineScope = rememberCoroutineScope()
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   var showCookiesHelpDialog by remember { mutableStateOf(false) }
 
@@ -230,13 +231,19 @@ internal fun GlobalEngineSettingsSheetHost(
   val exportBackupLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
       if (uri != null) {
-        runCatching {
-          val playerBackup = com.example.videodownloader.ui.player.PlaybackPreferencesStore(context).exportBackup()
-          val readerBackup = com.example.videodownloader.ui.books.BookReaderStore(context).exportBackupSettings()
-          val payload = viewModel.exportBackupJson(playerBackup, readerBackup)
-          context.contentResolver.openOutputStream(uri)?.use { out ->
-            out.write(payload.toByteArray(Charsets.UTF_8))
-          }
+        coroutineScope.launch {
+          val ok =
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+              runCatching {
+                val playerBackup = com.example.videodownloader.ui.player.PlaybackPreferencesStore(context).exportBackup()
+                val readerBackup = com.example.videodownloader.ui.books.BookReaderStore(context).exportBackupSettings()
+                val payload = viewModel.exportBackupJson(playerBackup, readerBackup, markExported = false)
+                val out = context.contentResolver.openOutputStream(uri) ?: return@runCatching false
+                out.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                true
+              }.getOrDefault(false)
+            }
+          viewModel.reportBackupExportResult(ok)
         }
       }
     }
@@ -244,18 +251,22 @@ internal fun GlobalEngineSettingsSheetHost(
   val importBackupLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri != null) {
-        val raw =
-          runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-          }.getOrNull()
-        if (!raw.isNullOrBlank()) {
-          val playerPrefs = com.example.videodownloader.ui.player.PlaybackPreferencesStore(context)
-          val readerStore = com.example.videodownloader.ui.books.BookReaderStore(context)
-          viewModel.importBackupJson(
-            raw,
-            onRestorePlayerLibrary = { lib -> playerPrefs.restoreBackup(lib) },
-            onRestoreBookReaderSettings = { br -> readerStore.restoreBackupSettings(br) },
-          )
+        coroutineScope.launch {
+          val raw =
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+              runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+              }.getOrNull()
+            }
+          if (!raw.isNullOrBlank()) {
+            val playerPrefs = com.example.videodownloader.ui.player.PlaybackPreferencesStore(context)
+            val readerStore = com.example.videodownloader.ui.books.BookReaderStore(context)
+            viewModel.importBackupJson(
+              raw,
+              onRestorePlayerLibrary = { lib -> playerPrefs.restoreBackup(lib) },
+              onRestoreBookReaderSettings = { br -> readerStore.restoreBackupSettings(br) },
+            )
+          }
         }
       }
     }

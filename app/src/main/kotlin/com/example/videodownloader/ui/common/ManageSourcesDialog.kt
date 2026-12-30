@@ -77,6 +77,7 @@ fun SourcesMenuActionButton(
     DropdownMenu(
       expanded = expanded,
       onDismissRequest = { expanded = false },
+      shape = AppDropdownShape,
     ) {
       DropdownMenuItem(
         text = { Text(stringResource(R.string.sources_manage_menu)) },
@@ -154,7 +155,11 @@ fun ManageBuiltInSourcesDialog(
           IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(32.dp)) {
             Icon(Icons.Default.MoreVert, contentDescription = null)
           }
-          DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+          DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            shape = AppDropdownShape,
+          ) {
             DropdownMenuItem(
               text = { Text(stringResource(R.string.sources_restore_all)) },
               leadingIcon = { Icon(Icons.Default.Restore, contentDescription = null) },

@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.videodownloader.R
+import com.example.videodownloader.ui.common.AppDropdownShape
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -502,7 +503,11 @@ private fun MusicSongRow(
       IconButton(onClick = { showMenu = true }, modifier = Modifier.size(38.dp)) {
         Icon(Icons.Default.MoreVert, contentDescription = null, tint = HubMuted, modifier = Modifier.size(20.dp))
       }
-      DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+      DropdownMenu(
+        expanded = showMenu,
+        onDismissRequest = { showMenu = false },
+        shape = AppDropdownShape,
+      ) {
         DropdownMenuItem(
           text = { Text(stringResource(R.string.player_hub_play_next)) },
           leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },

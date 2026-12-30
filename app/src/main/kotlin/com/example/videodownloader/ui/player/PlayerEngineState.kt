@@ -133,8 +133,9 @@ internal object PlayerLifecyclePolicy {
     requestedItemKey: String,
     hasMediaItems: Boolean,
     hasError: Boolean,
+    isIdle: Boolean = false,
   ): Boolean {
-    if (!hasMediaItems || hasError) return true
+    if (!hasMediaItems || hasError || isIdle) return true
     return currentItemKey != requestedItemKey
   }
 
@@ -146,8 +147,9 @@ internal object PlayerLifecyclePolicy {
     backgroundVideoAudioEnabled: Boolean,
     isPlaying: Boolean,
     playWhenReady: Boolean,
+    isEnded: Boolean = false,
   ): Boolean {
-    if (hasError) return false
+    if (hasError || isEnded) return false
     if (!(isPlaying || playWhenReady)) return false
     return isAudioOnly || backgroundVideoAudioEnabled
   }

@@ -206,7 +206,9 @@ internal fun launchApkInstaller(context: Context, apkFile: File) {
 
 internal fun readClipboardText(context: Context): String? {
   val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-  return clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+  val clip = clipboard?.primaryClip ?: return null
+  if (clip.itemCount <= 0) return null
+  return clip.getItemAt(0)?.coerceToText(context)?.toString()
 }
 
 internal fun openMediaItem(context: Context, item: DownloadedItem) {

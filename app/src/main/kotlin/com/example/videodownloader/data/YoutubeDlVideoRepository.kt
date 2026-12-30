@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -52,7 +53,7 @@ class YoutubeDlVideoRepository(
 
   private val activeJobs = ConcurrentHashMap<String, ActiveJobControl>()
   @Volatile private var activePlaylistProcessId: String? = null
-  @Volatile private var activePreviewProcessId: String? = null
+  private val activePreviewProcessIds = ConcurrentHashMap.newKeySet<String>()
   @Volatile private var activeMusicSearchProcessId: String? = null
   @Volatile private var activeCinemaSearchProcessId: String? = null
   @Volatile private var activeCinemaSeriesProcessId: String? = null
@@ -903,7 +904,13 @@ class YoutubeDlVideoRepository(
 
       val processId = "preview_${UUID.randomUUID()}"
       val tempCookies = File(appContext.cacheDir, "ytdl_cookies/$processId.txt")
-      activePreviewProcessId = processId
+      activePreviewProcessIds.add(processId)
+      val cancelHandle =
+        kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion { cause ->
+          if (cause is CancellationException) {
+            runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+          }
+        }
       try {
         val effectiveCookies = prepareCookiesFileForTarget(url, headers = null, tempCookies)
         val request =
@@ -922,17 +929,18 @@ class YoutubeDlVideoRepository(
       } catch (canceled: YoutubeDL.CanceledException) {
         throw CancellationException("Preview fetch cancelled", canceled)
       } finally {
+        cancelHandle?.dispose()
         runCatching { tempCookies.delete() }
-        if (activePreviewProcessId == processId) {
-          activePreviewProcessId = null
-        }
+        activePreviewProcessIds.remove(processId)
       }
     }
 
   override fun cancelPreviewFetch() {
-    val pid = activePreviewProcessId ?: return
-    activePreviewProcessId = null
-    runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+    val ids = activePreviewProcessIds.toList()
+    activePreviewProcessIds.clear()
+    ids.forEach { pid ->
+      runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+    }
   }
 
   override suspend fun searchMusic(

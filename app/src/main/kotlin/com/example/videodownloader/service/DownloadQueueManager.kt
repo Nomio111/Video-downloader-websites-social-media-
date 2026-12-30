@@ -91,6 +91,8 @@ class DownloadQueueManager(
   @Volatile private var pauseRequestedTaskId: String? = null
   @Volatile private var pauseForWifiTaskId: String? = null
   @Volatile private var pauseForNetworkTaskId: String? = null
+  @Volatile private var pauseForScheduleTaskId: String? = null
+  @Volatile private var pauseForChargingTaskId: String? = null
   @Volatile private var activeCancelRequestedId: String? = null
   @Volatile private var resumingTaskId: String? = null
   @Volatile private var manualOverrideTaskId: String? = null
@@ -305,6 +307,8 @@ class DownloadQueueManager(
       pauseRequestedTaskId = active.id
       pauseForWifiTaskId = if (waitingForWifi) active.id else null
       pauseForNetworkTaskId = if (waitingForNetwork) active.id else null
+      pauseForScheduleTaskId = if (waitingForSchedule) active.id else null
+      pauseForChargingTaskId = if (waitingForCharging) active.id else null
       execJob = activeExecutionJob
       wJob = workerJob
     }
@@ -348,6 +352,8 @@ class DownloadQueueManager(
     pauseRequestedTaskId = null
     pauseForWifiTaskId = null
     pauseForNetworkTaskId = null
+    pauseForScheduleTaskId = null
+    pauseForChargingTaskId = null
     activeCancelRequestedId = null
     resumingTaskId = paused.task.id
     if (paused.waitingForSchedule || paused.waitingForCharging) {
@@ -383,6 +389,12 @@ class DownloadQueueManager(
     }
     if (pauseForNetworkTaskId == paused.task.id) {
       pauseForNetworkTaskId = null
+    }
+    if (pauseForScheduleTaskId == paused.task.id) {
+      pauseForScheduleTaskId = null
+    }
+    if (pauseForChargingTaskId == paused.task.id) {
+      pauseForChargingTaskId = null
     }
     repository.cancel(paused.task.id)
     onPausedStateCleared()
@@ -435,6 +447,8 @@ class DownloadQueueManager(
       if (pauseRequestedTaskId == activeId) pauseRequestedTaskId = null
       if (pauseForWifiTaskId == activeId) pauseForWifiTaskId = null
       if (pauseForNetworkTaskId == activeId) pauseForNetworkTaskId = null
+      if (pauseForScheduleTaskId == activeId) pauseForScheduleTaskId = null
+      if (pauseForChargingTaskId == activeId) pauseForChargingTaskId = null
       execJob = activeExecutionJob
       wJob = workerJob
     }
@@ -451,6 +465,8 @@ class DownloadQueueManager(
     pauseRequestedTaskId = null
     pauseForWifiTaskId = null
     pauseForNetworkTaskId = null
+    pauseForScheduleTaskId = null
+    pauseForChargingTaskId = null
     resumingTaskId = null
     updateState(persist = true) {
       it.copy(
@@ -685,6 +701,8 @@ class DownloadQueueManager(
                     nextTask,
                     waitingForWifi = (pauseForWifiTaskId == nextTask.id),
                     waitingForNetwork = (pauseForNetworkTaskId == nextTask.id),
+                    waitingForSchedule = (pauseForScheduleTaskId == nextTask.id),
+                    waitingForCharging = (pauseForChargingTaskId == nextTask.id),
                   )
                 } else {
                   updateState(
@@ -807,6 +825,8 @@ class DownloadQueueManager(
               task,
               waitingForWifi = (pauseForWifiTaskId == task.id),
               waitingForNetwork = (pauseForNetworkTaskId == task.id),
+              waitingForSchedule = (pauseForScheduleTaskId == task.id),
+              waitingForCharging = (pauseForChargingTaskId == task.id),
             )
           } catch (_: CancellationException) {
             if (pauseRequestedTaskId == task.id) {
@@ -814,6 +834,8 @@ class DownloadQueueManager(
                 task,
                 waitingForWifi = (pauseForWifiTaskId == task.id),
                 waitingForNetwork = (pauseForNetworkTaskId == task.id),
+                waitingForSchedule = (pauseForScheduleTaskId == task.id),
+                waitingForCharging = (pauseForChargingTaskId == task.id),
               )
             } else {
               updateState(
@@ -835,6 +857,8 @@ class DownloadQueueManager(
                 task,
                 waitingForWifi = (pauseForWifiTaskId == task.id),
                 waitingForNetwork = (pauseForNetworkTaskId == task.id),
+                waitingForSchedule = (pauseForScheduleTaskId == task.id),
+                waitingForCharging = (pauseForChargingTaskId == task.id),
               )
             } else if (isTransientDownloadError(e) &&
               networkMonitor?.status?.value == NetworkTransportStatus.OFFLINE
@@ -885,6 +909,8 @@ class DownloadQueueManager(
         if (pauseRequestedTaskId == task.id) pauseRequestedTaskId = null
         if (pauseForWifiTaskId == task.id) pauseForWifiTaskId = null
         if (pauseForNetworkTaskId == task.id) pauseForNetworkTaskId = null
+        if (pauseForScheduleTaskId == task.id) pauseForScheduleTaskId = null
+        if (pauseForChargingTaskId == task.id) pauseForChargingTaskId = null
         break
       }
 
@@ -934,6 +960,8 @@ class DownloadQueueManager(
             task,
             waitingForWifi = (pauseForWifiTaskId == task.id),
             waitingForNetwork = (pauseForNetworkTaskId == task.id),
+            waitingForSchedule = (pauseForScheduleTaskId == task.id),
+            waitingForCharging = (pauseForChargingTaskId == task.id),
           )
           break
         }
@@ -947,6 +975,7 @@ class DownloadQueueManager(
               errorMessage = null,
               lastFailedUrl = null,
               lastFailedOrigin = null,
+              lastFailedOptions = null,
             )
           }
           break
@@ -976,6 +1005,8 @@ class DownloadQueueManager(
     pauseRequestedTaskId = null
     pauseForWifiTaskId = null
     pauseForNetworkTaskId = null
+    pauseForScheduleTaskId = null
+    pauseForChargingTaskId = null
     val statusText =
       when {
         waitingForWifi -> "Paused — waiting for Wi-Fi"

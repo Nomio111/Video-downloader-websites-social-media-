@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.videodownloader.R
+import com.example.videodownloader.ui.common.AppDropdownShape
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
 import java.util.UUID
@@ -244,7 +245,11 @@ internal fun PlaylistCardRow(
           IconButton(onClick = { showMenu = true }, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Default.MoreVert, contentDescription = null, tint = HubMuted, modifier = Modifier.size(18.dp))
           }
-          DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+          DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false },
+            shape = AppDropdownShape,
+          ) {
             if (onRename != null) {
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.player_hub_rename)) },

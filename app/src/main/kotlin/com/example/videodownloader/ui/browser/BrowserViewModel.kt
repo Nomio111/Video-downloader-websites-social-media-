@@ -148,6 +148,8 @@ class BrowserViewModel(
   private val deferredNetworkCandidates = LinkedHashMap<String, DetectedMedia>()
   private val suppressedChildUrls = HashSet<String>()
   private var activeProbesCount = 0
+  private var lastStartedTabId: String? = null
+  private var lastStartedWasIncognito: Boolean = false
 
   private fun initialCaptureFilter(store: SettingsStore?): BrowserCaptureFilter =
     when (store?.getBrowserCaptureFilter()) {
@@ -512,7 +514,10 @@ class BrowserViewModel(
 
   fun onPageStarted(url: String?) {
     if (url.isNullOrBlank() || url == "about:blank") return
-    val urlChanged = _uiState.value.currentUrl != url
+    val currentSnapshot = _uiState.value
+    lastStartedTabId = currentSnapshot.activeTabId
+    lastStartedWasIncognito = currentSnapshot.isIncognito
+    val urlChanged = currentSnapshot.currentUrl != url
     if (urlChanged) {
       resetProbeSession()
     }
@@ -552,7 +557,12 @@ class BrowserViewModel(
         openTabs = syncActiveTab(current, url = cleanUrl ?: current.currentUrl),
       )
     }
-    recordHistoryVisit(cleanUrl ?: _uiState.value.currentUrl, _uiState.value.pageTitle)
+    val current = _uiState.value
+    val sameTabAsStart = lastStartedTabId == null || lastStartedTabId == current.activeTabId
+    val shouldRecordHistory = sameTabAsStart && !lastStartedWasIncognito && !current.isIncognito
+    if (shouldRecordHistory) {
+      recordHistoryVisit(cleanUrl ?: current.currentUrl, current.pageTitle)
+    }
   }
 
   fun onNavigationHistoryChanged(

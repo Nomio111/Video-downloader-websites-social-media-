@@ -145,13 +145,13 @@ internal fun InAppMiniPlayerBar(
   val ownerStack by MiniPlayerSurfaceArbiter.stack.collectAsState()
   val isTopMiniOwner = ownerStack.lastOrNull() == surfaceToken
   val showLiveVideo = wantsLiveVideo && isTopMiniOwner
-  DisposableEffect(showLiveVideo) {
+  DisposableEffect(showLiveVideo, surfaceToken) {
     if (showLiveVideo) {
-      UnifiedPlayerEngine.setMiniPlayerVideoSurfaceAttached(true)
+      UnifiedPlayerEngine.setMiniPlayerVideoSurfaceAttached(surfaceToken, true)
     }
     onDispose {
       if (showLiveVideo) {
-        UnifiedPlayerEngine.setMiniPlayerVideoSurfaceAttached(false)
+        UnifiedPlayerEngine.setMiniPlayerVideoSurfaceAttached(surfaceToken, false)
       }
     }
   }

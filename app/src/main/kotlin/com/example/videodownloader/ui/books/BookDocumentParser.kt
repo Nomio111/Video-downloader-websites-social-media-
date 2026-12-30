@@ -302,12 +302,12 @@ internal object BookCoverExtractor {
                     val id = parser.getAttributeValue(null, "id").orEmpty()
                     val ctype = parser.getAttributeValue(null, "content-type").orEmpty().lowercase(Locale.ROOT)
                     if (targetCoverId != null && id.equals(targetCoverId, ignoreCase = true)) {
-                      return@use parser.nextText()
+                      return@use readBoundedElementText(parser, maxChars = 8_000_000)
                     }
                     if (fallbackBinary == null && ctype.startsWith("image/") && id.contains("cover", ignoreCase = true)) {
-                      fallbackBinary = parser.nextText()
+                      fallbackBinary = readBoundedElementText(parser, maxChars = 8_000_000)
                     } else if (fallbackBinary == null && ctype.startsWith("image/")) {
-                      fallbackBinary = parser.nextText()
+                      fallbackBinary = readBoundedElementText(parser, maxChars = 8_000_000)
                     }
                   }
                 }
@@ -327,6 +327,27 @@ internal object BookCoverExtractor {
       val bytes = Base64.decode(cleaned, Base64.DEFAULT)
       decodeSampledBitmap(bytes, targetWidthPx)
     }.getOrNull()
+
+  private fun readBoundedElementText(parser: XmlPullParser, maxChars: Int): String? {
+    val sb = StringBuilder()
+    var exceeded = false
+    var event = parser.next()
+    while (event != XmlPullParser.END_TAG && event != XmlPullParser.END_DOCUMENT) {
+      if (event == XmlPullParser.TEXT || event == XmlPullParser.CDSECT) {
+        if (!exceeded) {
+          val chunk = parser.text.orEmpty()
+          if (sb.length + chunk.length > maxChars) {
+            exceeded = true
+            sb.setLength(0)
+          } else {
+            sb.append(chunk)
+          }
+        }
+      }
+      event = parser.next()
+    }
+    return if (exceeded) null else sb.toString()
+  }
 }
 
 internal object TextBookParser {

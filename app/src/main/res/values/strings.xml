@@ -353,6 +353,7 @@
     <string name="lang_pref_original">Original</string>
     <string name="audio_lang_chip_label">Audio: %1$s</string>
     <string name="sub_lang_chip_label">Subs: %1$s</string>
+    <string name="sub_off_label">Off</string>
     <string name="action_check_proxy">Check</string>
     <string name="proxy_checking">Checking…</string>
     <string name="proxy_check_ok">Proxy works • %1$d ms</string>
@@ -1147,4 +1148,15 @@
     <string name="format_sheet_audio_hint_opus">Smallest size</string>
     <string name="format_sheet_audio_hint_flac">Lossless quality</string>
     <string name="format_sheet_gif_hint">Animated loop (up to 360p)</string>
+    <string name="quality_section_label">Quality</string>
+    <string name="audio_format_section_label">Audio format</string>
+    <string name="quality_best_short">Best</string>
+    <string name="quality_all_sizes">Sizes</string>
+    <string name="format_mode_desc_auto">Detect the best method automatically</string>
+    <string name="format_mode_desc_video">Always extract and save as video</string>
+    <string name="format_mode_desc_audio">Extract audio track even for video links</string>
+    <string name="format_mode_desc_gif">Convert video or clip to animated GIF</string>
+    <string name="format_mode_desc_raw">Download file directly without processing</string>
+    <string name="empty_downloads_title">Ready to download</string>
+    <string name="empty_downloads_hint">Paste a link above or pick a quick start below.</string>
 </resources>

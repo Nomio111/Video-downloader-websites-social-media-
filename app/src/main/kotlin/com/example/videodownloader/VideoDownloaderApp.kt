@@ -170,7 +170,7 @@ class VideoDownloaderApp : Application() {
               taskTitle = title,
             )
           }
-        } else if (active == null && state.queuedTasks.isEmpty() && fallbackShowing) {
+        } else if (active == null && (state.queuedTasks.isEmpty() || state.pausedTask != null) && fallbackShowing) {
           fallbackShowing = false
           DownloadNotifier.cancelProgressNotification(this@VideoDownloaderApp)
         }

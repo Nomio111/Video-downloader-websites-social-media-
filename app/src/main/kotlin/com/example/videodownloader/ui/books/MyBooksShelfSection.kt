@@ -82,6 +82,7 @@ import com.example.videodownloader.R
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.ui.common.KAWAII_HEADER_ROW_HEIGHT
+import com.example.videodownloader.ui.common.AppDropdownShape
 import com.example.videodownloader.ui.common.KawaiiEmptyState
 import com.example.videodownloader.ui.common.ScrollableChipRow
 
@@ -230,6 +231,7 @@ internal fun BookReaderShelfHeader(
                 DropdownMenu(
                   expanded = showMoreMenu,
                   onDismissRequest = { showMoreMenu = false },
+                  shape = AppDropdownShape,
                 ) {
                   DropdownMenuItem(
                     text = { Text(stringResource(R.string.reader_menu_pin_shortcut)) },
@@ -377,6 +379,7 @@ internal fun MyBooksShelfSection(
           DropdownMenu(
             expanded = showSortMenu,
             onDismissRequest = { showSortMenu = false },
+            shape = AppDropdownShape,
           ) {
             listOf(
               BookShelfSortOrder.RECENT to R.string.books_sort_recent,
@@ -887,6 +890,7 @@ private fun MyBookShelfCard(
           DropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
+            shape = AppDropdownShape,
           ) {
             DropdownMenuItem(
               text = { Text(stringResource(R.string.books_action_read)) },

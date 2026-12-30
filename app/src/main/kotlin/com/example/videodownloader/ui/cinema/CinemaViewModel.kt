@@ -445,7 +445,14 @@ class CinemaViewModel(
 
     if (loadedEpisodes.isEmpty()) {
       viewModelScope.launch {
-        val fetched = runCatching { repository.fetchCinemaSeriesEpisodes(item) }.getOrNull().orEmpty()
+        val fetched =
+          try {
+            repository.fetchCinemaSeriesEpisodes(item)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: Throwable) {
+            emptyList()
+          }
         if (fetched.isNotEmpty() && _uiState.value.bookmarks.any { it.id == id }) {
           val seeded = MediaBookmarkCodec.applyCinemaSeriesUpdate(bookmark, fetched, timeProvider())
           val refreshed =
@@ -496,7 +503,13 @@ class CinemaViewModel(
           movieBookmarks.forEach { b ->
             val seed = toCinemaSearchResult(b)
             val episodes =
-              runCatching { repository.fetchCinemaSeriesEpisodes(seed) }.getOrNull() ?: return@forEach
+              try {
+                repository.fetchCinemaSeriesEpisodes(seed)
+              } catch (e: CancellationException) {
+                throw e
+              } catch (_: Throwable) {
+                null
+              } ?: return@forEach
             val next = MediaBookmarkCodec.applyCinemaSeriesUpdate(b, episodes, timeProvider())
             if (next.newUpdatesCount > 0) withNewCount++
             updatesMap[b.id] = next

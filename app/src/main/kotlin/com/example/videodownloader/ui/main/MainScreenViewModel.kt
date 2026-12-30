@@ -67,9 +67,11 @@ import java.io.File
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -144,6 +146,7 @@ class MainScreenViewModel(
   private val engineState: StateFlow<EngineInitState> = initialEngineState
   private var playlistFetchJob: Job? = null
   private var previewFetchJob: Job? = null
+  private var clipboardPreviewJob: Job? = null
   private var watchLaterRefreshJob: Job? = null
   private var proxyTestJob: Job? = null
   private var appUpdateCheckJob: Job? = null
@@ -158,6 +161,30 @@ class MainScreenViewModel(
         eldest: MutableMap.MutableEntry<String, VideoPreviewInfo>?,
       ): Boolean = size > 15
     }
+  private val failedClipboardPreviewUrls = LinkedHashSet<String>()
+
+  private fun getCachedPreview(key: String): VideoPreviewInfo? =
+    synchronized(previewCache) { previewCache[key] }
+
+  private fun putCachedPreview(key: String, info: VideoPreviewInfo) {
+    synchronized(previewCache) { previewCache[key] = info }
+  }
+
+  private fun buildDirectGifPreview(normalized: String): VideoPreviewInfo {
+    val gifTitle =
+      MediaSniffer.deriveDisplayNameFromUrl(normalized)
+        ?.substringBeforeLast('.')
+        ?.replace('_', ' ')
+        ?.takeIf { it.isNotBlank() }
+        ?: "GIF animation"
+    val gifHost = runCatching { URI(normalized).host?.removePrefix("www.") }.getOrNull()
+    return VideoPreviewInfo(
+      sourceUrl = normalized,
+      title = gifTitle,
+      uploader = gifHost,
+      thumbnailUrl = normalized,
+    )
+  }
 
   val completedEvents = queueManager.completedEvents
 
@@ -181,6 +208,10 @@ class MainScreenViewModel(
           val pendingInput = localState.value.urlInput
           if (pendingInput.isNotBlank() && localState.value.videoPreview == null) {
             schedulePreviewFetch(pendingInput, immediate = true)
+          }
+          val pendingClip = localState.value.clipboardSuggestionUrl
+          if (!pendingClip.isNullOrBlank() && localState.value.clipboardPreview?.sourceUrl != pendingClip) {
+            scheduleClipboardPreviewFetch(pendingClip)
           }
         }
       }
@@ -208,6 +239,8 @@ class MainScreenViewModel(
     MainUiState(
       urlInput = local.urlInput,
       clipboardSuggestionUrl = local.clipboardSuggestionUrl,
+      clipboardPreview = local.clipboardPreview,
+      isLoadingClipboardPreview = local.isLoadingClipboardPreview,
       selectedQuality = local.selectedQuality,
       lastVideoQuality = local.lastVideoQuality,
       formatOverride = local.formatOverride,
@@ -527,14 +560,20 @@ class MainScreenViewModel(
   ) {
     val previousUrl = localState.value.urlInput
     val urlChanged = previousUrl != newValue
+    val extractedNewUrl = UrlParser.extractUrl(newValue)
     localState.update {
+      val matchesClipboard =
+        it.clipboardSuggestionUrl != null &&
+          (it.clipboardSuggestionUrl == newValue ||
+            (extractedNewUrl != null && it.clipboardSuggestionUrl == extractedNewUrl))
       it.copy(
         urlInput = newValue,
         formatOverride = if (urlChanged) DownloadFormatOverride.AUTO else it.formatOverride,
         customDownloadTitleInput = if (urlChanged) "" else it.customDownloadTitleInput,
         localErrorMessage = null,
-        clipboardSuggestionUrl =
-          if (it.clipboardSuggestionUrl == newValue) null else it.clipboardSuggestionUrl,
+        clipboardSuggestionUrl = if (matchesClipboard) null else it.clipboardSuggestionUrl,
+        clipboardPreview = if (matchesClipboard) null else it.clipboardPreview,
+        isLoadingClipboardPreview = if (matchesClipboard) false else it.isLoadingClipboardPreview,
       )
     }
     queueManager.clearError()
@@ -554,41 +593,132 @@ class MainScreenViewModel(
         candidate != currentUrl &&
         candidate != dismissedClipboardUrl
     ) {
-      localState.update { it.copy(clipboardSuggestionUrl = candidate) }
+      val changed = localState.value.clipboardSuggestionUrl != candidate
+      localState.update {
+        it.copy(
+          clipboardSuggestionUrl = candidate,
+          clipboardPreview = if (changed) getCachedPreview(candidate) else it.clipboardPreview,
+          isLoadingClipboardPreview = if (changed) false else it.isLoadingClipboardPreview,
+        )
+      }
+      if (changed || localState.value.clipboardPreview?.sourceUrl != candidate) {
+        scheduleClipboardPreviewFetch(candidate)
+      }
     }
+  }
+
+  private fun scheduleClipboardPreviewFetch(rawUrl: String) {
+    val normalized = UrlParser.normalizeUserUrl(rawUrl)
+    if (normalized == null || UrlParser.isPurePlaylistUrl(normalized)) {
+      clipboardPreviewJob?.cancel()
+      localState.update { it.copy(clipboardPreview = null, isLoadingClipboardPreview = false) }
+      return
+    }
+    if (MediaSniffer.isDirectGifUrl(normalized)) {
+      val gifPreview = buildDirectGifPreview(normalized)
+      putCachedPreview(normalized, gifPreview)
+      clipboardPreviewJob?.cancel()
+      localState.update { it.copy(clipboardPreview = gifPreview, isLoadingClipboardPreview = false) }
+      return
+    }
+    getCachedPreview(normalized)?.let { cached ->
+      clipboardPreviewJob?.cancel()
+      localState.update { it.copy(clipboardPreview = cached, isLoadingClipboardPreview = false) }
+      return
+    }
+    if (synchronized(failedClipboardPreviewUrls) { normalized in failedClipboardPreviewUrls }) {
+      return
+    }
+    if (engineState.value !is EngineInitState.Ready) return
+    clipboardPreviewJob?.cancel()
+    localState.update { it.copy(isLoadingClipboardPreview = true) }
+    val job =
+      viewModelScope.launch(ioDispatcher, start = CoroutineStart.LAZY) {
+        try {
+          val info = repository.fetchVideoPreview(normalized)
+          if (currentCoroutineContext()[Job] !== clipboardPreviewJob) return@launch
+          if (localState.value.clipboardSuggestionUrl != rawUrl) return@launch
+          if (info != null) {
+            putCachedPreview(normalized, info)
+            localState.update {
+              it.copy(clipboardPreview = info, isLoadingClipboardPreview = false)
+            }
+          } else {
+            synchronized(failedClipboardPreviewUrls) {
+              if (failedClipboardPreviewUrls.size > 30) {
+                failedClipboardPreviewUrls.iterator().let { iter -> if (iter.hasNext()) { iter.next(); iter.remove() } }
+              }
+              failedClipboardPreviewUrls.add(normalized)
+            }
+            localState.update { it.copy(isLoadingClipboardPreview = false) }
+          }
+        } catch (_: CancellationException) {
+          if (currentCoroutineContext()[Job] === clipboardPreviewJob) {
+            localState.update { it.copy(isLoadingClipboardPreview = false) }
+          }
+        } catch (_: Throwable) {
+          synchronized(failedClipboardPreviewUrls) {
+            if (failedClipboardPreviewUrls.size > 30) {
+              failedClipboardPreviewUrls.iterator().let { iter -> if (iter.hasNext()) { iter.next(); iter.remove() } }
+            }
+            failedClipboardPreviewUrls.add(normalized)
+          }
+          if (currentCoroutineContext()[Job] === clipboardPreviewJob) {
+            localState.update { it.copy(isLoadingClipboardPreview = false) }
+          }
+        }
+      }
+    clipboardPreviewJob = job
+    job.start()
   }
 
   fun acceptClipboardSuggestion(startImmediately: Boolean) {
     val suggested = localState.value.clipboardSuggestionUrl ?: return
+    val cachedClipPreview =
+      localState.value.clipboardPreview?.takeIf { it.sourceUrl == UrlParser.normalizeUserUrl(suggested) }
+    clipboardPreviewJob?.cancel()
     dismissedClipboardUrl = suggested
     localState.update {
       it.copy(
         urlInput = suggested,
         formatOverride = if (it.urlInput != suggested) DownloadFormatOverride.AUTO else it.formatOverride,
         clipboardSuggestionUrl = null,
+        clipboardPreview = null,
+        isLoadingClipboardPreview = false,
+        videoPreview = cachedClipPreview ?: it.videoPreview,
         localErrorMessage = null,
       )
     }
     autoSwitchFromGifIfNeeded(suggested)
     if (startImmediately) {
       startDownload()
-    } else {
+    } else if (cachedClipPreview == null) {
       schedulePreviewFetch(suggested, immediate = true)
     }
   }
 
   fun dismissClipboardSuggestion() {
+    clipboardPreviewJob?.cancel()
     dismissedClipboardUrl = localState.value.clipboardSuggestionUrl
-    localState.update { it.copy(clipboardSuggestionUrl = null) }
+    localState.update {
+      it.copy(
+        clipboardSuggestionUrl = null,
+        clipboardPreview = null,
+        isLoadingClipboardPreview = false,
+      )
+    }
   }
 
   fun onSharedTextReceived(sharedText: String?) {
     val extracted = UrlParser.extractUrl(sharedText) ?: return
+    clipboardPreviewJob?.cancel()
     localState.update {
       it.copy(
         urlInput = extracted,
         formatOverride = if (it.urlInput != extracted) DownloadFormatOverride.AUTO else it.formatOverride,
         clipboardSuggestionUrl = null,
+        clipboardPreview = null,
+        isLoadingClipboardPreview = false,
         localErrorMessage = null,
         localStatusMessage = "Link pasted from Share menu",
       )
@@ -631,21 +761,8 @@ class MainScreenViewModel(
     }
 
     if (MediaSniffer.isDirectGifUrl(normalized)) {
-      val gifTitle =
-        MediaSniffer.deriveDisplayNameFromUrl(normalized)
-          ?.substringBeforeLast('.')
-          ?.replace('_', ' ')
-          ?.takeIf { it.isNotBlank() }
-          ?: "GIF animation"
-      val gifHost = runCatching { URI(normalized).host?.removePrefix("www.") }.getOrNull()
-      val gifPreview =
-        VideoPreviewInfo(
-          sourceUrl = normalized,
-          title = gifTitle,
-          uploader = gifHost,
-          thumbnailUrl = normalized,
-        )
-      previewCache[normalized] = gifPreview
+      val gifPreview = buildDirectGifPreview(normalized)
+      putCachedPreview(normalized, gifPreview)
       localState.update {
         it.copy(isLoadingPreview = false, videoPreview = gifPreview, previewError = false)
       }
@@ -653,7 +770,7 @@ class MainScreenViewModel(
     }
 
     if (!forceRefresh) {
-      val cached = previewCache[normalized]
+      val cached = getCachedPreview(normalized)
       if (cached != null) {
         localState.update {
           it.copy(isLoadingPreview = false, videoPreview = cached, previewError = false)
@@ -684,7 +801,7 @@ class MainScreenViewModel(
           val info = repository.fetchVideoPreview(normalized)
           if (UrlParser.normalizeUserUrl(localState.value.urlInput) != normalized) return@launch
           if (info != null) {
-            previewCache[normalized] = info
+            putCachedPreview(normalized, info)
             localState.update {
               it.copy(isLoadingPreview = false, videoPreview = info, previewError = false)
             }
@@ -1170,10 +1287,23 @@ class MainScreenViewModel(
   fun exportBackupJson(
     playerLibrary: PlayerLibraryBackup? = null,
     bookReaderSettings: com.example.videodownloader.data.BackupBookReaderSettings? = null,
+    markExported: Boolean = true,
   ): String {
     val encoded = AppBackupCodec.encode(AppBackupSnapshot.fromStore(settings, playerLibrary, bookReaderSettings))
-    localState.update { it.copy(backupStatusMessage = "Backup exported", localErrorMessage = null) }
+    if (markExported) {
+      localState.update { it.copy(backupStatusMessage = "Backup exported", localErrorMessage = null) }
+    }
     return encoded
+  }
+
+  fun reportBackupExportResult(success: Boolean) {
+    localState.update {
+      if (success) {
+        it.copy(backupStatusMessage = "Backup exported", localErrorMessage = null)
+      } else {
+        it.copy(backupStatusMessage = null, localErrorMessage = "Failed to export backup file.")
+      }
+    }
   }
 
   fun importBackupJson(
@@ -1209,6 +1339,7 @@ class MainScreenViewModel(
     localState.update {
       it.copy(
         selectedQuality = settings.getSelectedQuality(),
+        lastVideoQuality = settings.getLastVideoQuality(),
         selectedAudioFormat = settings.getAudioFormat(),
         selectedAudioBitrate = settings.getAudioBitrate(),
         includeSubtitles = settings.getIncludeSubtitles(),
@@ -1345,6 +1476,9 @@ class MainScreenViewModel(
       var deletedCount = 0
       var freedBytes = 0L
       val deletedIds = HashSet<String>()
+      val hiddenKeysToRemove = HashSet<String>()
+      val bannerItemId = queueManager.state.value.completedBannerItem?.id
+      var clearBanner = false
       itemsToDelete.forEach { item ->
         val ok = runCatching { repository.deleteSavedItem(item) }.getOrDefault(false)
         if (ok) {
@@ -1352,7 +1486,20 @@ class MainScreenViewModel(
           freedBytes += item.sizeBytes.coerceAtLeast(0L)
           deletedIds.add(item.id)
           deletedIds.add(item.contentUri)
+          hiddenKeysToRemove.addAll(historyKeysFor(item))
+          if (bannerItemId != null && item.id == bannerItemId) {
+            clearBanner = true
+          }
         }
+      }
+      if (hiddenKeysToRemove.isNotEmpty()) {
+        val currentHidden = settings.getHiddenHistoryItemIds()
+        if (hiddenKeysToRemove.any { it in currentHidden }) {
+          settings.setHiddenHistoryItemIds(currentHidden - hiddenKeysToRemove)
+        }
+      }
+      if (clearBanner) {
+        queueManager.dismissCompletedBanner()
       }
       val cacheBytes = runCatching { repository.getCacheSizeBytes() }.getOrDefault(0L)
       localState.update { state ->
@@ -1680,10 +1827,12 @@ class MainScreenViewModel(
     val effectiveQuality = localState.value.selectedQuality
 
     cancelPreviewFetchJob()
+    clipboardPreviewJob?.cancel()
+    clipboardPreviewJob = null
     val resolvedTitle =
       DownloadPathHelper.sanitizeFileNameBase(local.customDownloadTitleInput)
         ?: localState.value.videoPreview
-          ?.takeIf { it.sourceUrl == url }
+          ?.takeIf { it.sourceUrl == normalizedUrl || it.sourceUrl == url }
           ?.title
           ?.takeIf { it.isNotBlank() }
     val resolvedSubfolder = DownloadPathHelper.sanitizeSubfolderName(local.customDownloadSubfolderInput)

@@ -76,12 +76,15 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.videodownloader.R
+import com.example.videodownloader.ui.common.AppDropdownShape
 
 /** Immutable UI state consumed by [PlayerControlsOverlay] in both production and @Preview. */
 internal data class PlayerControlsOverlayState(
@@ -308,6 +311,7 @@ internal fun PlayerControlsOverlay(
           DropdownMenu(
             expanded = state.showTopOverflowMenu,
             onDismissRequest = { callbacks.onShowTopOverflowMenuChange(false) },
+            shape = AppDropdownShape,
           ) {
             if (state.canOpenPlaylist) {
               DropdownMenuItem(
@@ -802,6 +806,7 @@ internal fun PlayerControlsOverlay(
     )
 
     // Left-side floating Play/Pause button (mirrored across from Screenshot)
+    val leftPlayHaptic = LocalHapticFeedback.current
     Surface(
       color = Color.Black.copy(alpha = 0.36f),
       shape = CircleShape,
@@ -811,7 +816,10 @@ internal fun PlayerControlsOverlay(
           .align(Alignment.CenterStart)
           .padding(start = 12.dp)
           .size(40.dp),
-      onClick = callbacks.onTogglePlayPause,
+      onClick = {
+        leftPlayHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        callbacks.onTogglePlayPause()
+      },
     ) {
       Box(contentAlignment = Alignment.Center) {
         Icon(
@@ -1033,8 +1041,12 @@ internal fun PlayerControlsOverlay(
             border = BorderStroke(2.dp, Color.White),
             modifier = Modifier.size(playCircleSize),
           ) {
+            val centerPlayHaptic = LocalHapticFeedback.current
             IconButton(
-              onClick = callbacks.onTogglePlayPause,
+              onClick = {
+                centerPlayHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                callbacks.onTogglePlayPause()
+              },
               modifier = Modifier.fillMaxSize(),
             ) {
               Icon(

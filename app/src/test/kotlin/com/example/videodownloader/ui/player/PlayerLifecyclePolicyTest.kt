@@ -185,6 +185,15 @@ class PlayerLifecyclePolicyTest {
         hasError = false,
       ),
     )
+    assertTrue(
+      PlayerLifecyclePolicy.shouldReloadOnLoadRequest(
+        currentItemKey = "k1",
+        requestedItemKey = "k1",
+        hasMediaItems = true,
+        hasError = false,
+        isIdle = true,
+      ),
+    )
     assertFalse(
       PlayerLifecyclePolicy.shouldTriggerPlayPauseFlash(
         prevIsPlaying = true,
@@ -238,6 +247,16 @@ class PlayerLifecyclePolicyTest {
         backgroundVideoAudioEnabled = false,
         isPlaying = true,
         playWhenReady = true,
+      ),
+    )
+    assertFalse(
+      PlayerLifecyclePolicy.shouldMinimizeOnDismiss(
+        hasError = false,
+        isAudioOnly = true,
+        backgroundVideoAudioEnabled = true,
+        isPlaying = false,
+        playWhenReady = true,
+        isEnded = true,
       ),
     )
     assertFalse(

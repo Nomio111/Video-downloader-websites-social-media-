@@ -71,6 +71,8 @@ internal fun PlayerTvCastDialog(
   browserUrl: String?,
   activeDevice: DlnaRendererDevice?,
   currentPositionMs: Long,
+  serverStarting: Boolean = false,
+  serverError: Boolean = false,
   onStartCasting: (DlnaRendererDevice) -> Unit,
   onStopCasting: () -> Unit,
   onDismiss: () -> Unit,
@@ -307,12 +309,24 @@ internal fun PlayerTvCastDialog(
                 }
               }
             }
-          } else {
+          } else if (serverError) {
             Text(
               text = stringResource(R.string.player_tv_cast_server_error),
               color = MaterialTheme.colorScheme.error,
               style = MaterialTheme.typography.bodySmall,
             )
+          } else if (serverStarting) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+              Text(
+                text = stringResource(R.string.player_tv_cast_browser_title),
+                color = Color.White.copy(alpha = 0.72f),
+                style = MaterialTheme.typography.bodySmall,
+              )
+            }
           }
 
           HorizontalDivider(color = Color.White.copy(alpha = 0.1f))

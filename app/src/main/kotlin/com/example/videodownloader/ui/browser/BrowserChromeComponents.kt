@@ -145,6 +145,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.videodownloader.data.BrowserHistoryItem
+import com.example.videodownloader.ui.common.AppDropdownShape
 import com.example.videodownloader.data.DownloadTimeRange
 import com.example.videodownloader.data.TimeRangeParseResult
 import com.example.videodownloader.data.TimeRangeParser
@@ -308,7 +309,11 @@ internal fun BrowserToolbar(
         IconButton(onClick = { showMenu = true }, modifier = Modifier.size(38.dp)) {
           Icon(Icons.Default.MoreVert, contentDescription = "Browser options")
         }
-        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+        DropdownMenu(
+          expanded = showMenu,
+          onDismissRequest = { showMenu = false },
+          shape = AppDropdownShape,
+        ) {
           if (!isOnStartPage) {
             DropdownMenuItem(
               text = { Text(stringResource(R.string.browser_menu_start_page)) },
@@ -628,6 +633,7 @@ internal fun BrowserStartPage(
                   DropdownMenu(
                     expanded = showSiteMenu,
                     onDismissRequest = { showSiteMenu = false },
+                    shape = AppDropdownShape,
                   ) {
                     DropdownMenuItem(
                       text = { Text(stringResource(R.string.action_open)) },

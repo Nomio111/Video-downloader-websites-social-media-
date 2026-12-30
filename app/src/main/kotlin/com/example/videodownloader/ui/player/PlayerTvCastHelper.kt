@@ -24,7 +24,10 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 data class DlnaRendererDevice(
@@ -160,6 +163,28 @@ object TvCastProtocolHelper {
     val s = safeSec % 60L
     return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
   }
+
+  fun parseDlnaTimeToMs(raw: String?): Long? {
+    val cleaned = raw?.trim()?.takeIf { it.isNotEmpty() && !it.equals("NOT_IMPLEMENTED", ignoreCase = true) } ?: return null
+    val parts = cleaned.split(':')
+    if (parts.size != 3) return null
+    val h = parts[0].toLongOrNull()?.takeIf { it >= 0L } ?: return null
+    val m = parts[1].toLongOrNull()?.takeIf { it in 0L..59L } ?: return null
+    val secPart = parts[2].substringBefore('.')
+    val s = secPart.toLongOrNull()?.takeIf { it in 0L..59L } ?: return null
+    val fracMs =
+      parts[2].substringAfter('.', "").take(3).padEnd(3, '0').toLongOrNull() ?: 0L
+    return (h * 3_600L + m * 60L + s) * 1_000L + fracMs
+  }
+
+  fun parseGetPositionInfo(xml: String): Pair<Long?, Long?> {
+    val relTime = parseDlnaTimeToMs(extractXmlTag(xml, "RelTime"))
+    val duration = parseDlnaTimeToMs(extractXmlTag(xml, "TrackDuration"))
+    return relTime to duration
+  }
+
+  fun parseTransportState(xml: String): String? =
+    extractXmlTag(xml, "CurrentTransportState")?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
 
   fun buildDidlLiteMetadata(
     title: String,
@@ -373,26 +398,37 @@ internal class LocalMediaHttpServer(
       out.flush()
       return
     }
-    val header =
-      buildString {
-        if (range != null) {
-          append("HTTP/1.1 206 Partial Content\r\n")
-          append("Content-Range: bytes ${range.start}-${range.end}/$totalLength\r\n")
-          append("Content-Length: ${range.length}\r\n")
-        } else {
-          append("HTTP/1.1 200 OK\r\n")
-          if (totalLength > 0L) append("Content-Length: $totalLength\r\n")
+    val rawStream = openInputStreamForUri(uri)
+    if (rawStream == null) {
+      val body = "Not Found".toByteArray(Charsets.UTF_8)
+      out.write(
+        "HTTP/1.1 404 Not Found\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+          .toByteArray(Charsets.US_ASCII),
+      )
+      if (!headOnly) out.write(body)
+      out.flush()
+      return
+    }
+    rawStream.use { raw ->
+      val header =
+        buildString {
+          if (range != null) {
+            append("HTTP/1.1 206 Partial Content\r\n")
+            append("Content-Range: bytes ${range.start}-${range.end}/$totalLength\r\n")
+            append("Content-Length: ${range.length}\r\n")
+          } else {
+            append("HTTP/1.1 200 OK\r\n")
+            if (totalLength > 0L) append("Content-Length: $totalLength\r\n")
+          }
+          append("Content-Type: $contentMime\r\n")
+          append("Accept-Ranges: bytes\r\n")
+          append("Access-Control-Allow-Origin: *\r\n")
+          append("Connection: close\r\n\r\n")
         }
-        append("Content-Type: $contentMime\r\n")
-        append("Accept-Ranges: bytes\r\n")
-        append("Access-Control-Allow-Origin: *\r\n")
-        append("Connection: close\r\n\r\n")
-      }
-    out.write(header.toByteArray(Charsets.US_ASCII))
-    out.flush()
-    if (headOnly) return
+      out.write(header.toByteArray(Charsets.US_ASCII))
+      out.flush()
+      if (headOnly) return
 
-    openInputStreamForUri(uri)?.use { raw ->
       val input = BufferedInputStream(raw, 64 * 1024)
       var toSkip = range?.start ?: 0L
       while (toSkip > 0L) {
@@ -492,7 +528,7 @@ object DlnaCastClient {
         }
         val deadline = System.currentTimeMillis() + DISCOVERY_TIMEOUT_MS
         val recvBuf = ByteArray(4096)
-        while (System.currentTimeMillis() < deadline) {
+        while (currentCoroutineContext().isActive && System.currentTimeMillis() < deadline) {
           val packet = DatagramPacket(recvBuf, recvBuf.size)
           try {
             socket.receive(packet)
@@ -504,6 +540,8 @@ object DlnaCastClient {
             // Keep waiting until deadline.
           }
         }
+      } catch (e: CancellationException) {
+        throw e
       } catch (_: Throwable) {
         // Return whatever was discovered.
       } finally {
@@ -514,6 +552,7 @@ object DlnaCastClient {
       val devices = mutableListOf<DlnaRendererDevice>()
       val seenControlUrls = HashSet<String>()
       for ((loc, usn) in locations) {
+        if (!currentCoroutineContext().isActive) break
         val xml = fetchText(loc) ?: continue
         val device = TvCastProtocolHelper.parseDeviceDescription(xml, loc, usn) ?: continue
         if (seenControlUrls.add(device.controlUrl)) {
@@ -542,10 +581,24 @@ object DlnaCastClient {
         )
       if (!sendSoap(device, "SetAVTransportURI", setSoap)) return@withContext false
       if (!play(device)) return@withContext false
-      if (startPositionMs >= 5_000L) {
+      if (startPositionMs >= 1_000L) {
         seek(device, startPositionMs)
       }
       true
+    }
+
+  suspend fun getPositionInfo(device: DlnaRendererDevice): Pair<Long?, Long?>? =
+    withContext(Dispatchers.IO) {
+      val body = TvCastProtocolHelper.buildSoapEnvelope(device.serviceType, "GetPositionInfo", "<InstanceID>0</InstanceID>")
+      val xml = sendSoapForResponse(device, "GetPositionInfo", body) ?: return@withContext null
+      TvCastProtocolHelper.parseGetPositionInfo(xml)
+    }
+
+  suspend fun getTransportState(device: DlnaRendererDevice): String? =
+    withContext(Dispatchers.IO) {
+      val body = TvCastProtocolHelper.buildSoapEnvelope(device.serviceType, "GetTransportInfo", "<InstanceID>0</InstanceID>")
+      val xml = sendSoapForResponse(device, "GetTransportInfo", body) ?: return@withContext null
+      TvCastProtocolHelper.parseTransportState(xml)
     }
 
   suspend fun play(device: DlnaRendererDevice): Boolean =
@@ -604,7 +657,13 @@ object DlnaCastClient {
     device: DlnaRendererDevice,
     action: String,
     envelopeXml: String,
-  ): Boolean {
+  ): Boolean = sendSoapForResponse(device, action, envelopeXml) != null
+
+  private fun sendSoapForResponse(
+    device: DlnaRendererDevice,
+    action: String,
+    envelopeXml: String,
+  ): String? {
     var conn: HttpURLConnection? = null
     return try {
       val bytes = envelopeXml.toByteArray(Charsets.UTF_8)
@@ -619,9 +678,13 @@ object DlnaCastClient {
           setFixedLengthStreamingMode(bytes.size)
         }
       conn.outputStream.use { it.write(bytes) }
-      conn.responseCode in 200..299
+      if (conn.responseCode in 200..299) {
+        conn.inputStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+      } else {
+        null
+      }
     } catch (_: Throwable) {
-      false
+      null
     } finally {
       conn?.disconnect()
     }

@@ -61,7 +61,7 @@ internal class PdfDocumentSource private constructor(
         renderer.openPage(pageIndex).use { page ->
           val pageW = max(1, page.width).toFloat()
           val pageH = max(1, page.height).toFloat()
-          val maxW = targetWidthPx.coerceIn(360, 1800).toFloat()
+          val maxW = targetWidthPx.coerceIn(96, 1800).toFloat()
           val maxH = 2600f
           // Scale both dimensions proportionally to avoid distorting wide or tall pages or OOM.
           val scale = min(maxW / pageW, maxH / pageH)
@@ -143,7 +143,7 @@ internal class CbzComicSource private constructor(
         runCatching {
           zipFile.getInputStream(entry).use { readBytesCapped(it, MAX_IMAGE_ENTRY_BYTES) }
         }.getOrNull() ?: return null
-      val bitmap = decodeSampledBitmap(bytes, targetWidthPx.coerceIn(360, 2000)) ?: return null
+      val bitmap = decodeSampledBitmap(bytes, targetWidthPx.coerceIn(96, 2000)) ?: return null
       if (autoCrop) cropWhiteMargins(bitmap) else bitmap
     }
 

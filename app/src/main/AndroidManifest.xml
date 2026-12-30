@@ -231,6 +231,10 @@
             android:name=".service.DownloadActionReceiver"
             android:exported="false" />
 
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr,ocr_japanese,ocr_korean,ocr_chinese" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

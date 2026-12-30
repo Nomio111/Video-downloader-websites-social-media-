@@ -7,6 +7,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -114,6 +118,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videodownloader.R
 import com.example.videodownloader.ui.common.AppDropdownShape
+import com.example.videodownloader.ui.common.blockParentHorizontalPager
+import com.example.videodownloader.ui.common.smoothPagerPageTransition
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.videodownloader.ui.network.NetworkMediaBrowserDialog
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
@@ -195,6 +202,8 @@ fun PlayerLibraryHubDialog(
   val isHubPagerDragged by hubPagerState.interactionSource.collectIsDraggedAsState()
   var pendingHubTapTab by remember { mutableStateOf<PlayerHubTab?>(null) }
 
+  val hubJumpAlpha = remember { Animatable(1f) }
+
   LaunchedEffect(isHubPagerDragged) {
     if (isHubPagerDragged) pendingHubTapTab = null
   }
@@ -206,11 +215,19 @@ fun PlayerLibraryHubDialog(
       try {
         val dist = kotlin.math.abs(hubPagerState.currentPage - targetPage)
         if (dist == 1) {
-          hubPagerState.animateScrollToPage(targetPage)
+          hubPagerState.animateScrollToPage(
+            page = targetPage,
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+          )
         } else {
+          hubJumpAlpha.animateTo(0.20f, tween(durationMillis = 85, easing = FastOutLinearInEasing))
           hubPagerState.scrollToPage(targetPage)
+          hubJumpAlpha.animateTo(1f, tween(durationMillis = 190, easing = FastOutSlowInEasing))
         }
       } finally {
+        if (hubJumpAlpha.value < 1f) {
+          hubJumpAlpha.snapTo(1f)
+        }
         if (pendingHubTapTab == selectedTab) {
           pendingHubTapTab = null
         }
@@ -971,8 +988,17 @@ fun PlayerLibraryHubDialog(
             HorizontalPager(
               state = hubPagerState,
               beyondViewportPageCount = 1,
-              modifier = Modifier.fillMaxSize(),
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .graphicsLayer { alpha = hubJumpAlpha.value },
             ) { page ->
+            Box(
+              modifier =
+                Modifier
+                  .fillMaxSize()
+                  .smoothPagerPageTransition(pagerState = hubPagerState, page = page, minAlpha = 0.82f, minScale = 0.98f),
+            ) {
             when (hubTabs[page]) {
               PlayerHubTab.MUSIC -> {
                 val filteredAudio = remember(allAudio, searchQuery) { filterItemsByQuery(allAudio, searchQuery) }
@@ -1058,6 +1084,7 @@ fun PlayerLibraryHubDialog(
                       modifier =
                         Modifier
                           .fillMaxWidth()
+                          .blockParentHorizontalPager()
                           .horizontalScroll(rememberScrollState())
                           .padding(horizontal = 14.dp, vertical = 6.dp),
                       horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1089,7 +1116,7 @@ fun PlayerLibraryHubDialog(
                   if (!isAudioTab && continueWatchingVideos.isNotEmpty()) {
                     item(key = "continue_strip") {
                       LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().blockParentHorizontalPager(),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.Top,
@@ -1405,6 +1432,7 @@ fun PlayerLibraryHubDialog(
                   },
                 )
               }
+            }
             }
             }
           }

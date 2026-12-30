@@ -83,6 +83,7 @@ import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.ui.common.KAWAII_HEADER_ROW_HEIGHT
 import com.example.videodownloader.ui.common.AppDropdownShape
+import com.example.videodownloader.ui.common.CompactSelectorPill
 import com.example.videodownloader.ui.common.KawaiiEmptyState
 import com.example.videodownloader.ui.common.ScrollableChipRow
 
@@ -442,10 +443,10 @@ internal fun MyBooksShelfSection(
             BookShelfFilter.FAVORITES to R.string.books_filter_favorites,
             BookShelfFilter.MANGA to R.string.books_filter_manga,
           ).forEach { (f, labelRes) ->
-            FilterChip(
+            CompactSelectorPill(
+              label = stringResource(labelRes),
               selected = filter == f,
               onClick = { filter = f },
-              label = { Text(stringResource(labelRes), maxLines = 1, softWrap = false) },
             )
           }
         }
@@ -454,19 +455,19 @@ internal fun MyBooksShelfSection(
       if (collections.isNotEmpty()) {
         item {
           ScrollableChipRow {
-            FilterChip(
+            CompactSelectorPill(
+              leadingIcon = Icons.Default.Folder,
+              label = stringResource(R.string.history_filter_folder_all),
               selected = collectionFilter == null,
               onClick = { collectionFilter = null },
-              leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(15.dp)) },
-              label = { Text(stringResource(R.string.history_filter_folder_all), maxLines = 1, softWrap = false) },
             )
             collections.forEach { coll ->
-              FilterChip(
+              CompactSelectorPill(
+                label = coll,
                 selected = collectionFilter.equals(coll, ignoreCase = true),
                 onClick = {
                   collectionFilter = if (collectionFilter.equals(coll, ignoreCase = true)) null else coll
                 },
-                label = { Text(coll, maxLines = 1, softWrap = false) },
               )
             }
           }

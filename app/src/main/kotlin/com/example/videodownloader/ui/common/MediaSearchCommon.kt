@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,12 +79,19 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import com.example.videodownloader.R
@@ -569,6 +579,62 @@ fun BookmarksBottomSheet(
  * Horizontally scrollable chip row that signals overflow with soft edge fading and a subtle
  * clickable right-chevron badge (`›`) that disappears once scrolled to the end.
  */
+private object BlockHorizontalPagerScrollConnection : NestedScrollConnection {
+  override fun onPostScroll(
+    consumed: Offset,
+    available: Offset,
+    source: NestedScrollSource,
+  ): Offset = Offset(x = available.x, y = 0f)
+
+  override suspend fun onPostFling(
+    consumed: Velocity,
+    available: Velocity,
+  ): Velocity = Velocity(x = available.x, y = 0f)
+}
+
+/**
+ * Prevents horizontal drags, overscroll, and flings inside horizontal chip rows or lists from
+ * leaking into an ancestor [androidx.compose.foundation.pager.HorizontalPager] and switching tabs.
+ *
+ * Apply this modifier **before** `.horizontalScroll(...)` (or directly on a `LazyRow`).
+ */
+fun Modifier.blockParentHorizontalPager(): Modifier =
+  this
+    .nestedScroll(BlockHorizontalPagerScrollConnection)
+    .pointerInput(Unit) {
+      val touchSlop = viewConfiguration.touchSlop
+      awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var totalX = 0f
+        var totalY = 0f
+        var lockHorizontal = false
+        var lockVertical = false
+        while (true) {
+          val event = awaitPointerEvent(PointerEventPass.Main)
+          val change = event.changes.firstOrNull { it.id == down.id } ?: break
+          if (!change.pressed) break
+          if (change.isConsumed) continue
+          val delta = change.positionChange()
+          totalX += delta.x
+          totalY += delta.y
+          if (!lockHorizontal && !lockVertical) {
+            val absX = kotlin.math.abs(totalX)
+            val absY = kotlin.math.abs(totalY)
+            if (absX > touchSlop || absY > touchSlop) {
+              if (absX > absY) {
+                lockHorizontal = true
+              } else {
+                lockVertical = true
+              }
+            }
+          }
+          if (lockHorizontal) {
+            change.consume()
+          }
+        }
+      }
+    }
+
 @Composable
 fun ScrollableChipRow(
   modifier: Modifier = Modifier,
@@ -588,6 +654,7 @@ fun ScrollableChipRow(
       modifier =
         Modifier
           .fillMaxWidth()
+          .blockParentHorizontalPager()
           .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
           .drawWithContent {
             drawContent()
@@ -837,6 +904,26 @@ fun CompactSelectorPill(
     }
   }
 }
+
+/**
+ * Applies a subtle GPU-only fade & scale transition to pages inside a [HorizontalPager].
+ * Reads [PagerState.currentPageOffsetFraction] inside `graphicsLayer` to avoid recompositions.
+ */
+fun Modifier.smoothPagerPageTransition(
+  pagerState: PagerState,
+  page: Int,
+  minAlpha: Float = 0.80f,
+  minScale: Float = 0.975f,
+): Modifier =
+  this.graphicsLayer {
+    val pageOffset =
+      ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
+    val fraction = 1f - kotlin.math.abs(pageOffset)
+    alpha = minAlpha + (1f - minAlpha) * fraction
+    val scale = minScale + (1f - minScale) * fraction
+    scaleX = scale
+    scaleY = scale
+  }
 
 /**
  * Renders a unified compact dropdown toggle pill with an expand/collapse chevron for collapsible

@@ -459,19 +459,19 @@ internal fun BrowserToolbar(
           }
           HorizontalDivider()
           DropdownMenuItem(
-            text = { Text(stringResource(R.string.action_settings)) },
-            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-            onClick = {
-              showMenu = false
-              onOpenSettings()
-            },
-          )
-          DropdownMenuItem(
             text = { Text(stringResource(R.string.browser_menu_clear_cookies)) },
             leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
             onClick = {
               showMenu = false
               onClearBrowserData()
+            },
+          )
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.action_settings)) },
+            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+            onClick = {
+              showMenu = false
+              onOpenSettings()
             },
           )
         }

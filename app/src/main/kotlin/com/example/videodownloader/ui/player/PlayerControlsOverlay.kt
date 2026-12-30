@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.videodownloader.R
 import com.example.videodownloader.ui.common.AppDropdownShape
+import com.example.videodownloader.ui.common.blockParentHorizontalPager
 
 /** Immutable UI state consumed by [PlayerControlsOverlay] in both production and @Preview. */
 internal data class PlayerControlsOverlayState(
@@ -500,6 +501,7 @@ internal fun PlayerControlsOverlay(
         modifier =
           Modifier
             .fillMaxWidth()
+            .blockParentHorizontalPager()
             .horizontalScroll(rememberScrollState())
             .padding(
               start = 12.dp,

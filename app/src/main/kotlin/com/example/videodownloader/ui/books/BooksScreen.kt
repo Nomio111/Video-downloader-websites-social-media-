@@ -169,13 +169,6 @@ fun BooksScreen(
         title = stringResource(R.string.title_books),
         icon = androidx.compose.material.icons.Icons.AutoMirrored.Filled.MenuBook,
         actions = {
-          IconButton(onClick = onOpenBookReader, modifier = Modifier.size(40.dp)) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.MenuBook,
-              contentDescription = stringResource(R.string.books_open_reader_action),
-              modifier = Modifier.size(22.dp),
-            )
-          }
           IconButton(onClick = { showBookmarksSheet = true }, modifier = Modifier.size(40.dp)) {
             BadgedBox(
               badge = {
@@ -191,6 +184,13 @@ fun BooksScreen(
                 modifier = Modifier.size(22.dp),
               )
             }
+          }
+          IconButton(onClick = onOpenBookReader, modifier = Modifier.size(40.dp)) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.MenuBook,
+              contentDescription = stringResource(R.string.books_open_reader_action),
+              modifier = Modifier.size(22.dp),
+            )
           }
           SourcesMenuActionButton(
             allSources = editableBookSources,

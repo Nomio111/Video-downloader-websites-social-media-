@@ -50,6 +50,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -110,11 +112,14 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -124,6 +129,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -198,6 +204,7 @@ import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.RemoteImageCache
 import com.example.videodownloader.ui.common.ScrollableChipRow
+import com.example.videodownloader.ui.common.blockParentHorizontalPager
 import com.example.videodownloader.ui.common.localizedLabel
 import com.example.videodownloader.ui.player.ExternalMediaHelper
 import com.example.videodownloader.ui.player.ExternalMediaResolver
@@ -921,29 +928,132 @@ internal fun MainScreenContent(
         } else {
           items(visibleItems, key = { it.id }) { item ->
             val selected = item.id in selectedItemIds
-            DownloadedItemCard(
-              item = item,
-              selectionMode = isSelectionMode,
-              selected = selected,
-              onOpen = {
-                if (isSelectionMode) {
-                  selectedItemIds = if (selected) selectedItemIds - item.id else selectedItemIds + item.id
-                } else {
-                  onOpenItem(item)
+            val latestItem by rememberUpdatedState(item)
+            val latestOnOpen by rememberUpdatedState(onOpenItem)
+            val latestOnRemove by rememberUpdatedState(onRemoveFromHistory)
+            val swipeState =
+              rememberSwipeToDismissBoxState(
+                positionalThreshold = { totalDistance -> totalDistance * 0.35f },
+              )
+            LaunchedEffect(swipeState.currentValue, isSelectionMode) {
+              if (isSelectionMode) {
+                if (swipeState.currentValue != SwipeToDismissBoxValue.Settled) {
+                  swipeState.snapTo(SwipeToDismissBoxValue.Settled)
+                }
+                return@LaunchedEffect
+              }
+              when (swipeState.currentValue) {
+                SwipeToDismissBoxValue.StartToEnd -> {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  latestOnOpen(latestItem)
+                  swipeState.snapTo(SwipeToDismissBoxValue.Settled)
+                }
+                SwipeToDismissBoxValue.EndToStart -> {
+                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                  latestOnRemove(latestItem)
+                  swipeState.snapTo(SwipeToDismissBoxValue.Settled)
+                }
+                SwipeToDismissBoxValue.Settled -> Unit
+              }
+            }
+            val openIcon =
+              when {
+                com.example.videodownloader.ui.books.BookReaderFormat.isReadableItem(item) ->
+                  Icons.AutoMirrored.Filled.MenuBook
+                PlayerFormatHelper.supportsInAppPlayback(item.mimeType) ->
+                  Icons.Default.PlayArrow
+                else -> Icons.AutoMirrored.Filled.OpenInNew
+              }
+            SwipeToDismissBox(
+              state = swipeState,
+              enableDismissFromStartToEnd = !isSelectionMode,
+              enableDismissFromEndToStart = !isSelectionMode,
+              modifier = Modifier.fillMaxWidth().blockParentHorizontalPager().clip(RoundedCornerShape(12.dp)),
+              backgroundContent = {
+                val direction = swipeState.dismissDirection
+                val bgColor =
+                  when (direction) {
+                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer
+                    SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
+                    SwipeToDismissBoxValue.Settled -> Color.Transparent
+                  }
+                val contentAlignment =
+                  when (direction) {
+                    SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                    else -> Alignment.CenterEnd
+                  }
+                Box(
+                  modifier =
+                    Modifier
+                      .fillMaxSize()
+                      .background(bgColor)
+                      .padding(horizontal = 20.dp),
+                  contentAlignment = contentAlignment,
+                ) {
+                  when (direction) {
+                    SwipeToDismissBoxValue.StartToEnd ->
+                      Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      ) {
+                        Icon(
+                          imageVector = openIcon,
+                          contentDescription = stringResource(R.string.action_open),
+                          tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Text(
+                          text = stringResource(R.string.action_open),
+                          style = MaterialTheme.typography.labelLarge,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                      }
+                    SwipeToDismissBoxValue.EndToStart ->
+                      Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      ) {
+                        Text(
+                          text = stringResource(R.string.action_remove),
+                          style = MaterialTheme.typography.labelLarge,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Icon(
+                          imageVector = Icons.Default.Delete,
+                          contentDescription = stringResource(R.string.action_remove_from_history),
+                          tint = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                      }
+                    SwipeToDismissBoxValue.Settled -> Unit
+                  }
                 }
               },
-              onPlayNext = { onPlayNextItem(item) },
-              onLongPress = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                selectedItemIds = if (selected) selectedItemIds - item.id else selectedItemIds + item.id
-              },
-              onShare = { onShareItem(item) },
-              onOpenExternal = { onOpenItemExternal(item) },
-              onRenameMove = { onRenameMoveItem(item) },
-              onPostProcess = { onPostProcessItem(item) },
-              onRemoveFromHistory = { onRemoveFromHistory(item) },
-              onDelete = { onDeleteItem(item) },
-            )
+            ) {
+              DownloadedItemCard(
+                item = item,
+                selectionMode = isSelectionMode,
+                selected = selected,
+                onOpen = {
+                  if (isSelectionMode) {
+                    selectedItemIds = if (selected) selectedItemIds - item.id else selectedItemIds + item.id
+                  } else {
+                    onOpenItem(item)
+                  }
+                },
+                onPlayNext = { onPlayNextItem(item) },
+                onLongPress = {
+                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                  selectedItemIds = if (selected) selectedItemIds - item.id else selectedItemIds + item.id
+                },
+                onShare = { onShareItem(item) },
+                onOpenExternal = { onOpenItemExternal(item) },
+                onRenameMove = { onRenameMoveItem(item) },
+                onPostProcess = { onPostProcessItem(item) },
+                onRemoveFromHistory = { onRemoveFromHistory(item) },
+                onDelete = { onDeleteItem(item) },
+              )
+            }
           }
         }
       }

@@ -10,6 +10,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -60,7 +66,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import com.example.videodownloader.ui.common.smoothPagerPageTransition
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -233,6 +241,7 @@ private fun VideoDownloaderShell(
   val pagerState = rememberPagerState(initialPage = selectedTab.ordinal, pageCount = { appTabs.size })
   val isPagerDragged by pagerState.interactionSource.collectIsDraggedAsState()
   var pendingTapTab by remember { mutableStateOf<AppTab?>(null) }
+  val tabJumpAlpha = remember { Animatable(1f) }
 
   LaunchedEffect(isPagerDragged) {
     if (isPagerDragged) pendingTapTab = null
@@ -246,11 +255,20 @@ private fun VideoDownloaderShell(
       try {
         val distance = kotlin.math.abs(pagerState.currentPage - targetPage)
         if (distance == 1) {
-          pagerState.animateScrollToPage(targetPage)
+          pagerState.animateScrollToPage(
+            page = targetPage,
+            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+          )
         } else {
+          // Cross-fade jump skips flashing through intermediate tabs while staying smooth.
+          tabJumpAlpha.animateTo(0.20f, tween(durationMillis = 85, easing = FastOutLinearInEasing))
           pagerState.scrollToPage(targetPage)
+          tabJumpAlpha.animateTo(1f, tween(durationMillis = 195, easing = FastOutSlowInEasing))
         }
       } finally {
+        if (tabJumpAlpha.value < 1f) {
+          tabJumpAlpha.snapTo(1f)
+        }
         if (pendingTapTab == selectedTab) {
           pendingTapTab = null
         }
@@ -541,14 +559,16 @@ private fun VideoDownloaderShell(
         onClick = { selectAppTab(AppTab.DOWNLOADER) },
         colors = navItemColors,
         icon = {
-          BadgedBox(
-            badge = {
-              if (activeQueueCount > 0) {
-                Badge { Text(activeQueueCount.toString()) }
-              }
-            },
-          ) {
-            Icon(Icons.Default.Download, contentDescription = downloaderLabel)
+          AnimatedNavTabIcon(selected = highlightedTab == AppTab.DOWNLOADER) {
+            BadgedBox(
+              badge = {
+                if (activeQueueCount > 0) {
+                  Badge { Text(activeQueueCount.toString()) }
+                }
+              },
+            ) {
+              Icon(Icons.Default.Download, contentDescription = downloaderLabel)
+            }
           }
         },
         label = { Text(downloaderLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
@@ -558,7 +578,9 @@ private fun VideoDownloaderShell(
         onClick = { selectAppTab(AppTab.MUSIC) },
         colors = navItemColors,
         icon = {
-          Icon(Icons.Default.MusicNote, contentDescription = musicLabel)
+          AnimatedNavTabIcon(selected = highlightedTab == AppTab.MUSIC) {
+            Icon(Icons.Default.MusicNote, contentDescription = musicLabel)
+          }
         },
         label = { Text(musicLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
@@ -567,7 +589,9 @@ private fun VideoDownloaderShell(
         onClick = { selectAppTab(AppTab.MOVIES) },
         colors = navItemColors,
         icon = {
-          Icon(Icons.Default.Movie, contentDescription = moviesLabel)
+          AnimatedNavTabIcon(selected = highlightedTab == AppTab.MOVIES) {
+            Icon(Icons.Default.Movie, contentDescription = moviesLabel)
+          }
         },
         label = { Text(moviesLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
@@ -576,7 +600,9 @@ private fun VideoDownloaderShell(
         onClick = { selectAppTab(AppTab.BOOKS) },
         colors = navItemColors,
         icon = {
-          Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = booksLabel)
+          AnimatedNavTabIcon(selected = highlightedTab == AppTab.BOOKS) {
+            Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = booksLabel)
+          }
         },
         label = { Text(booksLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
       )
@@ -585,14 +611,16 @@ private fun VideoDownloaderShell(
         onClick = { selectAppTab(AppTab.BROWSER) },
         colors = navItemColors,
         icon = {
-          BadgedBox(
-            badge = {
-              if (detectedCount > 0) {
-                Badge { Text(detectedCount.toString()) }
-              }
-            },
-          ) {
-            Icon(Icons.Default.Language, contentDescription = browserLabel)
+          AnimatedNavTabIcon(selected = highlightedTab == AppTab.BROWSER) {
+            BadgedBox(
+              badge = {
+                if (detectedCount > 0) {
+                  Badge { Text(detectedCount.toString()) }
+                }
+              },
+            ) {
+              Icon(Icons.Default.Language, contentDescription = browserLabel)
+            }
           }
         },
         label = { Text(browserLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
@@ -624,10 +652,19 @@ private fun VideoDownloaderShell(
         state = pagerState,
         userScrollEnabled = !standalonePlayerMode && !isBrowserWebPageActive,
         beyondViewportPageCount = 1,
-        modifier = Modifier.fillMaxSize(),
+        modifier =
+          Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = tabJumpAlpha.value },
       ) { page ->
         val tab = appTabs[page]
         saveableStateHolder.SaveableStateProvider(tab) {
+          Box(
+            modifier =
+              Modifier
+                .fillMaxSize()
+                .smoothPagerPageTransition(pagerState = pagerState, page = page),
+          ) {
           when (tab) {
           AppTab.DOWNLOADER -> {
             MainScreen(
@@ -803,6 +840,7 @@ private fun VideoDownloaderShell(
             )
           }
           }
+          }
         }
       }
     }
@@ -871,6 +909,28 @@ private fun VideoDownloaderShell(
         expandedMiniPlayerRequest = null
       },
     )
+  }
+}
+
+@Composable
+private fun AnimatedNavTabIcon(
+  selected: Boolean,
+  content: @Composable () -> Unit,
+) {
+  val scale by
+    animateFloatAsState(
+      targetValue = if (selected) 1.09f else 1.0f,
+      animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+      label = "nav_tab_icon_scale",
+    )
+  Box(
+    modifier =
+      Modifier.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+      },
+  ) {
+    content()
   }
 }
 

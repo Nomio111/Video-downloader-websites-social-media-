@@ -53,6 +53,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Block
@@ -66,6 +67,7 @@ import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
@@ -75,6 +77,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -180,6 +183,7 @@ import com.example.videodownloader.ui.player.StreamPlaybackHelper
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
 import com.example.videodownloader.ui.common.AppDropdownShape
+import com.example.videodownloader.ui.common.StyledDropdownMenuItem
 import com.example.videodownloader.ui.common.CompactSelectorPill
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.ScrollableChipRow
@@ -196,43 +200,48 @@ internal fun BrowserCaptureFilterSelector(
   onFilterSelected: (BrowserCaptureFilter) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var expanded by rememberSaveable { mutableStateOf(false) }
+  var expanded by remember { mutableStateOf(false) }
 
-  Column(
+  Row(
     modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    Box {
       ExpandableToggleChip(
         label = stringResource(R.string.browser_capture_chip, selectedFilter.localizedLabel()),
         selected = true,
         expanded = expanded,
-        onClick = { expanded = !expanded },
+        onClick = { expanded = true },
         contentDescription =
           if (expanded) "Hide capture filter options" else "Show capture filter options",
       )
-      Text(
-        text = selectedFilter.localizedDescription(),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
-      )
-    }
-
-    ExpandableOptionsFlowRow(visible = expanded) {
-      BrowserCaptureFilter.entries.forEach { filter ->
-        FilterChip(
-          selected = selectedFilter == filter,
-          onClick = { onFilterSelected(filter) },
-          label = { Text(filter.localizedLabel()) },
-        )
+      DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = { expanded = false },
+        shape = AppDropdownShape,
+      ) {
+        BrowserCaptureFilter.entries.forEach { filter ->
+          StyledDropdownMenuItem(
+            label = filter.localizedLabel(),
+            selected = selectedFilter == filter,
+            minContentWidth = 156.dp,
+            onClick = {
+              expanded = false
+              onFilterSelected(filter)
+            },
+          )
+        }
       }
     }
+    Text(
+      text = selectedFilter.localizedDescription(),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
   }
 }
 
@@ -270,7 +279,14 @@ internal fun DetectedVideosSheet(
   var cutStart by remember { mutableStateOf("") }
   var cutEnd by remember { mutableStateOf("") }
   var cutError by remember { mutableStateOf<String?>(null) }
-  var moreQualitiesExpanded by rememberSaveable { mutableStateOf(false) }
+  var videoMenuExpanded by remember { mutableStateOf(false) }
+  var audioMenuExpanded by remember { mutableStateOf(false) }
+  var lastNonAudioGifQuality by remember {
+    mutableStateOf(selectedQuality.takeUnless { it.isAudioOnly || it.isGif } ?: VideoQuality.P720)
+  }
+  if (!selectedQuality.isAudioOnly && !selectedQuality.isGif) {
+    lastNonAudioGifQuality = selectedQuality
+  }
 
   val cutEmptyErrorMsg = stringResource(R.string.browser_cut_empty_error)
   fun resolveTimeRange(): Pair<Boolean, DownloadTimeRange?> {
@@ -341,31 +357,98 @@ internal fun DetectedVideosSheet(
         onFilterSelected = onCaptureFilterSelected,
       )
 
-      val moreQualityLabel =
-        if (selectedQuality.isAudioOnly || selectedQuality.isGif) {
-          stringResource(R.string.action_more)
+      val isVideoSelected = !selectedQuality.isAudioOnly && !selectedQuality.isGif
+      val isAudioSelected = selectedQuality.isAudioOnly
+      val isGifSelected = selectedQuality.isGif
+      val displayedVideoQuality =
+        if (isVideoSelected) selectedQuality else lastNonAudioGifQuality
+      val videoShortLabel =
+        if (displayedVideoQuality == VideoQuality.BEST) {
+          stringResource(R.string.quality_best_short)
         } else {
-          stringResource(R.string.action_more_selected, selectedQuality.localizedLabel())
+          displayedVideoQuality.label
         }
-      ScrollableChipRow {
+
+      ScrollableChipRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        // 1. Video quality dropdown (matching main screen)
+        Box {
+          CompactSelectorPill(
+            leadingIcon = Icons.Default.Videocam,
+            label = videoShortLabel,
+            showChevron = true,
+            expanded = videoMenuExpanded,
+            selected = isVideoSelected,
+            horizontalPadding = 8.dp,
+            onClick = {
+              audioMenuExpanded = false
+              videoMenuExpanded = true
+            },
+          )
+          DropdownMenu(
+            expanded = videoMenuExpanded,
+            onDismissRequest = { videoMenuExpanded = false },
+            shape = AppDropdownShape,
+          ) {
+            VideoQuality.entries
+              .filterNot { it.isAudioOnly || it.isGif }
+              .forEach { quality ->
+                StyledDropdownMenuItem(
+                  label = quality.localizedLabel(),
+                  selected = isVideoSelected && quality == displayedVideoQuality,
+                  minContentWidth = 156.dp,
+                  onClick = {
+                    videoMenuExpanded = false
+                    onQualitySelected(quality)
+                  },
+                )
+              }
+          }
+        }
+        // 2. Audio format dropdown (matching main screen)
+        Box {
+          CompactSelectorPill(
+            leadingIcon = Icons.Default.AudioFile,
+            label = selectedAudioFormat.label,
+            showChevron = true,
+            expanded = audioMenuExpanded,
+            selected = isAudioSelected,
+            horizontalPadding = 8.dp,
+            onClick = {
+              videoMenuExpanded = false
+              audioMenuExpanded = true
+            },
+          )
+          DropdownMenu(
+            expanded = audioMenuExpanded,
+            onDismissRequest = { audioMenuExpanded = false },
+            shape = AppDropdownShape,
+          ) {
+            AudioFormat.entries.forEach { format ->
+              StyledDropdownMenuItem(
+                label = format.label,
+                selected = isAudioSelected && selectedAudioFormat == format,
+                minContentWidth = 148.dp,
+                onClick = {
+                  audioMenuExpanded = false
+                  onQualitySelected(VideoQuality.AUDIO)
+                  onAudioFormatSelected(format)
+                },
+              )
+            }
+          }
+        }
+        // 3. GIF pill
         CompactSelectorPill(
-          label = VideoQuality.AUDIO.localizedLabel(),
-          selected = selectedQuality == VideoQuality.AUDIO,
-          onClick = { onQualitySelected(VideoQuality.AUDIO) },
-        )
-        CompactSelectorPill(
+          leadingIcon = Icons.Default.GifBox,
           label = VideoQuality.GIF.localizedLabel(),
-          selected = selectedQuality == VideoQuality.GIF,
-          onClick = { onQualitySelected(VideoQuality.GIF) },
+          selected = isGifSelected,
+          onClick = {
+            videoMenuExpanded = false
+            audioMenuExpanded = false
+            onQualitySelected(VideoQuality.GIF)
+          },
         )
-        ExpandableToggleChip(
-          label = moreQualityLabel,
-          selected = !selectedQuality.isAudioOnly && !selectedQuality.isGif,
-          expanded = moreQualitiesExpanded,
-          onClick = { moreQualitiesExpanded = !moreQualitiesExpanded },
-          contentDescription =
-            if (moreQualitiesExpanded) "Hide video qualities" else "Show video qualities",
-        )
+        // 4. Cut fragment toggle
         CompactSelectorPill(
           leadingIcon = Icons.Default.ContentCut,
           label = stringResource(R.string.label_cut_fragment),
@@ -375,33 +458,6 @@ internal fun DetectedVideosSheet(
             cutError = null
           },
         )
-      }
-
-      ExpandableOptionsFlowRow(visible = moreQualitiesExpanded) {
-        VideoQuality.entries
-          .filterNot { it.isAudioOnly || it.isGif }
-          .forEach { quality ->
-            FilterChip(
-              selected = selectedQuality == quality,
-              onClick = {
-                onQualitySelected(quality)
-                moreQualitiesExpanded = false
-              },
-              label = { Text(quality.localizedLabel()) },
-            )
-          }
-      }
-
-      if (selectedQuality.isAudioOnly) {
-        ScrollableChipRow {
-          AudioFormat.entries.forEach { format ->
-            FilterChip(
-              selected = selectedAudioFormat == format,
-              onClick = { onAudioFormatSelected(format) },
-              label = { Text(stringResource(R.string.format_chip_label, format.label), maxLines = 1, softWrap = false) },
-            )
-          }
-        }
       }
 
       if (cutEnabled) {

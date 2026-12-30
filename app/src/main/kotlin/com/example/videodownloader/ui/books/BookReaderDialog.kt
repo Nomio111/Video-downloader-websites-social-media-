@@ -14,8 +14,10 @@ import android.util.LruCache
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -94,6 +96,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -128,6 +131,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.example.videodownloader.ui.common.blockParentHorizontalPager
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
@@ -271,9 +275,17 @@ fun BookReaderDialog(
   val bookKey = remember(item) { BookShelfHelper.buildBookKey(item.id, item.contentUri, item.fileName) }
   val format = remember(item) { BookReaderFormat.detect(item.fileName, item.mimeType) }
 
-  var settings by remember(bookKey) { mutableStateOf(store.loadSettings()) }
+  var settings by remember(bookKey) {
+    mutableStateOf(store.loadSettingsForBook(format.isFixedLayout))
+  }
   var pageMode by remember(bookKey) {
-    mutableStateOf(BookShelfHelper.effectiveInitialPageMode(settings, item))
+    mutableStateOf(
+      if (store.hasSavedPageModeForBook(format.isFixedLayout)) {
+        settings.pageMode
+      } else {
+        BookShelfHelper.effectiveInitialPageMode(settings, item)
+      },
+    )
   }
 
   val initialProgress = remember(bookKey) { store.loadProgress(bookKey) }
@@ -302,6 +314,13 @@ fun BookReaderDialog(
     remember(bookKey, settings.autoCropMargins, targetWidthPx) {
       val maxCacheKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 10L).toInt().coerceIn(12 * 1024, 32 * 1024)
       object : LruCache<Int, Bitmap>(maxCacheKb) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+      }
+    }
+
+  val thumbCache =
+    remember(bookKey) {
+      object : LruCache<Int, Bitmap>(4 * 1024) {
         override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
       }
     }
@@ -521,7 +540,7 @@ fun BookReaderDialog(
 
   val handleUpdateSettings: (BookReaderSettings) -> Unit = { next ->
     settings = next
-    store.saveSettings(next)
+    store.saveSettingsForBook(next, format.isFixedLayout)
     BookTtsManager.updateSettings(next)
   }
 
@@ -1272,6 +1291,25 @@ fun BookReaderDialog(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
+            if (format.isFixedLayout && totalPages > 1) {
+              AnimatedVisibility(
+                visible = sliderDragPage != null,
+                enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
+                exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
+              ) {
+                PageThumbnailScrubStrip(
+                  centerPage = displayedPageIdx,
+                  totalPages = totalPages,
+                  pdfSource = pdfSource,
+                  cbzSource = cbzSource,
+                  thumbCache = thumbCache,
+                  onSelectPage = { target ->
+                    sliderDragPage = null
+                    navigateToPage(target)
+                  },
+                )
+              }
+            }
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
@@ -1321,7 +1359,7 @@ fun BookReaderDialog(
               contentAlignment = Alignment.Center,
             ) {
               Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier.blockParentHorizontalPager().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
@@ -1792,6 +1830,94 @@ private fun TextBookPageView(
         style = MaterialTheme.typography.labelSmall,
         modifier = Modifier.align(Alignment.CenterHorizontally),
       )
+    }
+  }
+}
+
+@Composable
+private fun PageThumbnailScrubStrip(
+  centerPage: Int,
+  totalPages: Int,
+  pdfSource: PdfDocumentSource?,
+  cbzSource: CbzComicSource?,
+  thumbCache: LruCache<Int, Bitmap>,
+  onSelectPage: (Int) -> Unit,
+) {
+  val windowStart = (centerPage - 3).coerceAtLeast(0)
+  val windowEnd = (centerPage + 3).coerceAtMost(totalPages - 1)
+  val visiblePages = remember(windowStart, windowEnd) { (windowStart..windowEnd).toList() }
+
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    visiblePages.forEach { pageIdx ->
+      val isCurrent = pageIdx == centerPage
+      val thumb by
+        produceState<Bitmap?>(
+          initialValue = thumbCache.get(pageIdx)?.takeUnless { it.isRecycled },
+          key1 = pageIdx,
+          key2 = pdfSource,
+          key3 = cbzSource,
+        ) {
+          val cached = thumbCache.get(pageIdx)?.takeUnless { it.isRecycled }
+          if (cached != null) {
+            value = cached
+            return@produceState
+          }
+          val rendered =
+            withContext(Dispatchers.IO) {
+              pdfSource?.renderPage(pageIdx, targetWidthPx = 140, autoCrop = false)
+                ?: cbzSource?.decodePage(pageIdx, targetWidthPx = 140, autoCrop = false)
+            }
+          if (rendered != null && !rendered.isRecycled) {
+            thumbCache.put(pageIdx, rendered)
+            value = rendered
+          }
+        }
+      val thumbW = if (isCurrent) 48.dp else 38.dp
+      val thumbH = if (isCurrent) 68.dp else 54.dp
+      Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = Color.White.copy(alpha = 0.08f),
+        border =
+          if (isCurrent) {
+            BorderStroke(2.dp, Color(0xFFFFB4CC))
+          } else {
+            BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f))
+          },
+        onClick = { onSelectPage(pageIdx) },
+        modifier = Modifier.size(width = thumbW, height = thumbH),
+      ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+          val bmp = thumb
+          if (bmp != null && !bmp.isRecycled) {
+            Image(
+              bitmap = bmp.asImageBitmap(),
+              contentDescription = "${pageIdx + 1}",
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .background(if (isCurrent) Color(0xCC2A1A2D) else Color(0x99000000))
+                .padding(vertical = 1.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = "${pageIdx + 1}",
+              color = if (isCurrent) Color(0xFFFFD8E8) else Color.White.copy(alpha = 0.9f),
+              style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+              fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+              maxLines = 1,
+            )
+          }
+        }
+      }
     }
   }
 }

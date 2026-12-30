@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
@@ -232,19 +233,20 @@ fun MusicScreen(
       item {
         val showBitratePicker = state.selectedAudioFormat != AudioFormat.FLAC
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          ScrollableChipRow {
+          ScrollableChipRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Box {
-              ExpandableToggleChip(
-                label = stringResource(R.string.format_chip_label, state.selectedAudioFormat.label),
-                selected = true,
+              CompactSelectorPill(
+                leadingIcon = Icons.Default.AudioFile,
+                label = state.selectedAudioFormat.label,
+                showChevron = true,
                 expanded = formatExpanded,
+                selected = true,
+                horizontalPadding = 8.dp,
                 onClick = {
                   bitrateExpanded = false
                   sourceExpanded = false
                   formatExpanded = true
                 },
-                contentDescription =
-                  if (formatExpanded) "Hide format options" else "Show format options",
               )
               DropdownMenu(
                 expanded = formatExpanded,

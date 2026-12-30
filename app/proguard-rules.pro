@@ -8,6 +8,17 @@
 # Keep Whisper JNI bridge & data classes
 -keep class dev.ffmpegkit.whisper.** { *; }
 
+# Keep Google ML Kit (OCR & on-device Translate) classes, options, and dynamic registrars
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.vision.** { *; }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class com.google.android.gms.dynamite.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keep interface com.google.mlkit.vision.text.TextRecognizerOptionsInterface { *; }
+-keep class * implements com.google.mlkit.vision.text.TextRecognizerOptionsInterface { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.internal.mlkit_**
+
 # Keep SMBJ, MBassador (net.engio.mbassy) reflection handlers, and BouncyCastle providers
 -keep class com.hierynomus.** { *; }
 -keep class net.engio.mbassy.** { *; }

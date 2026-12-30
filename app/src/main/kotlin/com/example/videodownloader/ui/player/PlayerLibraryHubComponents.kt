@@ -100,6 +100,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.videodownloader.R
 import com.example.videodownloader.ui.common.AppDropdownShape
+import com.example.videodownloader.ui.common.blockParentHorizontalPager
 import com.example.videodownloader.data.DownloadedItem
 import com.example.videodownloader.data.formatFileSize
 import java.util.UUID
@@ -519,6 +520,7 @@ internal fun MediaItemsListView(
         modifier =
           Modifier
             .fillMaxWidth()
+            .blockParentHorizontalPager()
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),

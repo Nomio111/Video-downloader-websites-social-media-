@@ -1,5 +1,7 @@
 package com.example.videodownloader.ui.player
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,6 +74,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.videodownloader.R
 import com.example.videodownloader.ui.common.AppDropdownShape
+import com.example.videodownloader.ui.common.blockParentHorizontalPager
+import com.example.videodownloader.ui.common.smoothPagerPageTransition
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -184,6 +188,7 @@ internal fun MusicHubRootTab(
         Modifier
           .fillMaxWidth()
           .background(HubBarBg)
+          .blockParentHorizontalPager()
           .horizontalScroll(rememberScrollState())
           .padding(horizontal = 12.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -211,7 +216,14 @@ internal fun MusicHubRootTab(
         Surface(
           color = chipBg,
           shape = RoundedCornerShape(18.dp),
-          onClick = { coroutineScope.launch { pagerState.animateScrollToPage(index) } },
+          onClick = {
+            coroutineScope.launch {
+              pagerState.animateScrollToPage(
+                page = index,
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+              )
+            }
+          },
         ) {
           Text(
             text = stringResource(labelRes),
@@ -229,6 +241,12 @@ internal fun MusicHubRootTab(
       state = pagerState,
       modifier = Modifier.weight(1f).fillMaxWidth(),
     ) { page ->
+      Box(
+        modifier =
+          Modifier
+            .fillMaxSize()
+            .smoothPagerPageTransition(pagerState = pagerState, page = page, minAlpha = 0.82f, minScale = 0.98f),
+      ) {
       when (tabs[page]) {
         MusicSubTab.SONGS -> {
           LazyColumn(
@@ -438,6 +456,7 @@ internal fun MusicHubRootTab(
             onGroupClick = onOpenArtist,
           )
         }
+      }
       }
     }
   }

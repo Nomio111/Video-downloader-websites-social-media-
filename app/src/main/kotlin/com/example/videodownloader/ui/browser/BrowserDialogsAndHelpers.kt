@@ -178,6 +178,7 @@ import com.example.videodownloader.data.UrlParser
 import com.example.videodownloader.data.VideoQuality
 import com.example.videodownloader.data.formatFileSize
 import com.example.videodownloader.ui.common.ExpandableOptionsFlowRow
+import com.example.videodownloader.ui.common.CompactSelectorPill
 import com.example.videodownloader.ui.common.ExpandableToggleChip
 import com.example.videodownloader.ui.common.ScrollableChipRow
 import com.example.videodownloader.ui.common.localizedDescription
@@ -908,27 +909,12 @@ internal fun EpisodeSeasonDownloadSheet(
         }
       }
 
-      Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
+      ScrollableChipRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         qualityOptions.forEach { q ->
-          FilterChip(
+          CompactSelectorPill(
+            label = q.localizedLabel(),
             selected = chosenQuality == q,
             onClick = { chosenQuality = q },
-            label = {
-              Text(
-                when (q) {
-                  VideoQuality.BEST -> "Best"
-                  VideoQuality.P1080 -> "1080p"
-                  VideoQuality.P720 -> "720p"
-                  VideoQuality.P480 -> "480p"
-                  VideoQuality.P360 -> "360p"
-                  VideoQuality.AUDIO -> "Audio"
-                  else -> q.name
-                },
-              )
-            },
           )
         }
       }

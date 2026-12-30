@@ -92,6 +92,64 @@ class BookReaderStore(context: Context) {
     bumpRevision()
   }
 
+  fun hasSavedPageModeForBook(isFixedLayout: Boolean): Boolean =
+    synchronized(storeLock) {
+      val prefix = if (isFixedLayout) MANGA_PRESET_PREFIX else TEXT_PRESET_PREFIX
+      prefs.contains("${prefix}page_mode")
+    }
+
+  fun loadSettingsForBook(isFixedLayout: Boolean): BookReaderSettings =
+    synchronized(storeLock) {
+      val base = loadSettings()
+      val prefix = if (isFixedLayout) MANGA_PRESET_PREFIX else TEXT_PRESET_PREFIX
+      val theme =
+        if (prefs.contains("${prefix}theme")) {
+          ReadingTheme.fromCode(prefs.getInt("${prefix}theme", base.theme.code))
+        } else {
+          base.theme
+        }
+      val followAppTheme =
+        if (prefs.contains("${prefix}follow_app_theme")) {
+          prefs.getBoolean("${prefix}follow_app_theme", base.followAppTheme)
+        } else {
+          base.followAppTheme
+        }
+      val brightness =
+        if (prefs.contains("${prefix}brightness")) {
+          val raw = prefs.getFloat("${prefix}brightness", base.brightnessOverride)
+          if (raw < 0f) -1f else raw.coerceIn(0.05f, 1f)
+        } else {
+          base.brightnessOverride
+        }
+      val pageMode =
+        if (prefs.contains("${prefix}page_mode")) {
+          ReaderPageMode.fromCode(prefs.getInt("${prefix}page_mode", base.pageMode.code))
+        } else {
+          base.pageMode
+        }
+      base.copy(
+        theme = theme,
+        followAppTheme = followAppTheme,
+        brightnessOverride = brightness,
+        pageMode = pageMode,
+      )
+    }
+
+  fun saveSettingsForBook(settings: BookReaderSettings, isFixedLayout: Boolean) {
+    val safeBrightness = if (settings.brightnessOverride < 0f) -1f else settings.brightnessOverride.coerceIn(0.05f, 1f)
+    val prefix = if (isFixedLayout) MANGA_PRESET_PREFIX else TEXT_PRESET_PREFIX
+    saveSettings(settings)
+    synchronized(storeLock) {
+      prefs.edit()
+        .putInt("${prefix}theme", settings.theme.code)
+        .putBoolean("${prefix}follow_app_theme", settings.followAppTheme)
+        .putFloat("${prefix}brightness", safeBrightness)
+        .putInt("${prefix}page_mode", settings.pageMode.code)
+        .apply()
+    }
+    bumpRevision()
+  }
+
   fun exportBackupSettings(): com.example.videodownloader.data.BackupBookReaderSettings {
     val s = loadSettings()
     return com.example.videodownloader.data.BackupBookReaderSettings(
@@ -444,6 +502,8 @@ class BookReaderStore(context: Context) {
     private const val KEY_OCR_SCRIPT = "translator_ocr_script_code"
     private const val KEY_PROGRESS_DATA = "progress_map_v2"
     private const val KEY_IMPORTED_LOCAL = "imported_local_books_json"
+    private const val MANGA_PRESET_PREFIX = "preset_manga_"
+    private const val TEXT_PRESET_PREFIX = "preset_text_"
 
     private fun esc(s: String): String =
       buildString(s.length) {

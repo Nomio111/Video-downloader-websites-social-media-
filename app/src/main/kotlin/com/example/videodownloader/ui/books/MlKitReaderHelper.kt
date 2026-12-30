@@ -12,6 +12,7 @@ import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -71,20 +72,49 @@ object MlKitReaderLogic {
 
 /** On-device Google ML Kit OCR (Latin / Japanese / Korean / Chinese) + offline translation. */
 object MlKitReaderHelper {
-  suspend fun recognizeText(bitmap: Bitmap, script: OcrScript): Result<String> =
-    withContext(Dispatchers.IO) {
-      if (bitmap.isRecycled) return@withContext Result.failure(IllegalStateException("Page bitmap recycled"))
-      val recognizer =
-        when (script) {
-          OcrScript.LATIN -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-          OcrScript.JAPANESE -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
-          OcrScript.KOREAN -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
-          OcrScript.CHINESE -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
-        }
+  private const val MAX_OCR_DIMENSION = 2048
+
+  private fun prepareSafeArgbBitmap(source: Bitmap): Pair<Bitmap, Boolean>? {
+    if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
+    val maxSide = maxOf(source.width, source.height)
+    val working = source.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+    if (maxSide <= MAX_OCR_DIMENSION) return working to true
+
+    val ratio = MAX_OCR_DIMENSION.toFloat() / maxSide.toFloat()
+    val targetW = (working.width * ratio).toInt().coerceAtLeast(1)
+    val targetH = (working.height * ratio).toInt().coerceAtLeast(1)
+    val scaled = Bitmap.createScaledBitmap(working, targetW, targetH, true)
+    if (scaled !== working) {
+      working.recycle()
+    }
+    return scaled to true
+  }
+
+  suspend fun recognizeText(bitmap: Bitmap, script: OcrScript): Result<String> {
+    // Copy to an owned ARGB_8888 bitmap on the caller thread before switching to IO so
+    // RGB_565 / HARDWARE manga pages work and cache eviction cannot recycle the bitmap mid-OCR.
+    val prepared =
       try {
-        val image = InputImage.fromBitmap(bitmap, 0)
+        prepareSafeArgbBitmap(bitmap)
+      } catch (t: Throwable) {
+        return Result.failure(t)
+      } ?: return Result.failure(IllegalStateException("Page bitmap unavailable"))
+    val (safeBitmap, ownsBitmap) = prepared
+
+    return withContext(Dispatchers.IO) {
+      var recognizer: com.google.mlkit.vision.text.TextRecognizer? = null
+      try {
+        recognizer =
+          when (script) {
+            OcrScript.LATIN -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            OcrScript.JAPANESE -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+            OcrScript.KOREAN -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+            OcrScript.CHINESE -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+          }
+        val activeRecognizer = recognizer
+        val image = InputImage.fromBitmap(safeBitmap, 0)
         suspendCancellableCoroutine { cont ->
-          recognizer.process(image)
+          activeRecognizer.process(image)
             .addOnSuccessListener { result ->
               val blocks =
                 result.textBlocks.mapNotNull { block ->
@@ -109,10 +139,18 @@ object MlKitReaderHelper {
               if (cont.isActive) cont.resume(Result.failure(err))
             }
         }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (t: Throwable) {
+        Result.failure(t)
       } finally {
-        runCatching { recognizer.close() }
+        runCatching { recognizer?.close() }
+        if (ownsBitmap && !safeBitmap.isRecycled) {
+          runCatching { safeBitmap.recycle() }
+        }
       }
     }
+  }
 
   suspend fun translateOffline(
     text: String,
@@ -138,17 +176,19 @@ object MlKitReaderHelper {
         return@withContext BookTranslationOutcome.Success(clean)
       }
 
-      val options =
-        TranslatorOptions.Builder()
-          .setSourceLanguage(srcTag)
-          .setTargetLanguage(tgtTag)
-          .build()
-      val translator = Translation.getClient(options)
+      var translator: com.google.mlkit.nl.translate.Translator? = null
       try {
+        val options =
+          TranslatorOptions.Builder()
+            .setSourceLanguage(srcTag)
+            .setTargetLanguage(tgtTag)
+            .build()
+        translator = Translation.getClient(options)
+        val activeTranslator = translator
         val conditions = DownloadConditions.Builder().build()
         val downloadOk =
           suspendCancellableCoroutine<Result<Unit>> { cont ->
-            translator.downloadModelIfNeeded(conditions)
+            activeTranslator.downloadModelIfNeeded(conditions)
               .addOnSuccessListener { if (cont.isActive) cont.resume(Result.success(Unit)) }
               .addOnFailureListener { err -> if (cont.isActive) cont.resume(Result.failure(err)) }
           }
@@ -157,7 +197,7 @@ object MlKitReaderHelper {
         }
         val translatedResult =
           suspendCancellableCoroutine<Result<String>> { cont ->
-            translator.translate(clean)
+            activeTranslator.translate(clean)
               .addOnSuccessListener { out -> if (cont.isActive) cont.resume(Result.success(out)) }
               .addOnFailureListener { err -> if (cont.isActive) cont.resume(Result.failure(err)) }
           }
@@ -165,8 +205,12 @@ object MlKitReaderHelper {
           onSuccess = { BookTranslationOutcome.Success(it) },
           onFailure = { err -> BookTranslationOutcome.Error(err.message ?: "Offline translation failed") },
         )
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (t: Throwable) {
+        BookTranslationOutcome.Error(t.message ?: t.javaClass.simpleName)
       } finally {
-        runCatching { translator.close() }
+        runCatching { translator?.close() }
       }
     }
 }

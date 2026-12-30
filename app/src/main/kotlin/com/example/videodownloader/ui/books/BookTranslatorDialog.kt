@@ -93,25 +93,36 @@ internal fun BookTranslatorDialog(
   fun runOcr() {
     val bmp = pageBitmap ?: return
     if (isScanningOcr) return
+    if (bmp.isRecycled) {
+      errorText = String.format(ocrErrFmt, "Page image unavailable")
+      return
+    }
     onSaveOcrScript(ocrScript)
     scope.launch {
       isScanningOcr = true
       errorText = null
-      val res = MlKitReaderHelper.recognizeText(bmp, ocrScript)
-      isScanningOcr = false
-      res.fold(
-        onSuccess = { text ->
-          if (text.isBlank()) {
-            errorText = ocrEmptyMsg
-          } else {
-            sourceText = text.take(BookTranslatorHelper.MAX_TOTAL_CHARS)
-            translatedText = null
-          }
-        },
-        onFailure = { err ->
-          errorText = String.format(ocrErrFmt, err.message ?: err.javaClass.simpleName)
-        },
-      )
+      try {
+        val res = MlKitReaderHelper.recognizeText(bmp, ocrScript)
+        res.fold(
+          onSuccess = { text ->
+            if (text.isBlank()) {
+              errorText = ocrEmptyMsg
+            } else {
+              sourceText = text.take(BookTranslatorHelper.MAX_TOTAL_CHARS)
+              translatedText = null
+            }
+          },
+          onFailure = { err ->
+            errorText = String.format(ocrErrFmt, err.message ?: err.javaClass.simpleName)
+          },
+        )
+      } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+      } catch (t: Throwable) {
+        errorText = String.format(ocrErrFmt, t.message ?: t.javaClass.simpleName)
+      } finally {
+        isScanningOcr = false
+      }
     }
   }
 
